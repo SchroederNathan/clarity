@@ -1,9 +1,11 @@
+import { SquareLock02Icon } from '@hugeicons-pro/core-stroke-rounded';
+import { HugeiconsIcon } from '@hugeicons/react-native';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 
 import { ThemedText } from '@/components/ui';
-import { radius, springs } from '@/constants/theme';
+import { radius, spacing, springs } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
 /** Inset of the thumb inside the track. Sub-grid on purpose: it is the visual
@@ -13,10 +15,14 @@ const TRACK_PADDING = 3;
 /** Minimum comfortable touch target. */
 const HEIGHT = 44;
 
+const LOCK_ICON_SIZE = 13;
+
 export type SegmentedControlProps = {
   segments: readonly string[];
   selectedIndex: number;
   onChange: (index: number) => void;
+  /** Segment indices gated behind Clarity Pro; displays a subtle lock glyph. */
+  lockedIndices?: readonly number[];
   style?: StyleProp<ViewStyle>;
 };
 
@@ -27,6 +33,7 @@ export function SegmentedControl({
   segments,
   selectedIndex,
   onChange,
+  lockedIndices,
   style,
 }: SegmentedControlProps) {
   const { colors } = useTheme();
@@ -56,20 +63,35 @@ export function SegmentedControl({
           ]}
         />
       )}
-      {segments.map((segment, index) => (
-        <Pressable
-          key={segment}
-          onPress={() => {
-            if (index !== selectedIndex) onChange(index);
-          }}
-          accessibilityRole="button"
-          accessibilityState={{ selected: index === selectedIndex }}
-          style={styles.segment}>
-          <ThemedText variant="subhead" tone={index === selectedIndex ? 'inverse' : 'primary'}>
-            {segment}
-          </ThemedText>
-        </Pressable>
-      ))}
+      {segments.map((segment, index) => {
+        const selected = index === selectedIndex;
+        const locked = lockedIndices?.includes(index) ?? false;
+        return (
+          <Pressable
+            key={segment}
+            onPress={() => {
+              if (!selected) onChange(index);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={locked ? `${segment}, Clarity Pro` : segment}
+            accessibilityState={{ selected }}
+            style={styles.segment}>
+            <View style={styles.segmentContent}>
+              {locked && (
+                <HugeiconsIcon
+                  icon={SquareLock02Icon}
+                  size={LOCK_ICON_SIZE}
+                  color={selected ? colors.inverseLabel : colors.tertiary}
+                  strokeWidth={2}
+                />
+              )}
+              <ThemedText variant="subhead" tone={selected ? 'inverse' : locked ? 'secondary' : 'primary'}>
+                {segment}
+              </ThemedText>
+            </View>
+          </Pressable>
+        );
+      })}
     </View>
   );
 }
@@ -92,5 +114,11 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  segmentContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.xs,
   },
 });

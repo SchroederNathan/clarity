@@ -76,7 +76,12 @@ check(telemetry.paywallSource('private route text') === 'unknown', 'Route source
 
 // Exercise the actual checkpoint hook used by BOTH session screens.
 let checkpointClears = 0;
-mock.module('react-native', () => ({ View: 'View', AppState: { addEventListener: () => ({ remove() {} }) } }));
+mock.module('react-native', () => ({
+  View: 'View',
+  Pressable: 'Pressable',
+  StyleSheet: { create: <T,>(styles: T) => styles, absoluteFill: {} },
+  AppState: { addEventListener: () => ({ remove() {} }) },
+}));
 mock.module('../services/session-history', () => ({
   beginSession: (session: Parameters<typeof telemetry.beginPracticeAttempt>[0], previewId?: string) => telemetry.beginPracticeAttempt({ ...session, previewId }),
   checkpointSession() {},
@@ -150,8 +155,19 @@ const exported = JSON.stringify(events);
 check(!['secret-key', 'secret-grant', 'Private provider', 'Private coaching'].some(value => exported.includes(value)), 'Feedback telemetry excludes credentials and generated content');
 // Assessment must settle before coaching is shown, and must preserve correlation.
 mock.module('expo-router', () => ({ router: {} }));
+mock.module('expo-haptics', () => ({ selectionAsync() {} }));
+mock.module('@hugeicons/react-native', () => ({ HugeiconsIcon: 'Icon' }));
+mock.module('@hugeicons-pro/core-stroke-rounded', () => ({
+  AiSparklesIcon: 'AiSparklesIcon',
+  AlertCircleIcon: 'AlertCircleIcon',
+  Mic01Icon: 'Mic01Icon',
+  Refresh01Icon: 'Refresh01Icon',
+}));
+mock.module('../components/loading-spinner', () => ({ LoadingSpinner: () => null }));
+mock.module('../components/metrics', () => ({ TickBar: () => null }));
+mock.module('../hooks/use-theme', () => ({ useTheme: () => ({ colors: {}, scheme: 'light' }) }));
 mock.module('../components/ui', () => ({ GlassSurface: 'View', PrimaryButton: 'Button', ThemedText: 'Text' }));
-mock.module('../constants/theme', () => ({ spacing: {} }));
+mock.module('../constants/theme', () => ({ spacing: {}, radius: {}, buttons: { pressedOpacity: 0.85 } }));
 mock.module('../components/session/ai-coaching-card', () => ({ AiCoachingCard: () => null }));
 mock.module('../hooks/use-pro-access', () => ({ useProAccess: () => ({ isPro: true }) }));
 mock.module('../hooks/use-paywall', () => ({ usePaywall: () => ({ requirePro: async (action: () => void) => action() }) }));

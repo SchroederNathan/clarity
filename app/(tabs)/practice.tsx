@@ -107,7 +107,9 @@ export default function PracticeScreen() {
         </IntroReveal>
       </View>
 
-      <ProPreviewCard style={{ marginTop: spacing.xl }} />
+      <IntroReveal order={1} fade={false}>
+        <ProPreviewCard style={styles.previewCard} />
+      </IntroReveal>
       {/* Recommended: real-data picks; glass cards → transform-only reveal. */}
       <IntroReveal order={1}>
         <SectionHeader
@@ -195,6 +197,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+  },
+  previewCard: {
+    marginTop: spacing.xl,
   },
   drillsRow: {
     marginTop: spacing.sm,
