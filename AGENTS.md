@@ -42,15 +42,15 @@ The spacing whitelist is the scale in `constants/spacing.ts` — update both tog
 
 # Typography
 
-All text uses SF Pro Rounded on iOS and web, bundled in `assets/fonts/` and loaded at runtime in `app/_layout.tsx` (Expo Go can't embed fonts at build time; the expo-font config plugin in `app.json` covers dev builds). Android uses Google Sans Flex Rounded: one family with nine weights in `assets/fonts/android/`, linked at build time by the same plugin as an Android font XML resource under the name `GoogleSansFlexRounded`. Those files are static instances of the Google Sans Flex variable font with the ROND axis pinned to 100; regenerate them with fontTools `varLib.instancer` if one changes.
+iOS text uses the system-provided SF Pro Rounded through React Native’s `ui-rounded` family. Keep Apple font files out of the iOS bundle. The web font map loads the marketing WOFF2 assets at runtime. Android uses Google Sans Flex Rounded, linked by the `expo-font` plugin in `app.json` as the XML font family `GoogleSansFlexRounded`. Its nine weights in `assets/fonts/android/` are static instances of Google Sans Flex with the ROND axis pinned to 100. Regenerate them with fontTools `varLib.instancer` if one changes.
 
-A face is a `fonts.<name>` object from `@/constants/theme` (`regular`, `medium`, `semibold`, `bold`, `heavy`), spread into a style. On iOS it is a single-face `fontFamily` with no weight. On Android it is the family plus a `fontWeight`. Never set a bare `fontWeight` or `fontFamily` string: on iOS a mismatched weight makes the system synthesize it or fall back to the system font, and on Android a bare family name loses its weight. `constants/fonts.ts` and `constants/fonts.android.ts` must keep the same keys. `ThemedText` handles this — its `weight` prop maps to a face:
+A face is a `fonts.<name>` object from `@/constants/theme` (`regular`, `medium`, `semibold`, `bold`, `heavy`). Spread the whole face into a style so native text receives both the family and its weight. Keep the same keys across the platform font maps. The `weight` prop on `ThemedText` selects the face.
 
 ```tsx
 <ThemedText variant="footnote" weight="bold" tone="secondary">…</ThemedText>
 ```
 
-Reach for `fonts` directly only where `ThemedText` can't go: a `TextInput` or `Animated.Text` (spread the face), or a prop that takes only a family string (pass `fonts.<name>.fontFamily`, and accept that Android renders it at the regular weight).
+Use `fonts` directly where `ThemedText` cannot go, such as `TextInput` or `Animated.Text`. On iOS, native stack headers and SVG chart labels use their system defaults because their font resolvers do not support `ui-rounded`.
 
 # Icons: Hugeicons Pro
 

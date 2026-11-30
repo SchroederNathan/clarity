@@ -6,10 +6,8 @@
  * carries color: `colors` is keyed by scheme and resolves at render time, so a
  * static style object can't hold ink. Components apply color from `useTheme()`.
  *
- * Weight comes from a `fonts` face, spread into the step, never a bare
- * `fontWeight`. On iOS each face is its own family; a mismatched `fontWeight`
- * makes iOS synthesize the weight or fall back to the system font. On Android
- * the face carries the weight that selects a file from the linked family.
+ * Spread each `fonts` face into the step to preserve its platform-specific
+ * family and weight.
  *
  * Render these through `<ThemedText variant="..." />` so screens never touch
  * `fontSize`. Pass `weight` to override the default face at the same size.

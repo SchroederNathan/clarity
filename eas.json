@@ -36,6 +36,9 @@
     "production": {
       "autoIncrement": true,
       "environment": "production",
+      "ios": {
+        "image": "latest"
+      },
       "env": {
         "APP_VARIANT": "production"
       },

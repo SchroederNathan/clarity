@@ -11,7 +11,7 @@ import { text } from '@tanstack/charts/text';
 import type { ChartPoint, ChartScene } from '@tanstack/charts/types';
 import * as Haptics from 'expo-haptics';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { runOnJS, useSharedValue } from 'react-native-reanimated';
 
@@ -341,7 +341,8 @@ export function ScoreChart({ points, avg, onScrub }: ScoreChartProps) {
           definition={definition}
           height={CHART_HEIGHT}
           color={colors.foreground}
-          fontFamily={fonts.medium.fontFamily}
+          // The iOS SVG renderer uses legacy RCTFont. Omit the family for its system default.
+          fontFamily={Platform.OS === 'ios' ? undefined : fonts.medium.fontFamily}
           accessibilityLabel="Speaking score by day"
           accessibilityHint="Swipe up or down to inspect a bar. Its details read out above the chart."
           testID="speaking-score-chart"
