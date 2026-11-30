@@ -4,7 +4,6 @@ import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { Alert, StyleSheet, View } from 'react-native';
 import Animated from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AnalyticsUpIcon } from '@hugeicons-pro/core-stroke-rounded';
 import { useMemo, useState } from 'react';
@@ -20,8 +19,9 @@ import { WeeklyProgress } from '@/components/weekly-progress';
 import { SectionHeader, ThemedText } from '@/components/ui';
 import { WordsToMaster } from '@/components/words-to-master';
 import { PASSAGES } from '@/constants/passages';
-import { spacing, TAB_BAR_SCROLL_INSET } from '@/constants/theme';
+import { spacing } from '@/constants/theme';
 import { useMarkInteractive } from '@/hooks/use-mark-interactive';
+import { useScreenInsets } from '@/hooks/use-screen-insets';
 import { useSessionRecords, useDerivedStats, useWords } from '@/hooks/use-session-history';
 import { useNow } from '@/hooks/use-now';
 import { useSpeakingSummary } from '@/hooks/use-speaking-summary';
@@ -50,7 +50,7 @@ export default function HomeScreen() {
 
   const onScroll = useMinimizeOnScroll();
   const { requirePro } = usePaywall();
-  const insets = useSafeAreaInsets();
+  const insets = useScreenInsets();
 
   const now = useNow();
   const stats = useDerivedStats();
@@ -132,8 +132,9 @@ export default function HomeScreen() {
       style={{ flex: 1 }}
       contentContainerStyle={{
         paddingTop: insets.top + spacing.xxl,
-        paddingHorizontal: spacing.xl,
-        paddingBottom: TAB_BAR_SCROLL_INSET,
+        paddingLeft: insets.left + spacing.xl,
+        paddingRight: insets.right + spacing.xl,
+        paddingBottom: insets.tabBarBottomInset,
       }}>
       {/* Intro stagger: chrome (header, slot 0 with the tab bar) first, then
           the content cascades top-to-bottom. Anything holding a GlassView

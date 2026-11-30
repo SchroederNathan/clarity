@@ -25,5 +25,10 @@ export { marketing } from './marketing';
 export { motion, springs } from './motion';
 export { onboarding } from './onboarding';
 export { radius } from './radius';
-export { spacing, TAB_BAR_SCROLL_INSET } from './spacing';
+export {
+  spacing,
+  TAB_BAR_BOTTOM_CLEARANCE,
+  TAB_BAR_SCROLL_INSET,
+  VERTICAL_RAIL_CLEARANCE,
+} from './spacing';
 export { type, type TypeVariant } from './typography';

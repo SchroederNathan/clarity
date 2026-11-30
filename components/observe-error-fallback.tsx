@@ -17,6 +17,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { PrimaryButton, ThemedText } from '@/components/ui';
 import { spacing } from '@/constants/theme';
+import { useScreenInsets } from '@/hooks/use-screen-insets';
 import { useTheme } from '@/hooks/use-theme';
 
 /**
@@ -30,9 +31,20 @@ import { useTheme } from '@/hooks/use-theme';
  */
 export function ObserveErrorFallback({ resetError }: ObserveErrorBoundaryFallbackProps) {
   const { colors } = useTheme();
+  const insets = useScreenInsets();
 
   return (
-    <View style={[styles.screen, { backgroundColor: colors.background }]}>
+    <View
+      style={[
+        styles.screen,
+        {
+          backgroundColor: colors.background,
+          paddingTop: insets.top + spacing.xxl,
+          paddingBottom: insets.bottom + spacing.xxl,
+          paddingLeft: insets.left + spacing.xxxl,
+          paddingRight: insets.right + spacing.xxxl,
+        },
+      ]}>
       <ThemedText variant="title" style={styles.centered}>
         Something went wrong
       </ThemedText>
@@ -48,7 +60,6 @@ const styles = StyleSheet.create({
   screen: {
     flex: 1,
     justifyContent: 'center',
-    paddingHorizontal: spacing.xxxl,
     gap: spacing.md,
   },
   centered: {

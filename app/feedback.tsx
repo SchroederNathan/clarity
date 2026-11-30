@@ -1,10 +1,11 @@
 import { Stack } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { FlatList, View } from 'react-native';
+import { FlatList, Platform, View } from 'react-native';
 import { GlassSurface, PrimaryButton, ThemedText } from '@/components/ui';
 import { spacing } from '@/constants/theme';
 import { assessmentInput } from '@/convex/assessmentSchema';
 import { coachingSchema } from '@/convex/coachPrompt';
+import { useScreenInsets } from '@/hooks/use-screen-insets';
 import { savedFeedbackEntries, subscribeFeedback, subscribePro } from '@/services/pro-access';
 
 function SavedReport({ entry }: { entry: ReturnType<typeof savedFeedbackEntries>[number] }) {
@@ -34,6 +35,7 @@ function SavedReport({ entry }: { entry: ReturnType<typeof savedFeedbackEntries>
 }
 
 export default function SavedFeedbackScreen() {
+  const insets = useScreenInsets();
   const [entries, setEntries] = useState(savedFeedbackEntries);
   useEffect(() => {
     const update = () => setEntries(savedFeedbackEntries());
@@ -45,7 +47,14 @@ export default function SavedFeedbackScreen() {
   return <>
     <Stack.Screen options={{ headerTitle: () => <ThemedText variant="title3" weight="semibold">Saved feedback</ThemedText> }} />
     <FlatList data={entries} keyExtractor={entry => entry.key} renderItem={({ item }) => <SavedReport entry={item} />}
-      contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: spacing.xl, gap: spacing.lg }}
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerStyle={{
+        paddingTop: spacing.xl,
+        paddingBottom: Platform.OS === 'android' ? insets.bottom + spacing.xxxxl : spacing.xxxxl,
+        paddingLeft: insets.left + spacing.xl,
+        paddingRight: insets.right + spacing.xl,
+        gap: spacing.lg,
+      }}
       ListHeaderComponent={<ThemedText variant="bodyProse" tone="secondary">Completed reports stay yours to read, including on the free plan. Earlier sessions without saved feedback are not reanalyzed.</ThemedText>}
       ListEmptyComponent={<ThemedText variant="bodyProse">Your completed personal feedback will appear here.</ThemedText>} />
   </>;

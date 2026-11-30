@@ -13,7 +13,6 @@ import { GlassContainer } from 'expo-glass-effect';
 import { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { RecordsCard, type RecordRow } from '@/components/analytics/records-card';
 import { type ScoreChartPoint } from '@/components/analytics/score-chart';
@@ -25,8 +24,9 @@ import { CounterCard, SkillCard } from '@/components/metrics';
 import { SegmentedControl } from '@/components/segmented-control';
 import { IntroReveal } from '@/components/splash';
 import { PrimaryButton, SectionHeader, ThemedText } from '@/components/ui';
-import { spacing, TAB_BAR_SCROLL_INSET } from '@/constants/theme';
+import { spacing } from '@/constants/theme';
 import { useMarkInteractive } from '@/hooks/use-mark-interactive';
+import { useScreenInsets } from '@/hooks/use-screen-insets';
 import { useSessionRecords, useWords } from '@/hooks/use-session-history';
 import { useNow } from '@/hooks/use-now';
 import { useSpeakingSummary } from '@/hooks/use-speaking-summary';
@@ -54,7 +54,7 @@ export default function AnalyticsScreen() {
   useMarkInteractive();
 
   const onScroll = useMinimizeOnScroll();
-  const insets = useSafeAreaInsets();
+  const insets = useScreenInsets();
 
   const [range, setRange] = useState(0);
   const pro = useProAccess();
@@ -180,8 +180,9 @@ export default function AnalyticsScreen() {
     style: { flex: 1 },
     contentContainerStyle: {
       paddingTop: insets.top + spacing.xxl,
-      paddingHorizontal: spacing.xl,
-      paddingBottom: TAB_BAR_SCROLL_INSET,
+      paddingLeft: insets.left + spacing.xl,
+      paddingRight: insets.right + spacing.xl,
+      paddingBottom: insets.tabBarBottomInset,
     },
   } as const;
 

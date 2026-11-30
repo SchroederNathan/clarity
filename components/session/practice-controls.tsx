@@ -4,11 +4,11 @@ import { HugeiconsIcon } from '@hugeicons/react-native';
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CHROME_BLUR_BLEED, ProgressiveBlur } from '@/components/glass-tabs';
 import { ThemedText } from '@/components/ui';
 import { radius, spacing } from '@/constants/theme';
+import { useScreenInsets } from '@/hooks/use-screen-insets';
 import { useTheme } from '@/hooks/use-theme';
 import type { PracticeError, PracticeStatus } from '@/types/session';
 
@@ -47,9 +47,11 @@ export function PracticeControls({
   onStop,
   onErrorDismiss,
 }: PracticeControlsProps) {
-  const insets = useSafeAreaInsets();
+  const insets = useScreenInsets();
   const { colors, scheme } = useTheme();
   const hasGlass = isLiquidGlassAvailable();
+  const leftInset = insets.left + CARD_INSET;
+  const rightInset = insets.right + CARD_INSET;
 
   const processing = status === 'processing';
   const paused = status === 'paused';
@@ -75,7 +77,16 @@ export function PracticeControls({
   );
 
   return (
-    <View style={[styles.wrap, { bottom: insets.bottom + CARD_BOTTOM_GAP }]} pointerEvents="box-none">
+    <View
+      style={[
+        styles.wrap,
+        {
+          left: leftInset,
+          right: rightInset,
+          bottom: insets.bottom + CARD_BOTTOM_GAP,
+        },
+      ]}
+      pointerEvents="box-none">
       <ProgressiveBlur
         direction="bottom"
         tint={scheme}
@@ -84,6 +95,8 @@ export function PracticeControls({
           {
             top: -CHROME_BLUR_BLEED,
             bottom: -(insets.bottom + CARD_BOTTOM_GAP),
+            left: -leftInset,
+            right: -rightInset,
           },
         ]}
       />
@@ -144,6 +157,8 @@ export function PracticeControls({
             />
             <View style={styles.controlsRow}>
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Restart session"
                 onPress={onRestart}
                 disabled={processing}
                 style={({ pressed }) => [
@@ -155,6 +170,8 @@ export function PracticeControls({
               </Pressable>
 
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={processing ? 'Scoring' : paused ? 'Resume' : 'Pause'}
                 onPress={onPauseToggle}
                 disabled={processing}
                 style={({ pressed }) => [
@@ -166,6 +183,8 @@ export function PracticeControls({
               </Pressable>
 
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Stop session"
                 onPress={onStop}
                 disabled={processing}
                 style={({ pressed }) => [
@@ -186,13 +205,9 @@ export function PracticeControls({
 const styles = StyleSheet.create({
   wrap: {
     position: 'absolute',
-    left: CARD_INSET,
-    right: CARD_INSET,
   },
   blur: {
     position: 'absolute',
-    left: -CARD_INSET,
-    right: -CARD_INSET,
   },
   card: {
     padding: spacing.lg,

@@ -4,7 +4,7 @@ import * as Haptics from 'expo-haptics';
 import { router, Stack } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, TextInput, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ModalCloseToolbar } from '@/components/modal-close-toolbar';
 import { SegmentedControl } from '@/components/segmented-control';
@@ -38,7 +38,7 @@ function EditorCard({ children }: { children: React.ReactNode }) {
 
 /** Modal for adding a user passage: title, pasted text, target pace. The
  * screen title and close button live in the native stack toolbar. */
-export default function PassageEditorScreen() {
+function PassageEditorContent() {
   useMarkInteractive();
 
   const { colors } = useTheme();
@@ -53,11 +53,6 @@ export default function PassageEditorScreen() {
   const targetWpm = PACE_OPTIONS[paceIndex].wpm;
   const minutes = wordCount > 0 ? Math.max(1, Math.round(wordCount / targetWpm)) : 0;
   const canSave = title.trim().length > 0 && wordCount >= MIN_WORDS;
-
-  const handleClose = () => {
-    Haptics.selectionAsync();
-    router.back();
-  };
 
   /**
    * `addPassage` returns null when the write could not be verified, and in that
@@ -85,19 +80,24 @@ export default function PassageEditorScreen() {
         : `${wordCount} words · ~${minutes} min${minutes > 1 ? 's' : ''} at ${targetWpm} wpm`;
 
   return (
-    <>
-      <ScrollView
-        style={{ flex: 1, backgroundColor: colors.background }}
-        contentInsetAdjustmentBehavior="automatic"
-        automaticallyAdjustKeyboardInsets
-        // iOS adds the bottom safe area through the automatic content inset;
-        // Android has no such adjustment, so the gesture bar is padded here.
-        contentContainerStyle={[
-          styles.content,
-          Platform.OS === 'android' && { paddingBottom: spacing.xxxxl + insets.bottom },
-        ]}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}>
+    <ScrollView
+      style={{ flex: 1, backgroundColor: colors.background }}
+      contentInsetAdjustmentBehavior="never"
+      automaticallyAdjustKeyboardInsets
+      // Read insets from this modal's own SafeAreaProvider so centered iPhone
+      // Duo sheets avoid rail padding while full-width sheets clear the rail,
+      // and top spacing stays consistent across fold/unfold transitions.
+      contentContainerStyle={[
+        styles.content,
+        {
+          paddingTop: (Platform.OS === 'ios' ? insets.top : 0) + spacing.xl,
+          paddingBottom: spacing.xxxxl + insets.bottom,
+          paddingLeft: insets.left + spacing.xl,
+          paddingRight: insets.right + spacing.xl,
+        },
+      ]}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}>
         <EditorCard>
           <ThemedText variant="footnote" tone="secondary" style={styles.caption}>
             Title
@@ -168,6 +168,22 @@ export default function PassageEditorScreen() {
           style={styles.save}
         />
       </ScrollView>
+  );
+}
+
+/** Modal for adding a user passage: title, pasted text, target pace. The
+ * screen title and close button live in the native stack toolbar. */
+export default function PassageEditorScreen() {
+  const handleClose = () => {
+    Haptics.selectionAsync();
+    router.back();
+  };
+
+  return (
+    <>
+      <SafeAreaProvider>
+        <PassageEditorContent />
+      </SafeAreaProvider>
 
       {/* Custom title on the LEFT of the header bar (iOS centers regular
           titles), vertically centered via the fixed-size toolbar view.
@@ -195,7 +211,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   content: {
-    padding: spacing.xl,
+    paddingTop: spacing.xl,
     paddingBottom: spacing.xxxxl,
     gap: spacing.lg,
   },

@@ -30,3 +30,11 @@ export const spacing = {
 /** Bottom padding on a scroll view so content clears the floating tab bar.
  * Not a spacing step: it is the tab bar's height plus breathing room. */
 export const TAB_BAR_SCROLL_INSET = 140;
+
+/** Extra bottom clearance above the horizontal floating tab bar beyond the
+ * bottom safe area inset (106 + 34 = 140pt on a standard home-indicator iPhone). */
+export const TAB_BAR_BOTTOM_CLEARANCE = 106;
+
+/** Minimum side clearance for iPhone Duo's vertical system rail (50pt rail
+ * capsule + 23pt outer margin + 8pt inner breathing room). */
+export const VERTICAL_RAIL_CLEARANCE = 81;

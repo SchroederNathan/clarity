@@ -6,13 +6,13 @@ import Constants from 'expo-constants';
 import { Observe } from 'expo-observe';
 import { StatusBar } from 'expo-status-bar';
 import { useState } from 'react';
-import { Platform, Pressable, StyleSheet, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { WelcomeHero } from '@/components/onboarding/welcome-hero';
 import { PrimaryButton, ThemedText } from '@/components/ui';
 import { onboarding, spacing } from '@/constants/theme';
 import { useMarkInteractive } from '@/hooks/use-mark-interactive';
+import { useScreenInsets } from '@/hooks/use-screen-insets';
 import { useTheme } from '@/hooks/use-theme';
 
 /**
@@ -110,7 +110,11 @@ const GOOGLE_MISCONFIGURED = googleIsMisconfigured();
 export default function SignInScreen() {
   useMarkInteractive();
   const { colors } = useTheme();
-  const insets = useSafeAreaInsets();
+  const insets = useScreenInsets();
+  const { width: windowWidth } = useWindowDimensions();
+  const sideSlack = Math.max(0, (windowWidth - onboarding.welcome.contentWidth) / 2);
+  const safeLeft = Math.max(0, insets.left - sideSlack);
+  const safeRight = Math.max(0, insets.right - sideSlack);
   const { startAppleAuthenticationFlow } = useSignInWithApple();
   const { startGoogleAuthenticationFlow } = useSignInWithGoogle();
   const { signIn } = useSignIn();
@@ -210,13 +214,23 @@ export default function SignInScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <StatusBar hidden />
-      <View
-        style={[
+      <ScrollView
+        style={{ flex: 1 }}
+        showsVerticalScrollIndicator={false}
+        alwaysBounceVertical={false}
+        contentContainerStyle={[
           styles.content,
-          { paddingBottom: insets.bottom + spacing.xl },
+          { paddingBottom: Math.max(insets.bottom, spacing.lg) + spacing.md },
         ]}>
         <WelcomeHero />
-        <View style={styles.actions}>
+        <View
+          style={[
+            styles.actions,
+            {
+              paddingLeft: safeLeft + spacing.xxl,
+              paddingRight: safeRight + spacing.xxl,
+            },
+          ]}>
           {failure ? (
             <ThemedText variant="footnote" tone="secondary" style={styles.failure}>
               {failure}
@@ -261,21 +275,20 @@ export default function SignInScreen() {
             </Pressable>
           ) : null}
         </View>
-      </View>
+      </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   content: {
-    flex: 1,
+    flexGrow: 1,
     width: '100%',
     maxWidth: onboarding.welcome.contentWidth,
     alignSelf: 'center',
   },
   actions: {
     gap: spacing.md,
-    paddingHorizontal: spacing.xxl,
   },
   failure: {
     textAlign: 'center',

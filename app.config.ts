@@ -119,6 +119,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     },
     plugins: [
       ...plugins,
+      './plugins/with-iphone-duo',
       ['expo-dev-client', { addGeneratedScheme: process.env.APP_VARIANT === 'development' }],
     ],
   };

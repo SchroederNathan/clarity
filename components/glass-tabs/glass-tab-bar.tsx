@@ -6,7 +6,6 @@ import {
   Platform,
   Pressable,
   StyleSheet,
-  useColorScheme,
   View,
   type StyleProp,
   type ViewStyle,
@@ -27,8 +26,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { TabListProps, TabTriggerSlotProps } from 'expo-router/ui';
 
 import { colors, fonts, radius, springs } from '@/constants/theme';
+import { useTheme } from '@/hooks/use-theme';
+import { useVerticalBarEdge, type VerticalBarEdge } from '@/hooks/use-vertical-bar';
 
-import { MINIMIZE_SPRING, setMinimized, useMinimizeState } from './minimize-context';
+import { setMinimized, useMinimizeState } from './minimize-context';
 import { CHROME_BLUR_BLEED, ProgressiveBlur } from './progressive-blur';
 
 const AnimatedGlassView = Animated.createAnimatedComponent(GlassView);
@@ -54,6 +55,17 @@ const ITEM_PAD_V = 7;
 /** Highlight content heights — radius must track h/2 for a true capsule. */
 const HIGHLIGHT_EXPANDED = ICON_SIZE + LABEL_BLOCK + ITEM_PAD_V * 2;
 const HIGHLIGHT_MINIMIZED = ICON_SIZE + ITEM_PAD_V * 2;
+
+/** iPhone Duo vertical rail capsule geometry, matched to iOS 27's native
+ * vertical tab bar (50pt wide, 50pt per icon slot, 6pt vertical pad, 23pt
+ * inset from the bottom and outer rail edge so it shares the status bar spine). */
+const RAIL_WIDTH = 50;
+const RAIL_ITEM_HEIGHT = 50;
+const RAIL_PAD_V = 6;
+const RAIL_HIGHLIGHT_WIDTH = 42;
+const RAIL_HIGHLIGHT_HEIGHT = 48;
+const RAIL_EDGE_MARGIN = 23;
+
 /**
  * Slide spring: interruptible by design — rapid tab-hopping retargets with
  * preserved velocity. Slight under-damping gives the pill a tiny settle,
@@ -106,6 +118,7 @@ type BarContextValue = {
   slideIndex: SharedValue<number>;
   isDragging: SharedValue<boolean>;
   theme: GlassTabBarTheme;
+  isRail: boolean;
 };
 
 const BarContext = createContext<BarContextValue | null>(null);
@@ -116,6 +129,8 @@ export type GlassTabBarProps = TabListProps & {
   theme?: Partial<GlassTabBarTheme>;
   /** Haptic tick while the scrub crosses tab boundaries (iOS). */
   haptics?: boolean;
+  /** Override detected vertical rail placement (defaults to iOS verticalBarEdge). */
+  railEdge?: VerticalBarEdge;
   /** Extra (animated) style on the bar's root — e.g. the app-intro entrance.
    * A prop instead of a wrapper view because expo-router's TabList must keep
    * the bar as its direct `asChild` element for trigger parsing. */
@@ -124,19 +139,25 @@ export type GlassTabBarProps = TabListProps & {
 
 /**
  * Floating liquid-glass tab bar with Revolut-style minimize-on-scroll,
- * a sliding highlight, and finger scrubbing. Use via `TabList asChild`
- * with expo-router's headless tabs.
+ * a sliding highlight, and finger scrubbing. Automatically adapts into a
+ * vertical bottom-rail capsule on iPhone Duo (matching native iOS 27 tabs)
+ * when `UITraitCollection.verticalBarEdge` reports a leading or trailing rail.
  */
 export function GlassTabBar({
   children,
   onIndexSelected,
   theme: themeOverrides,
   haptics = true,
+  railEdge: railEdgeOverride,
   entranceStyle,
   ...props
 }: GlassTabBarProps) {
   const insets = useSafeAreaInsets();
-  const scheme = useColorScheme();
+  const { scheme } = useTheme();
+  const detectedRailEdge = useVerticalBarEdge();
+  const railEdge = railEdgeOverride ?? detectedRailEdge;
+  const isRail = railEdge !== 'none';
+
   const minimized = useMinimizeState();
   const progress = minimized.progress;
   const slideIndex = useSharedValue(0);
@@ -161,10 +182,58 @@ export function GlassTabBar({
 
   // Scrubbing: the highlight tracks the finger 1:1 while dragging (no spring
   // — it must feel attached), haptic ticks fire on boundary crossings, and
-  // navigation happens only on release. Taps are handled by a Tap gesture
-  // racing the pan — the detector consumes the bar's touches, so the inner
-  // Pressables never receive them.
+  // navigation happens only on release. Switches axis automatically between
+  // horizontal bottom bar and vertical iPhone Duo rail.
   const gesture = useMemo(() => {
+    if (isRail) {
+      const indexAtY = (y: number) => {
+        'worklet';
+        const raw = (y - RAIL_PAD_V) / RAIL_ITEM_HEIGHT - 0.5;
+        return Math.min(Math.max(raw, 0), tabCount - 1);
+      };
+
+      const pan = Gesture.Pan()
+        .activeOffsetY([-6, 6])
+        .failOffsetX([-14, 14])
+        .onStart(() => {
+          isDragging.value = true;
+          lastTicked.value = Math.round(slideIndex.value);
+        })
+        .onUpdate((event) => {
+          const index = indexAtY(event.y);
+          slideIndex.value = index;
+
+          const rounded = Math.round(index);
+          if (rounded !== lastTicked.value) {
+            lastTicked.value = rounded;
+            runOnJS(tick)();
+          }
+        })
+        .onFinalize(() => {
+          if (!isDragging.value) {
+            return;
+          }
+          const rounded = Math.round(slideIndex.value);
+          slideIndex.value = withSpring(rounded, SLIDE_SPRING);
+          runOnJS(selectIndex)(rounded);
+          isDragging.value = false;
+        });
+
+      const tap = Gesture.Tap()
+        .maxDistance(16)
+        .maxDuration(400)
+        .onEnd((event, success) => {
+          if (!success) {
+            return;
+          }
+          const index = Math.round(indexAtY(event.y));
+          slideIndex.value = withSpring(index, SLIDE_SPRING);
+          runOnJS(selectIndex)(index);
+        });
+
+      return Gesture.Race(pan, tap);
+    }
+
     const indexAtX = (x: number, minimizedValue: number) => {
       'worklet';
       const itemWidth = interpolate(
@@ -224,9 +293,15 @@ export function GlassTabBar({
       });
 
     return Gesture.Race(pan, tap);
-  }, [tabCount, selectIndex, tick, isDragging, lastTicked, slideIndex, minimized, progress]);
+  }, [isRail, tabCount, selectIndex, tick, isDragging, lastTicked, slideIndex, minimized, progress]);
 
   const barStyle = useAnimatedStyle(() => {
+    if (isRail) {
+      return {
+        width: RAIL_WIDTH,
+        height: RAIL_ITEM_HEIGHT * tabCount + RAIL_PAD_V * 2,
+      };
+    }
     const height = interpolate(
       progress.value,
       [0, 1],
@@ -244,24 +319,36 @@ export function GlassTabBar({
       // Revolut-style: the pill shrinks in both dimensions.
       width: itemWidth * tabCount + ROW_PAD_H * 2,
     };
-  });
+  }, [isRail, tabCount]);
 
-  // The capsule shape lives on the glass view itself: iOS 26 glass renders
+  // The capsule shape lives on the glass view itself: iOS 26+ glass renders
   // its own native corner configuration (true squircle + rim lighting).
   // Clipping a rectangular glass with an RN mask breaks that.
-  const shapeStyle = useAnimatedStyle(() => {
-    const height = interpolate(
-      progress.value,
-      [0, 1],
-      [EXPANDED_HEIGHT, MINIMIZED_HEIGHT],
-      Extrapolation.CLAMP,
-    );
-    return { borderRadius: radius.full };
-  });
+  const shapeStyle = useAnimatedStyle(() => ({
+    borderRadius: radius.full,
+  }));
 
   // One shared highlight that slides between tabs (transform-only → GPU).
   // All geometry derives from shared values, never from layout callbacks.
   const highlightStyle = useAnimatedStyle(() => {
+    if (isRail) {
+      return {
+        width: RAIL_HIGHLIGHT_WIDTH,
+        height: RAIL_HIGHLIGHT_HEIGHT,
+        borderRadius: radius.full,
+        left: (RAIL_WIDTH - RAIL_HIGHLIGHT_WIDTH) / 2,
+        top: 0,
+        transform: [
+          { translateX: 0 },
+          {
+            translateY:
+              RAIL_PAD_V +
+              RAIL_ITEM_HEIGHT * slideIndex.value +
+              (RAIL_ITEM_HEIGHT - RAIL_HIGHLIGHT_HEIGHT) / 2,
+          },
+        ],
+      };
+    }
     const barHeight = interpolate(
       progress.value,
       [0, 1],
@@ -284,15 +371,19 @@ export function GlassTabBar({
       height,
       width: itemWidth,
       borderRadius: radius.full,
+      left: 0,
       top: (barHeight - height) / 2,
-      transform: [{ translateX: ROW_PAD_H + itemWidth * slideIndex.value }],
+      transform: [
+        { translateX: ROW_PAD_H + itemWidth * slideIndex.value },
+        { translateY: 0 },
+      ],
     };
-  });
+  }, [isRail]);
 
   const bottomOffset = Math.max(insets.bottom - 16, 12);
   const barContext = useMemo(
-    () => ({ slideIndex, isDragging, theme }),
-    [slideIndex, isDragging, theme],
+    () => ({ slideIndex, isDragging, theme, isRail }),
+    [slideIndex, isDragging, theme, isRail],
   );
 
   const barContent = (
@@ -301,7 +392,6 @@ export function GlassTabBar({
         style={[
           {
             position: 'absolute',
-            left: 0,
             backgroundColor: theme.highlight,
             borderCurve: 'continuous',
           },
@@ -309,26 +399,98 @@ export function GlassTabBar({
         ]}
       />
       <View
-        style={{
-          flex: 1,
-          flexDirection: 'row',
-          alignItems: 'center',
-          paddingHorizontal: ROW_PAD_H,
-        }}>
+        accessibilityRole="tablist"
+        accessibilityLabel="Tab bar"
+        style={
+          isRail
+            ? {
+                flex: 1,
+                flexDirection: 'column',
+                alignItems: 'center',
+                paddingVertical: RAIL_PAD_V,
+              }
+            : {
+                flex: 1,
+                flexDirection: 'row',
+                alignItems: 'center',
+                paddingHorizontal: ROW_PAD_H,
+              }
+        }>
         <BarContext.Provider value={barContext}>{children}</BarContext.Provider>
       </View>
     </>
   );
 
+  const pillSurface = (
+    <GestureDetector gesture={gesture}>
+      {/* The glass view IS the bar container: touches on the tabs land
+          inside its native bounds, so `isInteractive` responds to presses.
+          As a detached sibling it never receives them. Keyed by axis so the
+          native corner configuration re-measures cleanly on fold/unfold. */}
+      {isLiquidGlassAvailable() ? (
+        <AnimatedGlassView
+          key={isRail ? 'rail' : 'bottom'}
+          accessibilityLabel="Tab bar"
+          glassEffectStyle="regular"
+          isInteractive
+          style={[
+            { backgroundColor: theme.glassTint, borderCurve: 'continuous' },
+            barStyle,
+            shapeStyle,
+          ]}>
+          {barContent}
+        </AnimatedGlassView>
+      ) : (
+        <Animated.View
+          key={isRail ? 'rail' : 'bottom'}
+          accessibilityLabel="Tab bar"
+          style={[
+            { backgroundColor: theme.solidFallback, borderCurve: 'continuous' },
+            barStyle,
+            shapeStyle,
+          ]}>
+          {barContent}
+        </Animated.View>
+      )}
+    </GestureDetector>
+  );
+
+  if (isRail) {
+    const railInset = railEdge === 'leading' ? insets.left : insets.right;
+    const edgeOffset =
+      railInset > RAIL_WIDTH + RAIL_EDGE_MARGIN * 2
+        ? Math.round((railInset - RAIL_WIDTH) / 2)
+        : RAIL_EDGE_MARGIN;
+    const railBottomOffset = Math.max(insets.bottom, RAIL_EDGE_MARGIN);
+
+    return (
+      <Animated.View
+        {...props}
+        accessibilityLabel="Tab bar"
+        pointerEvents="box-none"
+        style={[
+          {
+            position: 'absolute',
+            bottom: railBottomOffset,
+            ...(railEdge === 'leading' ? { left: edgeOffset } : { right: edgeOffset }),
+          },
+          entranceStyle,
+        ]}>
+        {pillSurface}
+      </Animated.View>
+    );
+  }
+
   return (
     <Animated.View
       {...props}
+      accessibilityLabel="Tab bar"
       pointerEvents="box-none"
       style={[{ position: 'absolute', left: 0, right: 0, bottom: 0 }, entranceStyle]}>
       {/* Progressive blur rising from the screen's bottom edge behind the pill. */}
       <ProgressiveBlur
         direction="bottom"
-        tint={scheme === 'dark' ? 'dark' : 'light'}
+        tint={scheme}
         style={{
           position: 'absolute',
           left: 0,
@@ -338,34 +500,15 @@ export function GlassTabBar({
         }}
       />
       <View
+        accessibilityLabel="Tab bar"
         pointerEvents="box-none"
-        style={{ alignItems: 'center', marginBottom: bottomOffset }}>
-        <GestureDetector gesture={gesture}>
-          {/* The glass view IS the bar container: touches on the tabs land
-              inside its native bounds, so `isInteractive` responds to presses.
-              As a detached sibling it never receives them. */}
-          {isLiquidGlassAvailable() ? (
-            <AnimatedGlassView
-              glassEffectStyle="regular"
-              isInteractive
-              style={[
-                { backgroundColor: theme.glassTint, borderCurve: 'continuous' },
-                barStyle,
-                shapeStyle,
-              ]}>
-              {barContent}
-            </AnimatedGlassView>
-          ) : (
-            <Animated.View
-              style={[
-                { backgroundColor: theme.solidFallback, borderCurve: 'continuous' },
-                barStyle,
-                shapeStyle,
-              ]}>
-              {barContent}
-            </Animated.View>
-          )}
-        </GestureDetector>
+        style={{
+          alignItems: 'center',
+          marginBottom: bottomOffset,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+        }}>
+        {pillSurface}
       </View>
     </Animated.View>
   );
@@ -380,7 +523,7 @@ function TabGlyph({ item, tint }: { item: GlassTabItem; tint: string }) {
   );
 }
 
-/** One tab trigger: icon + label that fades when minimized. */
+/** One tab trigger: icon + label horizontally, or icon-only in the Duo rail. */
 export function GlassTabButton({
   item,
   index,
@@ -390,10 +533,11 @@ export function GlassTabButton({
 }: TabTriggerSlotProps & { item: GlassTabItem; index: number }) {
   const minimized = useMinimizeState();
   const progress = minimized.progress;
-  const scheme = useColorScheme();
+  const { scheme } = useTheme();
   const bar = use(BarContext);
   const theme = bar?.theme ?? (scheme === 'dark' ? DARK_THEME : LIGHT_THEME);
   const slideIndex = bar?.slideIndex;
+  const isRail = bar?.isRail ?? false;
 
   // Covers programmatic navigation too (deep links, back gestures). While
   // scrubbing, the finger owns the highlight — never fight it with a spring.
@@ -434,41 +578,55 @@ export function GlassTabButton({
     ),
   }));
 
+  const glyphStack = (
+    <View>
+      <TabGlyph item={item} tint={theme.inactiveTint} />
+      <Animated.View
+        style={[
+          StyleSheet.absoluteFill,
+          { alignItems: 'center', justifyContent: 'center' },
+          activeGlyphStyle,
+        ]}>
+        <TabGlyph item={item} tint={theme.activeTint} />
+      </Animated.View>
+    </View>
+  );
+
   return (
     <Pressable
       {...props}
+      accessibilityRole="tab"
+      accessibilityLabel={item.label}
+      accessibilityState={{ selected: Boolean(isFocused) }}
       onPress={(event) => {
         // The GestureDetector normally consumes touches; this still fires
         // for accessibility activation (VoiceOver) and keyboard focus.
         if (bar) bar.slideIndex.value = withSpring(index, SLIDE_SPRING);
-        setMinimized(minimized, 0);
+        if (!isRail) setMinimized(minimized, 0);
         onPress?.(event);
       }}
-      style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-      <Animated.View
-        style={[
-          { alignSelf: 'stretch', alignItems: 'center', paddingTop: ITEM_PAD_V, overflow: 'hidden' },
-          boxStyle,
-        ]}>
-        {/* Inactive glyph underneath, active glyph crossfading on top. */}
-        <View>
-          <TabGlyph item={item} tint={theme.inactiveTint} />
-          <Animated.View
-            style={[
-              StyleSheet.absoluteFill,
-              { alignItems: 'center', justifyContent: 'center' },
-              activeGlyphStyle,
-            ]}>
-            <TabGlyph item={item} tint={theme.activeTint} />
-          </Animated.View>
-        </View>
-        {/* Fades out and is clipped by the shrinking box — no layout anim. */}
-        <Animated.Text
-          numberOfLines={1}
-          style={[styles.label, labelStyle]}>
-          {item.label}
-        </Animated.Text>
-      </Animated.View>
+      style={
+        isRail
+          ? { width: RAIL_WIDTH, height: RAIL_ITEM_HEIGHT, alignItems: 'center', justifyContent: 'center' }
+          : { flex: 1, alignItems: 'center', justifyContent: 'center' }
+      }>
+      {isRail ? (
+        glyphStack
+      ) : (
+        <Animated.View
+          style={[
+            { alignSelf: 'stretch', alignItems: 'center', paddingTop: ITEM_PAD_V, overflow: 'hidden' },
+            boxStyle,
+          ]}>
+          {glyphStack}
+          {/* Fades out and is clipped by the shrinking box — no layout anim. */}
+          <Animated.Text
+            numberOfLines={1}
+            style={[styles.label, labelStyle]}>
+            {item.label}
+          </Animated.Text>
+        </Animated.View>
+      )}
     </Pressable>
   );
 }
