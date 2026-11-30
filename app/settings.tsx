@@ -1,6 +1,7 @@
 import { useClerk, useUser } from '@clerk/expo';
 import { useMutation } from 'convex/react';
 import { CheckmarkCircle02Icon } from '@hugeicons-pro/core-solid-rounded';
+import { AiSparklesIcon, ArrowRight01Icon } from '@hugeicons-pro/core-stroke-rounded';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import * as Haptics from 'expo-haptics';
 import { Observe } from 'expo-observe';
@@ -25,6 +26,7 @@ import { GOAL_OPTIONS } from '@/constants/goals';
 import { SKILL_GOALS, SKILL_LABELS, SKILL_ORDER } from '@/constants/metrics';
 import { radius, spacing, type } from '@/constants/theme';
 import { useMarkInteractive } from '@/hooks/use-mark-interactive';
+import { useProAccess } from '@/hooks/use-pro-access';
 import { useSetting } from '@/hooks/use-settings';
 import { useTheme } from '@/hooks/use-theme';
 import { api } from '@/convex/_generated/api';
@@ -36,6 +38,7 @@ const TOOLBAR_TITLE_WIDTH = 200;
 const TOOLBAR_TITLE_HEIGHT = 36;
 
 const CHECK_SIZE = 22;
+const PLAN_ICON_TILE = 36;
 const MAX_NAME = 24;
 
 /** Minimum row height, so a one-line row still reads as a tappable list row and
@@ -125,6 +128,7 @@ function SettingsContent() {
   const insets = useSafeAreaInsets();
   const { user } = useUser();
   const { signOut } = useClerk();
+  const pro = useProAccess();
   const deleteRemoteBatch = useMutation(api.account.deleteAll);
   const [displayName, setDisplayName] = useSetting('displayName');
   const [accentLocale, setAccentLocale] = useSetting('accentLocale');
@@ -310,9 +314,49 @@ function SettingsContent() {
             disabled={busy}
             onPress={confirmDelete}
             style={({ pressed }) => [styles.row, { opacity: pressed || busy ? 0.6 : 1 }]}>
-            <ThemedText variant="headline" weight="regular" style={{ color: colors.danger }}>
+            <ThemedText variant="headline" weight="regular" tone="danger">
               Delete account
             </ThemedText>
+          </Pressable>
+        </SettingsCard>
+
+        <Eyebrow>CLARITY PRO</Eyebrow>
+        <SettingsCard>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              Haptics.selectionAsync();
+              router.push(pro.isPro ? '/manage-subscription' : '/paywall');
+            }}
+            style={({ pressed }) => [styles.row, { opacity: pressed ? 0.6 : 1 }]}>
+            <View style={[styles.planIconTile, { backgroundColor: colors.fill }]}>
+              <HugeiconsIcon
+                icon={AiSparklesIcon}
+                size={18}
+                color={colors.foreground}
+                strokeWidth={1.8}
+              />
+            </View>
+            <View style={styles.rowText}>
+              <ThemedText variant="headline">
+                {pro.isPro ? 'Clarity Pro' : 'Upgrade to Clarity Pro'}
+              </ThemedText>
+              <ThemedText variant="footnote" tone="tertiary">
+                {pro.isPro
+                  ? 'Active · Manage your subscription'
+                  : pro.isLoading
+                    ? 'Unlimited coaching and sound-level feedback'
+                    : pro.remaining > 0
+                      ? `${pro.remaining} free ${pro.remaining === 1 ? 'preview' : 'previews'} available this month`
+                      : 'Unlimited coaching, sound scores, and trends'}
+              </ThemedText>
+            </View>
+            <HugeiconsIcon
+              icon={ArrowRight01Icon}
+              size={18}
+              color={colors.tertiary}
+              strokeWidth={1.8}
+            />
           </Pressable>
         </SettingsCard>
 
@@ -472,6 +516,14 @@ const styles = StyleSheet.create({
   rowText: {
     flex: 1,
     gap: spacing.xxs,
+  },
+  planIconTile: {
+    width: PLAN_ICON_TILE,
+    height: PLAN_ICON_TILE,
+    borderRadius: radius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
   },
   nameInput: {
     ...type.headline,

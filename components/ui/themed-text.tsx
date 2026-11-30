@@ -14,6 +14,7 @@ export type TextTone =
   | 'accent'
   | 'positive'
   | 'focus'
+  | 'danger'
   | 'marketingPrimary'
   | 'marketingSecondary'
   | 'marketingInverse'
@@ -54,6 +55,7 @@ export function ThemedText({
     accent: colors.accent,
     positive: colors.positive,
     focus: colors.focus,
+    danger: colors.danger,
     marketingPrimary: colors.marketingInk,
     marketingSecondary: colors.marketingMuted,
     marketingInverse: colors.marketingOnInverse,

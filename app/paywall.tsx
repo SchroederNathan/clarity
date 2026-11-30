@@ -1,13 +1,8 @@
 import { Tick02Icon } from '@hugeicons-pro/core-stroke-rounded';
-import { CheckmarkCircle02Icon, Crown02Icon } from '@hugeicons-pro/core-solid-rounded';
+import { CheckmarkCircle02Icon } from '@hugeicons-pro/core-solid-rounded';
 import { HugeiconsIcon } from '@hugeicons/react-native';
-import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import * as Haptics from 'expo-haptics';
 import { router, useLocalSearchParams } from 'expo-router';
-import { getPremiumIdentity, refreshProAccess } from '@/services/pro-access';
-import { getIdentifiedPurchaserId } from '@/services/auth-state';
-import { settlePaywall } from '@/services/paywall-intent';
-import { beginPaywallVisit, newTelemetryId, paywallSource, proEvent } from '@/services/observe-events';
 import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -30,16 +25,17 @@ import {
 import { PACKAGE_TYPE, type PurchasesPackage } from 'react-native-purchases';
 
 import { ModalCloseToolbar } from '@/components/modal-close-toolbar';
-import { OptionCard, PrimaryButton, ThemedText } from '@/components/ui';
-import { radius, spacing } from '@/constants/theme';
+import { ClarityMark } from '@/components/ui/clarity-mark';
+import { GlassSurface, OptionCard, PrimaryButton, ThemedText } from '@/components/ui';
+import { buttons, radius, spacing } from '@/constants/theme';
 import { useMarkInteractive } from '@/hooks/use-mark-interactive';
 import { useSubscription } from '@/hooks/use-subscription';
 import { useTheme } from '@/hooks/use-theme';
+import { getIdentifiedPurchaserId } from '@/services/auth-state';
+import { beginPaywallVisit, newTelemetryId, paywallSource, proEvent } from '@/services/observe-events';
+import { settlePaywall } from '@/services/paywall-intent';
+import { getPremiumIdentity, refreshProAccess } from '@/services/pro-access';
 import { fetchCurrentOffering, purchasePackage } from '@/services/purchases';
-
-/** The Pro crown. Not a palette token: it is an illustrative glyph color, fixed
- * in both schemes, matching the header crown in `header-actions.tsx`. */
-const PRO_GOLD = '#FFB000';
 
 /** Apple's standard EULA, which covers auto-renewing subscriptions. */
 const TERMS_URL = 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/';
@@ -79,7 +75,7 @@ function sortPlans(packages: PurchasesPackage[]): PurchasesPackage[] {
 }
 
 /**
- * "Save 44%": the annual price against a year of the monthly plan. Derived from
+ * "Save 33%": the annual price against a year of the monthly plan. Derived from
  * the store's own numbers so it can never disagree with the prices shown; null
  * when either plan is missing or the math yields nothing worth bragging about.
  */
@@ -99,7 +95,6 @@ function annualSavings(plans: PurchasesPackage[]): number | null {
  * so the next person is not guessing.
  */
 function PurchasesUnavailable() {
-  const { colors } = useTheme();
   const insets = useSafeAreaInsets();
 
   return (
@@ -113,9 +108,9 @@ function PurchasesUnavailable() {
           paddingRight: insets.right + spacing.xxxl,
         },
       ]}>
-      <View style={[styles.iconTile, { backgroundColor: colors.card }]}>
-        <HugeiconsIcon icon={Crown02Icon} size={32} color={PRO_GOLD} />
-      </View>
+      <GlassSurface radius="xl" style={styles.unavailableTile}>
+        <ClarityMark size={32} />
+      </GlassSurface>
       <ThemedText variant="title" style={styles.centeredText}>
         Clarity Pro is unavailable
       </ThemedText>
@@ -129,8 +124,7 @@ function PurchasesUnavailable() {
 
 /**
  * One plan as a carousel card: the badge and selection indicator on top, the
- * name and price stacked below. The row form this replaced could lean on the
- * full screen width; a card that is a fraction of it has to go vertical.
+ * name and price stacked below.
  */
 function PlanCard({
   plan,
@@ -141,7 +135,7 @@ function PlanCard({
 }: {
   plan: PurchasesPackage;
   selected: boolean;
-  /** "Save 44%" badge value; only the annual card gets one. */
+  /** "Save 33%" badge value; only the annual card gets one. */
   savings: number | null;
   /** Set by the carousel so a slice of the next card stays in view. */
   width: number;
@@ -164,15 +158,19 @@ function PlanCard({
       <View style={styles.planBody}>
         <View style={styles.planTopRow}>
           {savings !== null && (
-            <View style={[styles.saveBadge, { backgroundColor: colors.accentBg }]}>
-              <ThemedText variant="caption" weight="semibold" tone="accent">
+            <View style={[styles.saveBadge, { backgroundColor: colors.fill }]}>
+              <ThemedText variant="caption" weight="semibold" tone="primary" style={styles.tabular}>
                 Save {savings}%
               </ThemedText>
             </View>
           )}
           <View style={styles.planIndicator}>
             {selected ? (
-              <HugeiconsIcon icon={CheckmarkCircle02Icon} size={INDICATOR_SIZE} color={colors.accent} />
+              <HugeiconsIcon
+                icon={CheckmarkCircle02Icon}
+                size={INDICATOR_SIZE}
+                color={colors.foreground}
+              />
             ) : (
               <View style={[styles.radio, { borderColor: colors.track }]} />
             )}
@@ -180,8 +178,10 @@ function PlanCard({
         </View>
         <View style={styles.planText}>
           <ThemedText variant="title3">{labels.title}</ThemedText>
-          <ThemedText variant="title">{plan.product.priceString}</ThemedText>
-          <ThemedText variant="footnote" tone="secondary">
+          <ThemedText variant="title" style={styles.tabular}>
+            {plan.product.priceString}
+          </ThemedText>
+          <ThemedText variant="footnote" tone="secondary" style={styles.tabular}>
             {caption}
           </ThemedText>
         </View>
@@ -195,9 +195,7 @@ function PlanCard({
  *
  * Layout and copy live here; prices come from the store via the Current
  * offering's packages, so a price change in App Store Connect (or a plan-mix
- * change in the RevenueCat dashboard) still needs no release. Only wording and
- * layout changes do — that is the trade against the previous dashboard-hosted
- * paywall, accepted so the screen can speak the app's own design language.
+ * change in the RevenueCat dashboard) still needs no release.
  *
  * Presented as a modal from the root layout. For gating a locked feature in
  * place, prefer `usePaywall().requirePro` over navigating here.
@@ -268,7 +266,10 @@ function PaywallContent() {
         else visit?.failed('no_plans');
       })
       .catch(() => {
-        if (alive) { setLoadFailed(true); visit?.failed('offering_failed'); }
+        if (alive) {
+          setLoadFailed(true);
+          visit?.failed('offering_failed');
+        }
       });
     return () => {
       alive = false;
@@ -298,31 +299,61 @@ function PaywallContent() {
     setSelectedId(plan.identifier);
   };
 
-  const verifyAndClose = async (action: 'purchase' | 'restore', operationId: string, visit: ReturnType<typeof beginPaywallVisit>) => {
+  const verifyAndClose = async (
+    action: 'purchase' | 'restore',
+    operationId: string,
+    visit: ReturnType<typeof beginPaywallVisit>,
+  ) => {
     const attributes = { ...visit.attributes, operationId, action };
     const startedAt = performance.now();
     let verified: Awaited<ReturnType<typeof refreshProAccess>>;
     try {
       verified = await refreshProAccess();
     } catch {
-      proEvent('verification_resolved', { ...attributes, outcome: 'failed', durationMs: Math.round(performance.now() - startedAt) });
-      Alert.alert('Purchase received', 'We could not verify access yet. Your purchase is safe. Check your connection and use Restore purchase.');
+      proEvent('verification_resolved', {
+        ...attributes,
+        outcome: 'failed',
+        durationMs: Math.round(performance.now() - startedAt),
+      });
+      Alert.alert(
+        'Purchase received',
+        'We could not verify access yet. Your purchase is safe. Check your connection and use Restore purchase.',
+      );
       return;
     }
-    proEvent('verification_resolved', { ...attributes, outcome: verified.isPro ? 'verified' : 'pending', durationMs: Math.round(performance.now() - startedAt) });
+    proEvent('verification_resolved', {
+      ...attributes,
+      outcome: verified.isPro ? 'verified' : 'pending',
+      durationMs: Math.round(performance.now() - startedAt),
+    });
     if (verified.isPro) {
       proEvent('activated', attributes);
       close(true);
-    } else Alert.alert('Confirming your purchase', 'Your purchase is processing. Use Restore purchase to check again.');
+    } else {
+      Alert.alert(
+        'Confirming your purchase',
+        'Your purchase is processing. Use Restore purchase to check again.',
+      );
+    }
   };
 
   const purchaseIdentityReady = (action: 'purchase' | 'restore') => {
     const owner = getPremiumIdentity();
     if (owner && getIdentifiedPurchaserId() === owner) return true;
-    if (telemetry.current) proEvent('purchase_blocked', { ...telemetry.current.attributes, action, reason: 'identity_not_ready' });
-    Alert.alert('Connecting your account', 'Please wait for your account to connect, then try again.');
+    if (telemetry.current) {
+      proEvent('purchase_blocked', {
+        ...telemetry.current.attributes,
+        action,
+        reason: 'identity_not_ready',
+      });
+    }
+    Alert.alert(
+      'Connecting your account',
+      'Please wait for your account to connect, then try again.',
+    );
     return false;
   };
+
   const buy = async () => {
     if (!selected || busy || !purchaseIdentityReady('purchase') || !telemetry.current) return;
     const visit = telemetry.current;
@@ -335,7 +366,11 @@ function PaywallContent() {
     try {
       const result = await purchasePackage(selected);
       resolved = true;
-      proEvent('purchase_resolved', { ...attributes, outcome: result.outcome, durationMs: Math.round(performance.now() - startedAt) });
+      proEvent('purchase_resolved', {
+        ...attributes,
+        outcome: result.outcome,
+        durationMs: Math.round(performance.now() - startedAt),
+      });
       switch (result.outcome) {
         case 'purchased':
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -343,7 +378,10 @@ function PaywallContent() {
           await verifyAndClose('purchase', operationId, visit);
           return;
         case 'pending':
-          Alert.alert('Payment pending', 'Your payment is still processing. Clarity Pro unlocks as soon as it clears.');
+          Alert.alert(
+            'Payment pending',
+            'Your payment is still processing. Clarity Pro unlocks as soon as it clears.',
+          );
           return;
         case 'failed':
           Alert.alert('Purchase failed', result.message);
@@ -352,9 +390,20 @@ function PaywallContent() {
           return;
       }
     } catch {
-      if (!resolved) proEvent('purchase_resolved', { ...attributes, outcome: 'failed', durationMs: Math.round(performance.now() - startedAt) });
-      Alert.alert('Purchase could not finish', 'Please try again, or restore your purchase if you already paid.');
-    } finally { setBusy(false); }
+      if (!resolved) {
+        proEvent('purchase_resolved', {
+          ...attributes,
+          outcome: 'failed',
+          durationMs: Math.round(performance.now() - startedAt),
+        });
+      }
+      Alert.alert(
+        'Purchase could not finish',
+        'Please try again, or restore your purchase if you already paid.',
+      );
+    } finally {
+      setBusy(false);
+    }
   };
 
   const restorePurchase = async () => {
@@ -369,21 +418,36 @@ function PaywallContent() {
     try {
       const result = await restore();
       resolved = true;
-      proEvent('restore_resolved', { ...attributes, outcome: result.outcome, durationMs: Math.round(performance.now() - startedAt) });
+      proEvent('restore_resolved', {
+        ...attributes,
+        outcome: result.outcome,
+        durationMs: Math.round(performance.now() - startedAt),
+      });
       if (result.outcome === 'restored') {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         await verifyAndClose('restore', operationId, visit);
         return;
       }
       if (result.outcome === 'nothingToRestore') {
-        Alert.alert('Nothing to restore', 'We could not find a Clarity Pro purchase on this store account. Make sure you are signed in with the account you bought it on.');
+        Alert.alert(
+          'Nothing to restore',
+          'We could not find a Clarity Pro purchase on this store account. Make sure you are signed in with the account you bought it on.',
+        );
         return;
       }
       Alert.alert('Restore failed', result.message);
     } catch {
-      if (!resolved) proEvent('restore_resolved', { ...attributes, outcome: 'failed', durationMs: Math.round(performance.now() - startedAt) });
+      if (!resolved) {
+        proEvent('restore_resolved', {
+          ...attributes,
+          outcome: 'failed',
+          durationMs: Math.round(performance.now() - startedAt),
+        });
+      }
       Alert.alert('Restore could not finish', 'Check your connection and try again.');
-    } finally { setBusy(false); }
+    } finally {
+      setBusy(false);
+    }
   };
 
   if (!available) return <PurchasesUnavailable />;
@@ -402,32 +466,31 @@ function PaywallContent() {
           },
         ]}
         showsVerticalScrollIndicator={false}>
-        <View style={styles.brandRow}>
-          <HugeiconsIcon icon={Crown02Icon} size={28} color={PRO_GOLD} />
-          <ThemedText variant="title">Clarity</ThemedText>
-          {isLiquidGlassAvailable() ? (
-            <GlassView glassEffectStyle="regular" tintColor={colors.inverseSurface} style={styles.proBadge}>
-              <ThemedText variant="callout" tone="inverse">
-                Pro
-              </ThemedText>
-            </GlassView>
-          ) : (
+        <View style={styles.hero}>
+          <View style={styles.brandRow}>
+            <ClarityMark size={26} />
+            <ThemedText variant="title">Clarity</ThemedText>
             <View style={[styles.proBadge, { backgroundColor: colors.inverseSurface }]}>
-              <ThemedText variant="callout" tone="inverse">
-                Pro
+              <ThemedText variant="caption" weight="bold" tone="inverse" style={styles.proBadgeLabel}>
+                PRO
               </ThemedText>
             </View>
-          )}
-        </View>
+          </View>
 
-        <ThemedText variant="largeTitle" style={styles.headline}>
-          Get personal feedback on every practice
-        </ThemedText>
+          <ThemedText variant="largeTitle" style={styles.headline}>
+            Get personal feedback on every practice
+          </ThemedText>
+        </View>
 
         <View style={styles.features}>
           {FEATURES.map((feature) => (
             <View key={feature} style={styles.featureRow}>
-              <HugeiconsIcon icon={Tick02Icon} size={20} color={colors.accent} strokeWidth={2} />
+              <HugeiconsIcon
+                icon={Tick02Icon}
+                size={20}
+                color={colors.foreground}
+                strokeWidth={2}
+              />
               <ThemedText variant="bodyProse" tone="secondary" style={styles.featureText}>
                 {feature}
               </ThemedText>
@@ -486,12 +549,8 @@ function PaywallContent() {
           </ScrollView>
         )}
 
-        <Pressable onPress={() => close()} accessibilityRole="button" style={{ padding: spacing.md, alignItems: 'center' }}>
-          <ThemedText variant="callout" tone="secondary">Continue free</ThemedText>
-        </Pressable>
-
         <PrimaryButton
-          title="Continue with Clarity Pro"
+          title={busy ? 'Completing purchase…' : 'Continue with Clarity Pro'}
           onPress={buy}
           disabled={busy || !selected}
           style={styles.cta}
@@ -551,14 +610,17 @@ const styles = StyleSheet.create({
   centeredText: {
     textAlign: 'center',
   },
-  iconTile: {
+  unavailableTile: {
     width: 64,
     height: 64,
-    borderRadius: radius.md,
-    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: spacing.sm,
+  },
+  hero: {
+    alignItems: 'center',
+    gap: spacing.md,
+    marginBottom: spacing.xxxl,
   },
   brandRow: {
     flexDirection: 'row',
@@ -573,10 +635,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  proBadgeLabel: {
+    letterSpacing: 0.8,
+  },
   headline: {
     textAlign: 'center',
-    marginTop: spacing.xxxl,
-    marginBottom: spacing.xxxl,
+    maxWidth: 380,
   },
   features: {
     gap: spacing.lg,
@@ -639,7 +703,7 @@ const styles = StyleSheet.create({
     marginTop: spacing.xxl,
   },
   pressed: {
-    opacity: 0.85,
+    opacity: buttons.pressedOpacity,
   },
   textButton: {
     alignSelf: 'center',
@@ -652,5 +716,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: spacing.md,
     marginTop: spacing.xs,
+  },
+  tabular: {
+    fontVariant: ['tabular-nums'],
   },
 });

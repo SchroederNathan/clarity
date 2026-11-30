@@ -1,17 +1,21 @@
 import { useProAccess } from '@/hooks/use-pro-access';
+import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { usePaywall } from '@/hooks/use-paywall';
 import {
   AnalyticsUpIcon,
+  ArrowRight01Icon,
+  BookBookmark02Icon,
   CheckmarkBadge01Icon,
   Clock01Icon,
   FireIcon,
   Mic01Icon,
   StarIcon,
 } from '@hugeicons-pro/core-stroke-rounded';
+import { HugeiconsIcon } from '@hugeicons/react-native';
 import { GlassContainer } from 'expo-glass-effect';
 import { useEffect, useMemo, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
 import { RecordsCard, type RecordRow } from '@/components/analytics/records-card';
@@ -23,13 +27,14 @@ import { HeaderActions } from '@/components/header-actions';
 import { CounterCard, SkillCard } from '@/components/metrics';
 import { SegmentedControl } from '@/components/segmented-control';
 import { IntroReveal } from '@/components/splash';
-import { PrimaryButton, SectionHeader, ThemedText } from '@/components/ui';
-import { spacing } from '@/constants/theme';
+import { GlassSurface, SectionHeader, ThemedText } from '@/components/ui';
+import { buttons, radius, spacing } from '@/constants/theme';
 import { useMarkInteractive } from '@/hooks/use-mark-interactive';
 import { useScreenInsets } from '@/hooks/use-screen-insets';
 import { useSessionRecords, useWords } from '@/hooks/use-session-history';
 import { useNow } from '@/hooks/use-now';
 import { useSpeakingSummary } from '@/hooks/use-speaking-summary';
+import { useTheme } from '@/hooks/use-theme';
 import { formatDayDetail, formatDayRange, formatMonthDay, timeAgo, weekdayInitial } from '@/lib/format';
 import { speakingScore } from '@/lib/score';
 import {
@@ -40,6 +45,7 @@ import {
   totals,
   weeklySpeakingScores,
 } from '@/lib/stats';
+import { savedFeedbackEntries, subscribeFeedback, subscribePro } from '@/services/pro-access';
 
 const MODE_LABELS = { passage: 'Passage', drill: 'Drill', freestyle: 'Freestyle' } as const;
 
@@ -49,6 +55,65 @@ const RANGE_DAYS = [7, 30, null] as const;
 /** What the score delta is measured against, per range. All time has no prior
  * window by construction, so its delta is always null and needs no suffix. */
 const DELTA_SUFFIXES = ['this week', 'this month', undefined] as const;
+const LOCKED_RANGES = [1, 2] as const;
+const FEEDBACK_ICON_TILE = 40;
+
+function SavedFeedbackRow({ count, coachingCount, assessmentCount }: { count: number; coachingCount: number; assessmentCount: number }) {
+  const { colors } = useTheme();
+  const subtitle =
+    count === 0
+      ? 'Completed coaching & sound reports stay yours'
+      : coachingCount > 0 && assessmentCount > 0
+        ? `${coachingCount} coaching · ${assessmentCount} pronunciation`
+        : coachingCount > 0
+          ? `${coachingCount} AI coaching ${coachingCount === 1 ? 'report' : 'reports'} · Read anytime`
+          : `${assessmentCount} pronunciation ${assessmentCount === 1 ? 'report' : 'reports'} · Read anytime`;
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Saved feedback, ${subtitle}`}
+      onPress={() => {
+        Haptics.selectionAsync();
+        router.push('/feedback');
+      }}
+      style={({ pressed }) => pressed && styles.pressed}>
+      <GlassSurface radius="lg" interactive style={styles.feedbackCard}>
+        <View style={[styles.feedbackIconTile, { backgroundColor: colors.fill }]}>
+          <HugeiconsIcon
+            icon={BookBookmark02Icon}
+            size={20}
+            color={colors.foreground}
+            strokeWidth={1.7}
+          />
+        </View>
+        <View style={styles.feedbackCopy}>
+          <ThemedText variant="callout" weight="semibold" numberOfLines={1}>
+            Saved feedback
+          </ThemedText>
+          <ThemedText variant="footnote" weight="regular" tone="secondary" numberOfLines={1}>
+            {subtitle}
+          </ThemedText>
+        </View>
+        <View style={styles.feedbackTrailing}>
+          {count > 0 && (
+            <View style={[styles.feedbackCountPill, { backgroundColor: colors.fill }]}>
+              <ThemedText variant="footnote" weight="semibold" tone="primary" style={styles.tabular}>
+                {count}
+              </ThemedText>
+            </View>
+          )}
+          <HugeiconsIcon
+            icon={ArrowRight01Icon}
+            size={18}
+            color={colors.tertiary}
+            strokeWidth={1.8}
+          />
+        </View>
+      </GlassSurface>
+    </Pressable>
+  );
+}
 
 export default function AnalyticsScreen() {
   useMarkInteractive();
@@ -57,9 +122,29 @@ export default function AnalyticsScreen() {
   const insets = useScreenInsets();
 
   const [range, setRange] = useState(0);
+  const [feedbackEntries, setFeedbackEntries] = useState(savedFeedbackEntries);
   const pro = useProAccess();
   const { requirePro } = usePaywall();
   useEffect(() => { if (!pro.isPro) setRange(0); }, [pro.isPro]);
+  useEffect(() => {
+    const update = () => setFeedbackEntries(savedFeedbackEntries());
+    const stopFeedback = subscribeFeedback(update);
+    const stopIdentity = subscribePro(update);
+    update();
+    return () => {
+      stopFeedback();
+      stopIdentity();
+    };
+  }, []);
+  const feedbackCounts = useMemo(() => {
+    let coaching = 0;
+    let assessment = 0;
+    for (const entry of feedbackEntries) {
+      if (entry.key.startsWith('coach/')) coaching += 1;
+      else if (entry.key.startsWith('assessment/')) assessment += 1;
+    }
+    return { total: coaching + assessment, coaching, assessment };
+  }, [feedbackEntries]);
   const changeRange = (value: number) => {
     if (value === 0 || pro.isPro) setRange(value);
     else void requirePro(() => setRange(value), 'analytics');
@@ -167,10 +252,22 @@ export default function AnalyticsScreen() {
         </IntroReveal>
       </View>
       <IntroReveal order={1} style={styles.control}>
-        <SegmentedControl segments={RANGES} selectedIndex={range} onChange={changeRange} />
+        <SegmentedControl
+          segments={RANGES}
+          selectedIndex={range}
+          onChange={changeRange}
+          lockedIndices={pro.isPro ? undefined : LOCKED_RANGES}
+        />
       </IntroReveal>
-      <PrimaryButton title="Saved feedback" size="md" style={styles.sectionCard} onPress={() => router.push('/feedback')} />
     </>
+  );
+
+  const feedbackRow = (
+    <SavedFeedbackRow
+      count={feedbackCounts.total}
+      coachingCount={feedbackCounts.coaching}
+      assessmentCount={feedbackCounts.assessment}
+    />
   );
 
   const scroll = {
@@ -197,6 +294,9 @@ export default function AnalyticsScreen() {
             subtitle="Finish a practice session and your speaking score, skills, and records will show up here."
           />
         </IntroReveal>
+        <IntroReveal order={3} fade={false} style={styles.feedbackSection}>
+          {feedbackRow}
+        </IntroReveal>
       </Animated.ScrollView>
     );
   }
@@ -213,6 +313,10 @@ export default function AnalyticsScreen() {
           points={chartPoints}
           note={range === 2 ? 'Each bar is one week.' : undefined}
         />
+      </IntroReveal>
+
+      <IntroReveal order={3} fade={false} style={styles.feedbackSection}>
+        {feedbackRow}
       </IntroReveal>
 
       <IntroReveal order={3}>
@@ -306,6 +410,45 @@ const styles = StyleSheet.create({
   },
   sectionCard: {
     marginTop: spacing.md,
+  },
+  feedbackSection: {
+    marginTop: spacing.lg,
+  },
+  feedbackCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.lg,
+  },
+  feedbackIconTile: {
+    width: FEEDBACK_ICON_TILE,
+    height: FEEDBACK_ICON_TILE,
+    borderRadius: radius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  feedbackCopy: {
+    flex: 1,
+    gap: spacing.xxs,
+  },
+  feedbackTrailing: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    flexShrink: 0,
+  },
+  feedbackCountPill: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+    borderRadius: radius.full,
+  },
+  tabular: {
+    fontVariant: ['tabular-nums'],
+  },
+  pressed: {
+    opacity: buttons.pressedOpacity,
   },
   counterGroup: {
     gap: spacing.md,
