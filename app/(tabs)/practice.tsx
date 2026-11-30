@@ -3,7 +3,6 @@ import { router } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, View } from 'react-native';
 import Animated from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useMinimizeOnScroll } from '@/components/glass-tabs';
 import { HeaderActions } from '@/components/header-actions';
@@ -15,10 +14,11 @@ import { IntroReveal } from '@/components/splash';
 import { SectionHeader, ThemedText } from '@/components/ui';
 import { DRILLS } from '@/constants/drills';
 import { PASSAGES } from '@/constants/passages';
-import { spacing, TAB_BAR_SCROLL_INSET } from '@/constants/theme';
+import { spacing } from '@/constants/theme';
 import { randomTopic, TOPICS, type FreestyleTopic } from '@/constants/topics';
 import { useCustomPassages } from '@/hooks/use-custom-passages';
 import { useMarkInteractive } from '@/hooks/use-mark-interactive';
+import { useScreenInsets } from '@/hooks/use-screen-insets';
 import { useDerivedStats, useRecommendations } from '@/hooks/use-session-history';
 import {
   FREESTYLE_ID_PREFIX,
@@ -53,7 +53,7 @@ export default function PracticeScreen() {
   useMarkInteractive();
 
   const onScroll = useMinimizeOnScroll();
-  const insets = useSafeAreaInsets();
+  const insets = useScreenInsets();
 
   const recommendations = useRecommendations();
   const customPassages = useCustomPassages();
@@ -92,8 +92,9 @@ export default function PracticeScreen() {
       style={{ flex: 1 }}
       contentContainerStyle={{
         paddingTop: insets.top + spacing.xxl,
-        paddingHorizontal: SCREEN_PADDING,
-        paddingBottom: TAB_BAR_SCROLL_INSET,
+        paddingLeft: insets.left + SCREEN_PADDING,
+        paddingRight: insets.right + SCREEN_PADDING,
+        paddingBottom: insets.tabBarBottomInset,
       }}>
       {/* Same header composition as Home: title left, streak + avatar right
           (glass capsules → transform-only reveal). */}
@@ -126,8 +127,20 @@ export default function PracticeScreen() {
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          style={styles.drillsRow}
-          contentContainerStyle={styles.drillsContent}>
+          style={[
+            styles.drillsRow,
+            {
+              marginLeft: -(insets.left + SCREEN_PADDING),
+              marginRight: -(insets.right + SCREEN_PADDING),
+            },
+          ]}
+          contentContainerStyle={[
+            styles.drillsContent,
+            {
+              paddingLeft: insets.left + SCREEN_PADDING,
+              paddingRight: insets.right + SCREEN_PADDING,
+            },
+          ]}>
           {DRILLS.map((drill) => (
             <DrillCard key={drill.id} drill={drill} onStart={openContent} />
           ))}
@@ -184,14 +197,12 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   drillsRow: {
-    marginHorizontal: -SCREEN_PADDING,
     marginTop: spacing.sm,
     // The interactive glass press response grows past the card bounds; the
     // scroll view must not clip it (same finding as PassageCarousel).
     overflow: 'visible',
   },
   drillsContent: {
-    paddingHorizontal: SCREEN_PADDING,
     gap: spacing.md,
   },
   sectionBody: {

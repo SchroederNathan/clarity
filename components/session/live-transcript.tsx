@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { fonts } from '@/constants/theme';
+import { useScreenInsets } from '@/hooks/use-screen-insets';
 
 /** Matches the teleprompter's reading-text padding, so switching between a
  * scripted session and a freestyle one doesn't shift the text column. */
@@ -41,6 +42,7 @@ export function LiveTranscript({
   topInset,
   bottomInset,
 }: LiveTranscriptProps) {
+  const insets = useScreenInsets();
   const scrollRef = useRef<ScrollView>(null);
   const [followTail, setFollowTail] = useState(true);
   const empty = finalText.length === 0 && interimText.length === 0;
@@ -59,7 +61,8 @@ export function LiveTranscript({
       contentContainerStyle={{
         paddingTop: topInset,
         paddingBottom: bottomInset,
-        paddingHorizontal: CONTENT_PADDING,
+        paddingLeft: insets.left + CONTENT_PADDING,
+        paddingRight: insets.right + CONTENT_PADDING,
       }}
       showsVerticalScrollIndicator={false}
       onScrollBeginDrag={() => setFollowTail(false)}

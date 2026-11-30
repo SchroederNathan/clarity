@@ -1,13 +1,13 @@
 import type { ReactNode } from 'react';
 import { use, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { KeyboardAwareScrollView, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import Animated, { interpolate, useAnimatedStyle } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PrimaryButton, ThemedText } from '@/components/ui';
 import { CHROME_BLUR_BLEED, ProgressiveBlur } from '@/components/glass-tabs';
 import { onboarding, spacing } from '@/constants/theme';
+import { useScreenInsets } from '@/hooks/use-screen-insets';
 import { useTheme } from '@/hooks/use-theme';
 import { OnboardingHeaderHeightContext } from './header-height-context';
 
@@ -48,7 +48,11 @@ export function OnboardingScreen({
 }: OnboardingScreenProps) {
   const { scheme } = useTheme();
   const headerHeight = use(OnboardingHeaderHeightContext);
-  const insets = useSafeAreaInsets();
+  const insets = useScreenInsets();
+  const { width: windowWidth } = useWindowDimensions();
+  const sideSlack = Math.max(0, (windowWidth - onboarding.contentWidth) / 2);
+  const safeLeft = Math.max(0, insets.left - sideSlack);
+  const safeRight = Math.max(0, insets.right - sideSlack);
   const bottomPad = Math.max(insets.bottom, spacing.lg);
   const [ctaHeight, setCtaHeight] = useState(0);
   // The same math as `KeyboardStickyView` (keyboard height, negative when
@@ -83,7 +87,12 @@ export function OnboardingScreen({
           contentContainerStyle={[
             styles.content,
             centered && styles.centeredContent,
-            { paddingTop: headerHeight + (centered ? spacing.xxl : spacing.xxxl), paddingBottom: ctaHeight + spacing.xxl },
+            {
+              paddingTop: headerHeight + (centered ? spacing.xxl : spacing.xxxl),
+              paddingBottom: ctaHeight + spacing.xxl,
+              paddingLeft: safeLeft + spacing.xxl,
+              paddingRight: safeRight + spacing.xxl,
+            },
           ]}
           scrollIndicatorInsets={{ top: headerHeight, bottom: ctaHeight }}
           keyboardShouldPersistTaps="handled"
@@ -119,7 +128,14 @@ export function OnboardingScreen({
         <View
           pointerEvents="box-none"
           onLayout={(event) => setCtaHeight(event.nativeEvent.layout.height)}
-          style={[styles.cta, { paddingBottom: bottomPad }]}>
+          style={[
+            styles.cta,
+            {
+              paddingBottom: bottomPad,
+              paddingLeft: safeLeft + spacing.xxl,
+              paddingRight: safeRight + spacing.xxl,
+            },
+          ]}>
           <PrimaryButton title={ctaTitle} onPress={onContinue} disabled={ctaDisabled} />
           {footer}
         </View>
@@ -136,7 +152,6 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: onboarding.contentWidth,
     alignSelf: 'center',
-    paddingHorizontal: spacing.xxl,
   },
   heading: {
     gap: spacing.md,
@@ -165,7 +180,6 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: onboarding.contentWidth,
     alignSelf: 'center',
-    paddingHorizontal: spacing.xxl,
     paddingTop: spacing.md,
   },
 });

@@ -2,7 +2,6 @@ import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useMemo } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SkillCard } from '@/components/metrics';
 import { PremiumFeedback } from '@/components/session/premium-feedback';
@@ -16,6 +15,7 @@ import { WordBreakdown } from '@/components/session/word-breakdown';
 import { ThemedText } from '@/components/ui';
 import { SKILL_ORDER } from '@/constants/metrics';
 import { spacing } from '@/constants/theme';
+import { useScreenInsets } from '@/hooks/use-screen-insets';
 import { useTheme } from '@/hooks/use-theme';
 import { useMarkInteractive } from '@/hooks/use-mark-interactive';
 import { useSessionRecords } from '@/hooks/use-session-history';
@@ -52,7 +52,7 @@ export default function ResultsScreen() {
   // screen only once `result` exists.
   useMarkInteractive(result != null);
 
-  const insets = useSafeAreaInsets();
+  const insets = useScreenInsets();
   const { colors } = useTheme();
   const records = useSessionRecords();
   // recordSession() runs before this screen is pushed, so the store already holds
@@ -155,7 +155,8 @@ export default function ResultsScreen() {
         contentContainerStyle={{
           paddingTop: insets.top + CONTENT_TOP_GAP,
           paddingBottom: insets.bottom + FOOTER_SCROLL_INSET,
-          paddingHorizontal: spacing.xl,
+          paddingLeft: insets.left + spacing.xl,
+          paddingRight: insets.right + spacing.xl,
         }}>
         {/* The DERIVED score, never the persisted one. A session below the
             scoring floor has no score at all, and `overallScore` would render a

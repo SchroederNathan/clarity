@@ -20,10 +20,12 @@ export const onboarding = {
     markOverlap: 48,
     displayFontScale: 1.3,
     compactWidth: 405,
+    compactHeight: 740,
     collage: {
       heightRatio: 1.15,
       maxViewportRatio: 0.51,
       compactMaxViewportRatio: 0.47,
+      shortMaxViewportRatio: 0.32,
       outlineWidth: 1,
       bleed: 12,
       columnOffsets: [-12, 44, 4],

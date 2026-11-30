@@ -6,6 +6,7 @@ import { ClarityMark } from '@/components/ui/clarity-mark';
 import { ThemedText } from '@/components/ui';
 import { motion, onboarding, radius, spacing } from '@/constants/theme';
 import { useAppReady } from '@/hooks/use-mark-interactive';
+import { useScreenInsets } from '@/hooks/use-screen-insets';
 import { useTheme } from '@/hooks/use-theme';
 
 const welcome = onboarding.welcome;
@@ -80,6 +81,7 @@ function Screenshot({ source, crop, width, onLoadEnd }: Omit<Capture, 'id'> & {
 /** Actual dev-account screens. Three columns enter once, then stay still. */
 export function WelcomeHero() {
   const { colors } = useTheme();
+  const insets = useScreenInsets();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
   const appReady = useAppReady();
@@ -89,14 +91,27 @@ export function WelcomeHero() {
   }, []);
 
   const width = Math.min(windowWidth, welcome.contentWidth);
-  const compact = width < welcome.compactWidth;
+  // The column caps at `welcome.contentWidth` and centers in the window, so
+  // outer slack already absorbs part (or all) of a side rail inset.
+  const sideSlack = Math.max(0, (windowWidth - welcome.contentWidth) / 2);
+  const safeLeft = Math.max(0, insets.left - sideSlack);
+  const safeRight = Math.max(0, insets.right - sideSlack);
+  const short = windowHeight < welcome.compactHeight;
+  const compact = width < welcome.compactWidth || short;
   const columnWidth = (width + collage.bleed * 2 - spacing.sm * 2) / 3;
-  const viewportRatio = compact ? collage.compactMaxViewportRatio : collage.maxViewportRatio;
-  const maxHeight = Math.min(width * collage.heightRatio, windowHeight * viewportRatio);
+  const viewportRatio = short
+    ? collage.shortMaxViewportRatio
+    : compact
+      ? collage.compactMaxViewportRatio
+      : collage.maxViewportRatio;
+  const maxHeight = Math.max(
+    welcome.markOverlap,
+    Math.min(width * collage.heightRatio, windowHeight * viewportRatio),
+  );
   const ready = appReady && columns.every((column) => column.every(({ id }) => loaded.has(id)));
 
   return (
-    <View style={styles.hero}>
+    <View style={[styles.hero, short && styles.heroShort]}>
       <View
         pointerEvents="none"
         accessibilityElementsHidden
@@ -132,10 +147,18 @@ export function WelcomeHero() {
           ]}
         />
       </View>
-      <View style={styles.mark}>
+      <View style={[styles.mark, { paddingLeft: safeLeft, paddingRight: safeRight }]}>
         <ClarityMark size={compact ? welcome.compactMarkSize : welcome.markSize} />
       </View>
-      <View style={styles.heading}>
+      <View
+        style={[
+          styles.heading,
+          short && styles.headingShort,
+          {
+            paddingLeft: safeLeft + spacing.xxl,
+            paddingRight: safeRight + spacing.xxl,
+          },
+        ]}>
         <View
           accessible
           accessibilityRole="header"
@@ -170,6 +193,7 @@ export function WelcomeHero() {
 
 const styles = StyleSheet.create({
   hero: { flex: 1, minHeight: 0, paddingBottom: spacing.xxxl },
+  heroShort: { paddingBottom: spacing.lg },
   // The artwork gives up height first, keeping the copy and sign-in actions on screen.
   collage: { flex: 1, minHeight: welcome.markOverlap, overflow: 'hidden' },
   columns: { flexDirection: 'row', gap: spacing.sm, marginHorizontal: -collage.bleed },
@@ -177,7 +201,8 @@ const styles = StyleSheet.create({
   screenshot: { overflow: 'hidden', borderRadius: radius.sm, borderCurve: 'continuous' },
   screenshotOutline: { borderWidth: collage.outlineWidth, borderRadius: radius.sm, borderCurve: 'continuous' },
   mark: { alignItems: 'center', marginTop: -welcome.markOverlap },
-  heading: { alignItems: 'center', gap: spacing.lg, paddingHorizontal: spacing.xxl, marginTop: spacing.xxl },
+  heading: { alignItems: 'center', gap: spacing.lg, marginTop: spacing.xxl },
+  headingShort: { gap: spacing.sm, marginTop: spacing.lg },
   title: { width: '100%' },
   centered: { textAlign: 'center' },
   description: { textAlign: 'center', maxWidth: welcome.copyWidth },

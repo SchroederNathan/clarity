@@ -21,6 +21,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { fonts } from '@/constants/theme';
+import { useScreenInsets } from '@/hooks/use-screen-insets';
 import { sentenceAt, type TokenizedPassage } from '@/lib/passage-text';
 
 const LINE_HEIGHT_FACTOR = 1.32;
@@ -189,6 +190,7 @@ export const Teleprompter = memo(function Teleprompter({
   topInset,
   bottomInset,
 }: TeleprompterProps) {
+  const insets = useScreenInsets();
   const scrollRef = useRef<ScrollView>(null);
   const viewportRef = useRef(0);
   const paragraphYsRef = useRef<number[]>([]);
@@ -286,7 +288,8 @@ export const Teleprompter = memo(function Teleprompter({
       contentContainerStyle={{
         paddingTop: topInset,
         paddingBottom: bottomInset,
-        paddingHorizontal: CONTENT_PADDING,
+        paddingLeft: insets.left + CONTENT_PADDING,
+        paddingRight: insets.right + CONTENT_PADDING,
       }}>
       {tokenized.paragraphs.map((p, i) =>
         i === activeParagraphIndex ? (

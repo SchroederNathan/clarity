@@ -8,7 +8,6 @@ import {
   Platform,
   Pressable,
   StyleSheet,
-  useColorScheme,
   useWindowDimensions,
   View,
 } from 'react-native';
@@ -24,12 +23,17 @@ import Animated, {
 
 import { ThemedText } from '@/components/ui';
 import { colors as themeColors, radius, spacing } from '@/constants/theme';
+import { useScreenInsets } from '@/hooks/use-screen-insets';
+import { useTheme } from '@/hooks/use-theme';
 
 /** Opal-style layout: 2 full cards centered with a 15% peek of the next card
  * on each side, so the row reads as horizontally scrollable at a glance. */
 const ITEMS_CENTERED = 2;
 const PEEK_RATIO = 0.15;
 const VISIBLE_RATIO = ITEMS_CENTERED + PEEK_RATIO * 2;
+/** Cap card width on wide displays (iPhone Duo inner screen, iPad) so cards
+ * keep phone-like proportions and show more cards across the row. */
+const MAX_CARD_WIDTH = 220;
 /** Outer padding (not margin/gap) on each item keeps the visual gap stable
  * while the card scales down inside its layout box. */
 const ITEM_GAP = spacing.sm;
@@ -78,10 +82,21 @@ export function PassageCarousel({
   horizontalPadding = 20,
 }: PassageCarouselProps) {
   const { width: screenWidth } = useWindowDimensions();
-  const itemWidth = (screenWidth - horizontalPadding * 2) / VISIBLE_RATIO;
-  // Inset by the item gap so the first card's VISUAL edge (inside its 6pt
-  // gap padding) lines up with the consuming screen's content column.
-  const edgePadding = horizontalPadding - ITEM_GAP;
+  const insets = useScreenInsets();
+  const safeWidth = Math.max(screenWidth - insets.left - insets.right, 240);
+  const itemWidth = Math.min((safeWidth - horizontalPadding * 2) / VISIBLE_RATIO, MAX_CARD_WIDTH);
+  // Inset by the item gap so the first/last cards' VISUAL edges (inside their
+  // gap padding) line up with the consuming screen's safe content column while
+  // scrolling cards overflow smoothly under both safe areas (and Duo's rail).
+  const leftBleed = insets.left + horizontalPadding;
+  const rightBleed = insets.right + horizontalPadding;
+  const leftEdgePadding = leftBleed - ITEM_GAP;
+  const rightEdgePadding = rightBleed - ITEM_GAP;
+  const viewportCenter = insets.left + safeWidth / 2;
+  // On wide displays (iPhone Duo inner screen), keep every card inside the safe
+  // viewport sharp and full-scale, only blurring/shrinking cards as they enter
+  // the safe-area overflow margins and pass beneath the vertical rail.
+  const sharpRadius = Math.max(itemWidth, safeWidth / 2 - itemWidth * 0.5);
 
   // Single source of truth for every card's scale/blur interpolation.
   const scrollX = useSharedValue(0);
@@ -100,8 +115,8 @@ export function PassageCarousel({
       // overflow:visible — a ScrollView clips to its bounds by default, and
       // the cards' glass shadows (plus the interactive press response) extend
       // past the 6pt item gap. Same fix as the drills row on Practice.
-      style={{ marginHorizontal: -horizontalPadding, overflow: 'visible' }}
-      contentContainerStyle={{ paddingHorizontal: edgePadding }}>
+      style={{ marginLeft: -leftBleed, marginRight: -rightBleed, overflow: 'visible' }}
+      contentContainerStyle={{ paddingLeft: leftEdgePadding, paddingRight: rightEdgePadding }}>
       {items.map((item, index) => (
         <PassageCard
           key={item.id}
@@ -109,8 +124,9 @@ export function PassageCarousel({
           index={index}
           scrollX={scrollX}
           itemWidth={itemWidth}
-          screenWidth={screenWidth}
-          edgePadding={edgePadding}
+          viewportCenter={viewportCenter}
+          sharpRadius={sharpRadius}
+          leftEdgePadding={leftEdgePadding}
           onStart={onStart}
         />
       ))}
@@ -123,8 +139,9 @@ type PassageCardProps = {
   index: number;
   scrollX: SharedValue<number>;
   itemWidth: number;
-  screenWidth: number;
-  edgePadding: number;
+  viewportCenter: number;
+  sharpRadius: number;
+  leftEdgePadding: number;
   onStart: (item: PassageItem) => void;
 };
 
@@ -133,23 +150,23 @@ const PassageCard = memo(function PassageCard({
   index,
   scrollX,
   itemWidth,
-  screenWidth,
-  edgePadding,
+  viewportCenter,
+  sharpRadius,
+  leftEdgePadding,
   onStart,
 }: PassageCardProps) {
-  const scheme = useColorScheme() === 'dark' ? 'dark' : 'light';
+  const { scheme } = useTheme();
   const tint = CARD_TINT[scheme];
   const hasGlass = isLiquidGlassAvailable();
 
-  // Cards at the visual center stay full size and sharp; they shrink to 0.88
-  // and (on iOS) blur up to 15 as they move a card-and-a-half away from it.
+  // Cards inside the safe viewport stay full size and sharp; they shrink to
+  // 0.88 and (on iOS) blur up to 15 as they exit into safe-area overflow.
   const rCardStyle = useAnimatedStyle(() => {
-    const screenCenter = (screenWidth - edgePadding * 2) / 2;
-    const itemCenter = index * itemWidth - scrollX.get() + itemWidth / 2;
-    const distance = Math.abs(itemCenter - screenCenter);
+    const itemCenter = leftEdgePadding + index * itemWidth - scrollX.get() + itemWidth / 2;
+    const distance = Math.abs(itemCenter - viewportCenter);
     const scale = interpolate(
       distance,
-      [0, itemWidth, itemWidth * 1.5],
+      [0, sharpRadius, sharpRadius + itemWidth * 0.5],
       [1, 1, 0.88],
       Extrapolation.CLAMP,
     );
@@ -157,13 +174,12 @@ const PassageCard = memo(function PassageCard({
   });
 
   const rBlurProps = useAnimatedProps(() => {
-    const screenCenter = (screenWidth - edgePadding * 2) / 2;
-    const itemCenter = index * itemWidth - scrollX.get() + itemWidth / 2;
-    const distance = Math.abs(itemCenter - screenCenter);
+    const itemCenter = leftEdgePadding + index * itemWidth - scrollX.get() + itemWidth / 2;
+    const distance = Math.abs(itemCenter - viewportCenter);
     return {
       intensity: interpolate(
         distance,
-        [0, itemWidth, itemWidth * 1.5],
+        [0, sharpRadius, sharpRadius + itemWidth * 0.5],
         [0, 0, 15],
         Extrapolation.CLAMP,
       ),

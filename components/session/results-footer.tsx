@@ -2,11 +2,11 @@ import { Rotate01Icon, Tick02Icon } from '@hugeicons-pro/core-stroke-rounded';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { Pressable, StyleSheet, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CHROME_BLUR_BLEED, ProgressiveBlur } from '@/components/glass-tabs';
 import { ThemedText } from '@/components/ui';
 import { radius, spacing } from '@/constants/theme';
+import { useScreenInsets } from '@/hooks/use-screen-insets';
 import { useTheme } from '@/hooks/use-theme';
 
 const PILL_HEIGHT = 60;
@@ -22,7 +22,7 @@ export type ResultsFooterProps = {
 /** Floating Retry (light glass) / Done (dark) pills over a bottom
  * progressive blur so results scroll away beneath them. */
 export function ResultsFooter({ onRetry, onDone }: ResultsFooterProps) {
-  const insets = useSafeAreaInsets();
+  const insets = useScreenInsets();
   const { colors, scheme } = useTheme();
   const hasGlass = isLiquidGlassAvailable();
 
@@ -50,7 +50,14 @@ export function ResultsFooter({ onRetry, onDone }: ResultsFooterProps) {
         style={[styles.blur, { top: -CHROME_BLUR_BLEED }]}
       />
       <View
-        style={[styles.row, { paddingBottom: insets.bottom + ROW_BOTTOM_GAP }]}
+        style={[
+          styles.row,
+          {
+            paddingBottom: insets.bottom + ROW_BOTTOM_GAP,
+            paddingLeft: insets.left + spacing.xl,
+            paddingRight: insets.right + spacing.xl,
+          },
+        ]}
         pointerEvents="box-none">
         <Pressable
           accessibilityRole="button"
@@ -105,7 +112,6 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     gap: spacing.md,
-    paddingHorizontal: spacing.xl,
   },
   pillWrap: {
     flex: 1,

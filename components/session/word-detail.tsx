@@ -4,6 +4,7 @@ import { Cancel01Icon, Mic01Icon, VolumeHighIcon } from '@hugeicons-pro/core-str
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 
 import { ThemedText } from '@/components/ui';
@@ -156,6 +157,7 @@ function Syllables({ word }: { word: ResultWord }) {
 /** Detail content for one tapped word, sized intrinsically for a native form sheet. */
 export function WordDetail({ word, audioUri, onDismiss }: WordDetailProps) {
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
   const spoken = word.word.replace(/[^\p{L}\p{N}'-]/gu, '');
   const canHearOwn =
     audioUri != null && word.audioStartMs != null && word.audioEndMs != null;
@@ -175,8 +177,15 @@ export function WordDetail({ word, audioUri, onDismiss }: WordDetailProps) {
   return (
     <ScrollView
       showsVerticalScrollIndicator={false}
-      contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={styles.content}>
+      contentInsetAdjustmentBehavior="never"
+      contentContainerStyle={[
+        styles.content,
+        {
+          paddingLeft: insets.left + spacing.xl,
+          paddingRight: insets.right + spacing.xl,
+          paddingBottom: Math.max(insets.bottom, spacing.md) + spacing.lg,
+        },
+      ]}>
       <View style={styles.header}>
         <ThemedText variant="title3" weight="bold" style={styles.word}>
           {spoken}
@@ -244,9 +253,7 @@ export function WordDetail({ word, audioUri, onDismiss }: WordDetailProps) {
 
 const styles = StyleSheet.create({
   content: {
-    paddingHorizontal: spacing.xl,
     paddingTop: spacing.md,
-    paddingBottom: spacing.xxl,
     gap: spacing.md,
   },
   header: {

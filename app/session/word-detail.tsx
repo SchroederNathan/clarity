@@ -1,5 +1,7 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect } from 'react';
+import { StyleSheet } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { WordDetail } from '@/components/session/word-detail';
 import { useMarkInteractive } from '@/hooks/use-mark-interactive';
@@ -39,5 +41,17 @@ export default function WordDetailScreen() {
 
   if (!result || !word) return null;
 
-  return <WordDetail word={word} audioUri={result.audioUri} onDismiss={dismiss} />;
+  return (
+    <SafeAreaProvider style={styles.sheetProvider}>
+      <WordDetail word={word} audioUri={result.audioUri} onDismiss={dismiss} />
+    </SafeAreaProvider>
+  );
 }
+
+const styles = StyleSheet.create({
+  // Intrinsic height for the native `fitToContents` formSheet while scoping
+  // safe-area insets to the sheet itself rather than the root window rail.
+  sheetProvider: {
+    flex: 0,
+  },
+});

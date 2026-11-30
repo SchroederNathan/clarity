@@ -16,7 +16,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ModalCloseToolbar } from '@/components/modal-close-toolbar';
 import { ThemedText } from '@/components/ui';
@@ -118,7 +118,7 @@ function Blurb({ children }: { children: string }) {
  * same British reading measured 80 accuracy against `en-US` and 100 against
  * `en-GB`. Until this screen existed every user was graded as American.
  */
-export default function SettingsScreen() {
+function SettingsContent() {
   useMarkInteractive();
 
   const { colors } = useTheme();
@@ -135,11 +135,6 @@ export default function SettingsScreen() {
   const [editingName, setEditingName] = useState(false);
   const [writeFailed, setWriteFailed] = useState(false);
   const [busy, setBusy] = useState(false);
-
-  const handleClose = () => {
-    Haptics.selectionAsync();
-    router.back();
-  };
 
   /**
    * The draft follows the store whenever the field is not being edited.
@@ -242,19 +237,25 @@ export default function SettingsScreen() {
   const email = user?.primaryEmailAddress?.emailAddress;
 
   return (
-    <>
-      <ScrollView
-        style={{ flex: 1, backgroundColor: colors.background }}
-        contentInsetAdjustmentBehavior="automatic"
-        automaticallyAdjustKeyboardInsets
-        keyboardShouldPersistTaps="handled"
-        // iOS adds the bottom safe area through the automatic content inset;
-        // Android has no such adjustment, so the gesture bar is padded here.
-        contentContainerStyle={[
-          styles.content,
-          Platform.OS === 'android' && { paddingBottom: spacing.xxxxl + insets.bottom },
-        ]}
-        showsVerticalScrollIndicator={false}>
+    <ScrollView
+      style={{ flex: 1, backgroundColor: colors.background }}
+      contentInsetAdjustmentBehavior="never"
+      automaticallyAdjustKeyboardInsets
+      keyboardShouldPersistTaps="handled"
+      // Read insets from this modal's own SafeAreaProvider so a centered iPhone
+      // Duo sheet gets zero rail inset while a full-width sheet clears the rail.
+      // Manual top/bottom padding keeps content full-bleed under the transparent
+      // blur header without losing scroll offset on fold/unfold transitions.
+      contentContainerStyle={[
+        styles.content,
+        {
+          paddingTop: (Platform.OS === 'ios' ? insets.top : 0) + spacing.xl,
+          paddingBottom: spacing.xxxxl + insets.bottom,
+          paddingLeft: insets.left + spacing.xl,
+          paddingRight: insets.right + spacing.xl,
+        },
+      ]}
+      showsVerticalScrollIndicator={false}>
         <Eyebrow>ACCOUNT</Eyebrow>
         <SettingsCard>
           <View style={styles.row}>
@@ -406,6 +407,20 @@ export default function SettingsScreen() {
           </ThemedText>
         ) : null}
       </ScrollView>
+  );
+}
+
+export default function SettingsScreen() {
+  const handleClose = () => {
+    Haptics.selectionAsync();
+    router.back();
+  };
+
+  return (
+    <>
+      <SafeAreaProvider>
+        <SettingsContent />
+      </SafeAreaProvider>
 
       <Stack.Toolbar placement="left">
         <Stack.Toolbar.View hidesSharedBackground>
@@ -430,7 +445,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   content: {
-    padding: spacing.xl,
+    paddingTop: spacing.xl,
     paddingBottom: spacing.xxxxl,
   },
   eyebrow: {

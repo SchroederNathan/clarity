@@ -13,6 +13,7 @@ import {
   ActivityIndicator,
   Alert,
   Linking,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -21,7 +22,11 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  SafeAreaProvider,
+  useSafeAreaFrame,
+  useSafeAreaInsets,
+} from 'react-native-safe-area-context';
 import { PACKAGE_TYPE, type PurchasesPackage } from 'react-native-purchases';
 
 import { ModalCloseToolbar } from '@/components/modal-close-toolbar';
@@ -43,6 +48,8 @@ const PRIVACY_URL = 'https://clarityspeech.app/privacy';
 /** Plan cards visible at once: two whole ones plus a slice of the third, so the
  * row reads as scrollable without needing a scrollbar. */
 const VISIBLE_PLANS = 2.2;
+/** Cap plan card width on wide displays (iPhone Duo inner screen, iPad). */
+const MAX_PLAN_WIDTH = 220;
 /** Gap between plan cards, and the snap stride together with the card width. */
 const PLAN_GAP = spacing.md;
 /** The selection indicator. Fixes the card's top row height so the price blocks
@@ -93,9 +100,19 @@ function annualSavings(plans: PurchasesPackage[]): number | null {
  */
 function PurchasesUnavailable() {
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
 
   return (
-    <View style={styles.centered}>
+    <View
+      style={[
+        styles.centered,
+        {
+          paddingTop: insets.top + spacing.xxl,
+          paddingBottom: insets.bottom + spacing.xxl,
+          paddingLeft: insets.left + spacing.xxxl,
+          paddingRight: insets.right + spacing.xxxl,
+        },
+      ]}>
       <View style={[styles.iconTile, { backgroundColor: colors.card }]}>
         <HugeiconsIcon icon={Crown02Icon} size={32} color={PRO_GOLD} />
       </View>
@@ -185,7 +202,7 @@ function PlanCard({
  * Presented as a modal from the root layout. For gating a locked feature in
  * place, prefer `usePaywall().requirePro` over navigating here.
  */
-export default function PaywallScreen() {
+function PaywallContent() {
   useMarkInteractive();
   const { intentId, source } = useLocalSearchParams<{ intentId?: string; source?: string }>();
   const telemetry = useRef<ReturnType<typeof beginPaywallVisit> | null>(null);
@@ -200,12 +217,18 @@ export default function PaywallScreen() {
 
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
+  const frame = useSafeAreaFrame();
   const { width: screenWidth } = useWindowDimensions();
   const { available, isLoading: storeLoading, refresh, restore } = useSubscription();
 
-  // The carousel bleeds past the screen's content padding, so the card width is
-  // measured off the full screen rather than the column it aligns to.
-  const planWidth = (screenWidth - spacing.lg * 2 - PLAN_GAP * 2) / VISIBLE_PLANS;
+  // Size plan cards from this modal sheet's own width and safe areas so centered
+  // iPhone Duo sheets keep balanced margins while full-width sheets clear the rail.
+  const sheetWidth = frame.width > 0 ? frame.width : screenWidth;
+  const safeWidth = Math.max(sheetWidth - insets.left - insets.right, 240);
+  const planWidth = Math.min(
+    (safeWidth - spacing.lg * 2 - PLAN_GAP * 2) / VISIBLE_PLANS,
+    MAX_PLAN_WIDTH,
+  );
   const planStride = planWidth + PLAN_GAP;
   const plansRef = useRef<ScrollView>(null);
 
@@ -368,10 +391,15 @@ export default function PaywallScreen() {
   return (
     <>
       <ScrollView
-        contentInsetAdjustmentBehavior="automatic"
+        contentInsetAdjustmentBehavior="never"
         contentContainerStyle={[
           styles.content,
-          { paddingBottom: Math.max(insets.bottom, spacing.lg) + spacing.xxl },
+          {
+            paddingTop: (Platform.OS === 'ios' ? insets.top : 0) + spacing.lg,
+            paddingLeft: insets.left + spacing.lg,
+            paddingRight: insets.right + spacing.lg,
+            paddingBottom: Math.max(insets.bottom, spacing.lg) + spacing.xxl,
+          },
         ]}
         showsVerticalScrollIndicator={false}>
         <View style={styles.brandRow}>
@@ -431,8 +459,20 @@ export default function PaywallScreen() {
             onMomentumScrollEnd={syncSelectionToScroll}
             // overflow:visible — the cards' interactive glass press response
             // grows past their bounds and a clipping ScrollView shears it off.
-            style={styles.plans}
-            contentContainerStyle={styles.plansContent}>
+            style={[
+              styles.plans,
+              {
+                marginLeft: -(insets.left + spacing.lg),
+                marginRight: -(insets.right + spacing.lg),
+              },
+            ]}
+            contentContainerStyle={[
+              styles.plansContent,
+              {
+                paddingLeft: insets.left + spacing.lg,
+                paddingRight: insets.right + spacing.lg,
+              },
+            ]}>
             {plans?.map((plan, index) => (
               <PlanCard
                 key={plan.identifier}
@@ -489,17 +529,23 @@ export default function PaywallScreen() {
   );
 }
 
+export default function PaywallScreen() {
+  return (
+    <SafeAreaProvider>
+      <PaywallContent />
+    </SafeAreaProvider>
+  );
+}
+
 const styles = StyleSheet.create({
   content: {
     flexGrow: 1,
-    paddingHorizontal: spacing.lg,
     paddingTop: spacing.lg,
   },
   centered: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: spacing.xxxl,
     gap: spacing.md,
   },
   centeredText: {
@@ -549,16 +595,12 @@ const styles = StyleSheet.create({
     minHeight: spacing.xxxl,
   },
   plans: {
-    // Bleeds edge to edge so cards can scroll past the content column, then
-    // re-pads its content so the first card still lines up with it.
-    marginHorizontal: -spacing.lg,
     overflow: 'visible',
     // ScrollView's own base style is flexGrow:1, so in this column it would
     // eat the spacer's slack and stretch the cards. It must hug its content.
     flexGrow: 0,
   },
   plansContent: {
-    paddingHorizontal: spacing.lg,
     gap: PLAN_GAP,
   },
   plansLoading: {

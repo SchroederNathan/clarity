@@ -3,11 +3,11 @@ import { HugeiconsIcon } from '@hugeicons/react-native';
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CHROME_BLUR_BLEED, ProgressiveBlur } from '@/components/glass-tabs';
 import { ThemedText } from '@/components/ui';
 import { radius, spacing } from '@/constants/theme';
+import { useScreenInsets } from '@/hooks/use-screen-insets';
 import { useTheme } from '@/hooks/use-theme';
 
 /** Minimum comfortable touch target, and the circle buttons' diameter. */
@@ -54,7 +54,7 @@ export type SessionTopBarProps = {
  * "Aa" text-size button (right), and a centered content slot. Absolutely
  * positioned over the screen so content scrolls beneath it. */
 export function SessionTopBar({ onDismiss, onTextSize, children }: SessionTopBarProps) {
-  const insets = useSafeAreaInsets();
+  const insets = useScreenInsets();
   const { colors, scheme } = useTheme();
 
   return (
@@ -67,7 +67,16 @@ export function SessionTopBar({ onDismiss, onTextSize, children }: SessionTopBar
           { height: insets.top + BAR_TOP_GAP + BUTTON_SIZE + CHROME_BLUR_BLEED },
         ]}
       />
-      <View style={[styles.bar, { top: insets.top + BAR_TOP_GAP }]} pointerEvents="box-none">
+      <View
+        style={[
+          styles.bar,
+          {
+            top: insets.top + BAR_TOP_GAP,
+            paddingLeft: insets.left + spacing.lg,
+            paddingRight: insets.right + spacing.lg,
+          },
+        ]}
+        pointerEvents="box-none">
         <CircleButton onPress={onDismiss}>
           <HugeiconsIcon icon={ArrowDown01Icon} size={24} color={colors.foreground} strokeWidth={2} />
         </CircleButton>
@@ -99,7 +108,6 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 0,
     right: 0,
-    paddingHorizontal: spacing.lg,
     flexDirection: 'row',
     alignItems: 'center',
   },

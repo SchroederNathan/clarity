@@ -5,12 +5,12 @@ import { useFocusEffect } from 'expo-router';
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { BackHandler, Keyboard, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 import Animated, { ReduceMotion, useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CHROME_BLUR_BLEED, ProgressiveBlur } from '@/components/glass-tabs';
 import { GlassSurface } from '@/components/ui';
 import { onboarding, radius, spacing, springs } from '@/constants/theme';
 import { useMarkInteractive } from '@/hooks/use-mark-interactive';
+import { useScreenInsets } from '@/hooks/use-screen-insets';
 import { useTheme } from '@/hooks/use-theme';
 import { OnboardingHeaderHeightContext } from './header-height-context';
 import AccentStep from './pages/accent';
@@ -25,9 +25,12 @@ const PAGES = { name: NameStep, accent: AccentStep, goal: GoalStep, priority: Pr
 export default function OnboardingFlow() {
   useMarkInteractive();
   const { colors, scheme } = useTheme();
-  const insets = useSafeAreaInsets();
+  const insets = useScreenInsets();
   const { width: windowWidth } = useWindowDimensions();
   const [width, setWidth] = useState(windowWidth);
+  const sideSlack = Math.max(0, (width - onboarding.contentWidth) / 2);
+  const safeLeft = Math.max(0, insets.left - sideSlack);
+  const safeRight = Math.max(0, insets.right - sideSlack);
   const [headerHeight, setHeaderHeight] = useState(0);
   const [{ index, furthest }, setPage] = useState({ index: 0, furthest: 0 });
   const current = useRef(0);
@@ -96,7 +99,16 @@ export default function OnboardingFlow() {
           tint={scheme}
           style={[StyleSheet.absoluteFill, { bottom: -CHROME_BLUR_BLEED }]}
         />
-        <View pointerEvents="box-none" style={[styles.header, { paddingTop: insets.top + spacing.sm }]}>
+        <View
+          pointerEvents="box-none"
+          style={[
+            styles.header,
+            {
+              paddingTop: insets.top + spacing.sm,
+              paddingLeft: safeLeft + spacing.xxl,
+              paddingRight: safeRight + spacing.xxl,
+            },
+          ]}>
           {index > 0 ? (
             <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={back}>
               <GlassSurface radius="full" interactive style={styles.backCircle}>
@@ -162,7 +174,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: spacing.xxl,
     paddingBottom: spacing.sm,
     gap: spacing.lg,
     width: '100%',
