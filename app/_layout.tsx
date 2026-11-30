@@ -160,7 +160,7 @@ function NavThemeProvider({ children }: { children: ReactNode }) {
   const { colors, scheme } = useTheme();
   const base = scheme === "dark" ? DarkTheme : DefaultTheme;
 
-  const navTheme = {
+  const navTheme: typeof base = {
     ...base,
     colors: {
       ...base.colors,
@@ -168,16 +168,17 @@ function NavThemeProvider({ children }: { children: ReactNode }) {
       card: colors.background,
       text: colors.foreground,
     },
-    // Navigator-rendered text (headers, back labels) uses the app faces too.
-    // The nominal weight comes first so a face that carries its own weight
-    // (Android) overrides it.
-    fonts: {
-      regular: { fontWeight: "400", ...fonts.regular },
-      medium: { fontWeight: "500", ...fonts.medium },
-      bold: { fontWeight: "600", ...fonts.semibold },
-      heavy: { fontWeight: "700", ...fonts.bold },
-    },
-  } as const;
+    // Native iOS headers use the legacy RCTFont API, which recognizes System.
+    fonts:
+      Platform.OS === "ios"
+        ? base.fonts
+        : {
+            regular: { fontWeight: "400", ...fonts.regular },
+            medium: { fontWeight: "500", ...fonts.medium },
+            bold: { fontWeight: "600", ...fonts.semibold },
+            heavy: { fontWeight: "700", ...fonts.bold },
+          },
+  };
 
   // Keep the native root view / window (behind the routes: launch, overscroll
   // bounce, transparent sheets) in sync with the theme too.
@@ -317,9 +318,7 @@ function RootLayout() {
   // Honour the privacy control immediately, including a preference restored
   // from another device. Reconfiguration retains the same router integration.
   useEffect(() => subscribeSettings(configureObserve), []);
-  // Expo Go can't embed fonts at build time, so load them here. The splash
-  // overlay needs no fonts, so it plays over the wait — only the routes
-  // beneath it hold for the font load.
+  // Only web loads font assets. The empty native map is ready on the first render.
   const [fontsReady, fontError] = useFonts(fontAssets);
   const { scheme } = useTheme();
   // revealed flips when the splash logo ends (content starts staggering in
@@ -346,17 +345,14 @@ function RootLayout() {
       {/* A render error anywhere below here used to take the app down with
           nothing recorded: React never routes render errors through the
           `ErrorUtils` handler that already reports every other unhandled JS
-          error to Observe. Outside the providers so a throw in one of them is
-          caught too, and outside the font gate so the fallback can render
-          before the fonts land. */}
+          error to Observe. Keep the boundary above the providers so it also
+          catches their render errors. */}
       <ObserveErrorBoundary fallback={(props) => <ObserveErrorFallback {...props} />}>
         {/* Keyboard frame tracking for `KeyboardStickyView`, so a committing
             button can ride the keyboard up frame-for-frame. */}
         <KeyboardProvider>
-          {/* Identity. Above the routes so the gate can read it, and outside the
-            font gate so the keychain read and environment fetch overlap the
-            font load instead of following it. `tokenCache` keeps the session
-            across relaunches; `resourceCache` lets Clerk resolve it offline. */}
+          {/* The route gate reads the Clerk session. `tokenCache` keeps it
+            across relaunches and `resourceCache` lets Clerk resolve it offline. */}
           <ClerkProvider
             publishableKey={CLERK_PUBLISHABLE_KEY}
             tokenCache={tokenCache}
@@ -372,10 +368,8 @@ function RootLayout() {
             <ConvexRoot>
             <AuthBridge />
             <ConvexSync />
-            {/* Configures RevenueCat and holds the Clarity Pro entitlement for
-              every screen. Above the routes so the first render of any screen
-              can already branch on it, and outside the font gate so the SDK
-              starts its first customer-info read while the fonts load. */}
+            {/* Start the RevenueCat customer-info read before the routes mount
+              so each screen can read its entitlement on the first render. */}
             <SubscriptionProvider>
               {/* Observe's TTI is reported by each screen, but only once the
                 splash overlay is gone: until then it covers the routes and eats

@@ -9,8 +9,7 @@ export type FontFaceName = 'regular' | 'medium' | 'semibold' | 'bold' | 'heavy';
  * Android font XML resource, so `fontWeight` picks the real face on API 28+.
  * The files in `assets/fonts/android/` are static instances of the Google Sans
  * Flex variable font with ROND pinned to 100 (full roundness) and opsz to 18;
- * React Native has no `fontVariationSettings`, so the axis is baked in. Same
- * keys as the iOS `fonts.ts`. */
+ * React Native has no `fontVariationSettings`, so the axis is baked in. */
 const family = 'GoogleSansFlexRounded';
 
 export const fonts = {
