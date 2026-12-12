@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict';
+import { buildWavHeader, wavDurationMs } from '@/services/wav';
+import response from '../fixtures/azure-phoneme-response.json';
+import { assess, judge, practice, recognitionEdits, scriptedSpeech } from './pipeline';
+import { generateTake, speakers } from './speakers';
+
+// Pin the actual labels as well as the seed. Removing the injections shouldn't
+// turn these regression tests into a green suite of exclusively clean reads.
+const expected = [
+  // omissions, fillers, markers, pauses, substitutions
+  [1, 0, 0, 0, 0], [0, 3, 0, 0, 0], [0, 0, 0, 0, 1], [0, 0, 0, 3, 0],
+  [0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 4, 0, 1, 0], [0, 0, 0, 0, 0],
+  [0, 0, 0, 1, 0], [0, 0, 2, 0, 0],
+];
+for (const [i, speaker] of speakers.entries()) {
+  const take = generateTake(speaker, 1337, 1);
+  const run = practice(take, scriptedSpeech(take));
+  const { expected: e, issues, missedAlternates } = judge(take, run.result);
+  assert.deepEqual([e.omitted, e.fillers, e.markers, e.pauses, e.alternates], expected[i], speaker.id);
+  assert.deepEqual(issues, [], speaker.id);
+  assert.equal(missedAlternates, null, 'basic scoring never evaluates pronunciation');
+  assert(run.chunks.length && run.chunks.every(c => c.endMs - c.startMs <= 28_000));
+  if (speaker.id === 'emma') assert.equal(run.chunks.length, 2);
+}
+
+const alex = generateTake(speakers[0], 1337, 1);
+const script = scriptedSpeech(alex);
+const dropped = { transcript: script.transcript.split(' ').slice(1).join(' '), confidence: 1 };
+const basic = practice(alex, dropped);
+assert.equal(judge(alex, basic.result).falseFlags[0].index, 0, 'localize a falsely omitted word');
+assert.equal(recognitionEdits(script.transcript, dropped.transcript).edits, 1);
+const hallucinated = { transcript: alex.reference, confidence: 1 };
+assert.deepEqual(judge(alex, practice(alex, hallucinated).result).missedOmissions.map(w => w.index), alex.omitted);
+const sarah = generateTake(speakers[1], 1337, 1);
+const clean = { transcript: sarah.reference, confidence: 1 };
+assert(judge(sarah, practice(sarah, clean).result).issues.includes('fillers'));
+assert.deepEqual(recognitionEdits('Testing, one two.', 'testing two too'), { words: 3, edits: 2 });
+
+// Replay a captured provider response through slicing, parsing, anchoring and coaching.
+const reference = 'the deep-sea northern';
+const wav = new Uint8Array(44 + 32_000 * 4);
+wav.set(buildWavHeader({ channels: 1, sampleRate: 16000, bitsPerSample: 16 }, wav.length - 44));
+const take = { ...alex, omitted: [], reference, tokens: reference.split(' ').map((text, index) => ({
+  text, index, kind: 'word' as const, startMs: 1000 * index, endMs: 1000 * (index + 1), pauseBeforeMs: 0,
+})) };
+const run = practice(take, scriptedSpeech(take), wav);
+const detailed = await assess(run, wav, take.locale, async (bytes, text) => {
+  assert.equal(text, reference);
+  assert.equal(wavDurationMs(bytes), 3600);
+  return response;
+});
+const graded = judge(take, detailed);
+assert.deepEqual(graded.falseFlags, [{ index: 2, word: 'northern', verdict: 'mispronounced' }]);
+assert.deepEqual(graded.coach.challengingWords, ['northern']);
+assert.equal(graded.coach.weakSounds, undefined, 'a weak word does not imply any particular weak sound');
+assert.equal(detailed.words[0].phonemes?.[0].heard?.[0].phoneme, 's');
+await assert.rejects(assess(run, wav, take.locale, async () => ({})), /Missing word assessment/);
+console.log('Voice regression, recognition errors and detailed feedback replay passed.');
