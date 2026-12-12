@@ -123,6 +123,7 @@ type DpStep =
   | { kind: 'match'; matchKind: MatchKind }
   | { kind: 'substitute' }
   | { kind: 'insert' }
+  | { kind: 'insert-pair' }
   | { kind: 'delete' };
 
 type DpCell = {
@@ -366,18 +367,27 @@ export class PassageAligner {
       previousJ: number,
       step: DpStep,
     ) => {
-      if (cost < dp[i][j].cost - 1e-9) {
+      const delta = cost - dp[i][j].cost;
+      if (delta < -1e-9 || (Math.abs(delta) <= 1e-9 && step.kind === 'insert-pair')) {
         dp[i][j] = { cost, previousI, previousJ, step };
       }
     };
 
     for (let i = 0; i < rows; i++) {
+      // "You [you know] draft" can otherwise align as "[You] you [know]
+      // draft". Keep an inserted phrase together on a tie, without changing
+      // the cost of matching a phrase that belongs in the passage.
+      const fillerPair = i + 1 < pendingTokens.length &&
+        FILLER_BIGRAMS.has(`${pendingTokens[i].norm} ${pendingTokens[i + 1].norm}`);
       for (let j = 0; j < columns; j++) {
         const cell = dp[i][j];
         if (!Number.isFinite(cell.cost)) continue;
 
         if (i < pendingTokens.length) {
           update(i + 1, j, cell.cost + INSERTION_COST, i, j, { kind: 'insert' });
+        }
+        if (fillerPair) {
+          update(i + 2, j, cell.cost + 2 * INSERTION_COST, i, j, { kind: 'insert-pair' });
         }
         if (j < references.length) {
           update(i, j + 1, cell.cost + DELETION_COST, i, j, { kind: 'delete' });
@@ -473,7 +483,11 @@ export class PassageAligner {
           break;
         }
         case 'insert':
+        case 'insert-pair':
           addInsertion(pendingTokens[entry.tokenIndex], lastMatch ?? this.lastCommittedMatch);
+          if (entry.step.kind === 'insert-pair') {
+            addInsertion(pendingTokens[entry.tokenIndex + 1], lastMatch ?? this.lastCommittedMatch);
+          }
           break;
         case 'delete':
           skippedRefs.push(absoluteRef);

@@ -180,6 +180,16 @@ section('fillers: finals only, unigrams + bigrams');
 }
 
 // ---------------------------------------------------------------------------
+section('an injected filler shares a word with the reference');
+{
+  const a = new PassageAligner(tokenizePassage('You draft a fix you know will work.'));
+  a.handleEvent(ev('you you know draft a fix you know will work', true, 4000));
+  assertEq(a.fillerCount, 1, 'only the extra phrase counts');
+  assertEq(a.committedInsertions.map(i => [i.norm, i.afterMatchableIndex]),
+    [['you', 0], ['know', 0]], 'both tokens belong after the first You');
+  assertEq(a.matchedCount, 8, 'the reference phrase still matches');
+}
+
 section('prefix partial match on trailing interim token');
 {
   const tokenized = tokenizePassage('The wonderful machine works.');
