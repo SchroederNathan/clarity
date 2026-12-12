@@ -42,3 +42,6 @@ yarn-error.*
 /android
 
 .env.eas-simulator
+
+# Generated evaluation recordings and assessment responses
+/output/voice-eval/
