@@ -1,0 +1,139 @@
+# Voice evaluations
+
+Use the scripted suite to isolate Clarity's judgments. Add audio to see how
+recognition changes those judgments. Keep human recordings separate because
+the voice synthesizer can also make mistakes.
+
+## Run a batch
+
+Run from the repository root after `bun install --frozen-lockfile`.
+
+| Command | Input and purpose |
+| --- | --- |
+| `bun run test:voice` | Offline regression suite included in `bun run test`. No speech engine required. |
+| `bun run eval:voice` | Fresh random seed, ten speakers, five sessions each. Uses the intended transcript and synthetic timings. |
+| `bun run eval:voice --seed 42 --sessions 50 --strict` | Reproducible 500-session check. |
+| `bun run test:voice:audio` | Check noise, silence, timing and a fixed clean take through Apple recognition. |
+| `bun run eval:voice --audio --seed 1337` | Synthesize and transcribe 50 WAV files. |
+| `bun run eval:voice --audio --speaker sarah --session 5 --seed 42` | Regenerate just one take. |
+| `bun run eval:voice:human` | Fetch and verify ten LibriSpeech controls on first use, then run Apple recognition locally. |
+
+A speaker's identity, voice and habits persist across runs. A seed, speaker ID
+and one-based session number select the passage, rate, difficulty and events.
+Selecting a single speaker leaves all those choices intact. New seeds explore
+new combinations. Save the run directory to preserve the exact inputs across
+generator changes, OS upgrades and model updates.
+
+| Speaker | What to look for |
+| --- | --- |
+| Alex | Fast reads with short words skipped |
+| Sarah | Bursts of hesitation, especially at boundaries or longer words |
+| James | Alternate words in minimal pairs, such as “tree” for “three” |
+| Emma | Deliberate reads with long silences |
+| Marcus | Repeated words |
+| Olivia | Clean control |
+| Daniel | More hesitation near the end |
+| Sophia | Clean reads with variable background noise |
+| Maya | More hesitation while warming up |
+| Liam | Added discourse markers such as “well” and “like” |
+
+## Inspect and replay
+
+The runner prints an ignored directory under `output/voice-eval/`. Each
+speaker has its own in-memory history. Nothing is saved to app accounts.
+
+- `summary.json` groups discrepancies by speaker and lists the exact paths to
+  replay. It also records skill estimates and recommended exercises. The app
+  needs three scorable sessions before it chooses a weakest skill.
+- Each `case.json` contains the reference, labels and inputs. Audio cases include
+  the recognized transcript, timings, requested hints and a hash of the adjacent
+  `recording.wav`. Detailed assessments include saved responses in `azure/`.
+- Each `report.json` includes expected measurements, actual word verdicts,
+  positions, insertions, audio chunks and the validated coaching payload.
+  Synthesized cases include a second judgment on the intended transcript.
+
+Run `bun run eval:voice --replay <directory>` on the whole batch or one case.
+Replay reads the saved inputs and prints the new measurements without
+rewriting the baseline or contacting speech services. A change to the audio
+slice or reference invalidates the corresponding saved Azure response.
+Use `--strict` to exit with status 1 on any judgment discrepancy. Exploration
+reports discrepancies without failing by default. Setup and processing errors
+always fail.
+
+For a new failure, compare the script to the recognition result and listen to
+the WAV. A discrepancy that reproduces with the intended transcript can be
+investigated in alignment or scoring. A discrepancy confined to audio may
+come from rendering, recognition or timings. Check the basic result against
+the detailed result before attributing a problem to Azure. Add a focused
+assertion to `scripts/voice/test-pipeline.ts` or the affected service's tests,
+then replay the original batch and try a fresh seed.
+
+## Read the metrics
+
+- **Word error rate** divides transcript edits by the number of intended
+  spoken words, including inserted material. Normalization removes casing
+  and most punctuation. A recognizer can expand a contraction and still
+  produce the right Clarity judgment.
+- **False flags** count reference positions labeled clean that Clarity marks
+  omitted or mispronounced. Omission precision, recall and F1 exclude
+  controlled substitutions. Undefined rates are reported as null.
+- **Fillers and markers** are compared per take. “You know” counts once.
+  A discourse marker is reported separately. Session totals alone can hide
+  a miss in one take and an extra detection in another.
+- **Pace** measures spoken reference positions per minute, including
+  substitutions and excluding extra words. Audio expectations use the
+  measured speech span. A difference over 8% is flagged.
+- **Pauses** count internal gaps of at least 1.5 seconds. Audio expectations
+  come from 10 ms energy windows in the WAV. A count mismatch or longest
+  gap error over 300 ms is flagged. Noise can affect these estimates.
+- **Pronunciation** is available only through detailed assessment. A scripted
+  alternate tests whether the word is flagged. It supplies no verified phoneme
+  label. Missing or unanchored assessment coverage is reported separately.
+
+## Audio requirements and limits
+
+Apple runs require Apple silicon, macOS 26 or later, a matching Swift SDK
+and an installed English (US) SpeechTranscriber model. Synthesis uses the
+system `say` voices and FFmpeg for tempo correction. All files are mono
+16 kHz PCM16 WAVs. The bridge requests the app's English (US) locale and
+vocabulary hints. Apple's file transcriber may ignore hints. It returns one
+final hypothesis for a continuous recording. This leaves microphone capture,
+interim alternatives, mobile recognition and device routing for device QA.
+
+The human download uses ten distinct readers from the
+[LibriSpeech test-clean set](https://www.openslr.org/12/) by Vassil Panayotov,
+Guoguo Chen, Daniel Povey and Sanjeev Khudanpur, licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The downloader
+fetches the clips via Hugging Face, converts FLAC to WAV using FFmpeg and
+checks the transcript and PCM against pinned hashes. Source details are
+saved in `output/voice-eval/librispeech/ATTRIBUTION.txt`. The transcripts
+are normalized text. Listen before deciding whether a reader made an error.
+
+To use your own clean reads, run `bun run eval:voice --corpus manifest.json`
+with a JSON array like this one. Paths are relative to the manifest.
+
+```json
+[
+  {
+    "speaker": "reader01",
+    "reference": "The exact words spoken in the recording.",
+    "file": "reading.wav",
+    "targetWpm": 150
+  }
+]
+```
+
+The target defaults to 150. Human controls assume a verbatim read. They
+stay local and cannot be combined with `--azure`. The runner copies audio
+into the run directory. Keep recordings private and delete runs when done.
+
+## Optional Azure assessment
+
+`bun run eval:voice --audio --azure --seed 1337 --speaker james --session 1`
+sends synthesized chunks directly to Azure Speech and can incur charges.
+Provide `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION` in the developer shell,
+outside the app bundle. Only use a resource authorized for evaluation.
+The cache is keyed by region, locale, assessment settings, reference and
+WAV bytes. Replay requires no credentials. The offline suite exercises a
+captured provider response. Neither mode requests paid coaching or measures
+the quality of generated advice.

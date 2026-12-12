@@ -137,6 +137,14 @@ bunx eas-cli build --platform ios --profile simulator
 Use a physical device to test microphone permissions, audio routing,
 transcription quality, Azure assessment, and recording playback.
 
+### Voice accuracy
+
+Run `bun run eval:voice` for 50 fresh scripted sessions across ten recurring
+speakers. On a compatible Mac, `bun run eval:voice --audio` synthesizes and
+transcribes those sessions, and `bun run eval:voice:human` checks ten human
+readers. See [Voice evaluations](docs/voice-evaluations.md) for requirements,
+metrics, reproducible seeds and offline replay.
+
 ## Commands
 
 | Command | Purpose |
@@ -146,7 +154,9 @@ transcription quality, Azure assessment, and recording playback.
 | `bun run android` | Build and run the Android app |
 | `bun run convex:dev` | Push Convex functions and watch the backend |
 | `bun run typecheck` | Type-check the app and Convex programs |
-| `bun run test` | Run the history, sync, stats, alignment, scoring, WAV, entitlement, and settings suites |
+| `bun run test` | Run the complete offline suite, including voice regressions |
+| `bun run test:voice` | Check the seeded speakers, scoring, saved responses, and CLI |
+| `bun run test:voice:audio` | Verify audio rendering and a fixed local Apple recognition case |
 | `bun run web` | Start the separate marketing-site route tree |
 | `bun run export:web` | Export the marketing site and its API routes |
 | `bun run deploy:web` | Deploy a preview to EAS Hosting |
