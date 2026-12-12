@@ -161,3 +161,28 @@ export function withBorrowedTimings(
   }
   return chosen;
 }
+
+/** One native recognition callback, shared by the practice hook and file replay. */
+export function applyRecognition(
+  aligner: PassageAligner,
+  hypotheses: LiveRecognitionHypothesis[],
+  isFinal: boolean,
+  atActiveMs: number,
+): boolean {
+  const chosen = selectBestHypothesis(hypotheses, aligner, isFinal, atActiveMs);
+  if (!chosen) return false;
+  const { transcript, segments } = withBorrowedTimings(chosen, hypotheses);
+  aligner.handleEvent({ transcript, segments, isFinal, atActiveMs });
+  return true;
+}
+
+/** Basic feedback uses matched reference words over the whole active session.
+ * Detailed assessment replaces this estimate with measured word spans. */
+export function liveProgress(aligner: PassageAligner, durationMs: number) {
+  return {
+    statuses: aligner.refWordStatuses(),
+    paceWpm: aligner.matchedCount > 0 && durationMs >= 1_000
+      ? Math.round(aligner.matchedCount / (durationMs / 60_000))
+      : 0,
+  };
+}

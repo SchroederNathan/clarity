@@ -19,9 +19,9 @@ import { tokenizePassage } from '@/lib/passage-text';
 import { PassageAligner } from '@/services/alignment';
 import { assessSession } from '@/services/azure-pronunciation';
 import {
+  applyRecognition,
   buildContextualStrings,
-  selectBestHypothesis,
-  withBorrowedTimings,
+  liveProgress,
 } from '@/services/live-recognition';
 import {
   audioProcessingFailed,
@@ -342,20 +342,9 @@ export function usePracticeSession(passage: Passage): PracticeSession {
       confidence: candidate.confidence,
       segments: candidate.segments,
     }));
-    const chosen = selectBestHypothesis(hypotheses, m.aligner, event.isFinal, atActiveMs);
-    if (!chosen) return;
-    // Word timings ride only on the first alternative. When a rescored one wins
-    // and tokenizes identically, the timings still describe the same audio, so
-    // reattach them rather than falling back to event arrival times.
-    const best = withBorrowedTimings(chosen, hypotheses);
+    if (!applyRecognition(m.aligner, hypotheses, event.isFinal, atActiveMs)) return;
     m.autoRestarts = 0; // real progress — reset the restart budget
     m.lastTransientError = null;
-    m.aligner.handleEvent({
-      transcript: best.transcript,
-      isFinal: event.isFinal,
-      atActiveMs,
-      segments: best.segments,
-    });
     flushLiveFrontier(m);
   });
 
@@ -529,15 +518,7 @@ export function usePracticeSession(passage: Passage): PracticeSession {
     const m = machineRef.current!;
     const durationMs = Math.max(1, Math.round(m.accumulatedActiveMs));
     const aligner = m.aligner;
-    const statuses = aligner.refWordStatuses();
-    // Live pace, used only until Azure's word offsets replace it in
-    // buildAzureResult. Dividing matched words by the whole active session was
-    // biased low twice over (see paceWpmFromTimings); this is the same measure
-    // the fallback has always used, kept as the fallback.
-    const paceWpm =
-      aligner.matchedCount > 0 && durationMs >= 1_000
-        ? Math.round(aligner.matchedCount / (durationMs / 60_000))
-        : 0;
+    const { statuses, paceWpm } = liveProgress(aligner, durationMs);
 
     let audioUri: string | null = null;
     let waveform: number[] | null = null;
