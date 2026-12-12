@@ -33,6 +33,11 @@ assert.equal(flow.pauseCount, 0);
 const emma = generateTake(speakers[3], 1337, 1);
 assert.equal(practice(emma, scriptedSpeech(emma)).result.longestPauseMs, 2188);
 
+const james = generateTake(speakers[2], 42, 38);
+const replacements = practice(james, scriptedSpeech(james)).result;
+assert.equal(replacements.paceWpm, 124, 'spoken substitutions contribute to pace');
+assert.equal(replacements.spokenWords, 33, 'substitutions do not inflate matched word count');
+
 const alex = generateTake(speakers[0], 1337, 1);
 const script = scriptedSpeech(alex);
 const dropped = { transcript: script.transcript.split(' ').slice(1).join(' '), confidence: 1 };

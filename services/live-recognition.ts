@@ -176,13 +176,17 @@ export function applyRecognition(
   return true;
 }
 
-/** Basic feedback uses matched reference words over the whole active session.
- * Detailed assessment replaces this estimate with measured word spans. */
+/** Count a spoken replacement toward pace, without marking the word correct.
+ * Extra material (fillers, repeats) and silent skips don't advance the read. */
 export function liveProgress(aligner: PassageAligner, durationMs: number) {
+  const replacements = aligner.committedInsertions.filter(
+    i => i.substitution && !i.filler && !i.discourseMarker,
+  ).length;
+  const attempted = aligner.matchedCount + replacements;
   return {
     statuses: aligner.refWordStatuses(),
-    paceWpm: aligner.matchedCount > 0 && durationMs >= 1_000
-      ? Math.round(aligner.matchedCount / (durationMs / 60_000))
+    paceWpm: attempted > 0 && durationMs >= 1_000
+      ? Math.round(attempted / (durationMs / 60_000))
       : 0,
   };
 }

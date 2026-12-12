@@ -84,6 +84,8 @@ export type CommittedInsertion = {
   atActiveMs: number;
   /** Last matched matchable index before this insertion; -1 when none. */
   afterMatchableIndex: number;
+  /** The token replaced a reference word instead of adding an extra word. */
+  substitution?: boolean;
   /** Whether the scored filler lexicon matched this insertion (bigrams flag both tokens). */
   filler: boolean;
   /** An ambiguous discourse marker (`like`, `so`, `well`). Reported to the AI
@@ -104,6 +106,7 @@ type AlignmentMatch = {
 type AlignmentInsertion = {
   token: Token;
   afterRef: number;
+  substitution: boolean;
 };
 
 type AlignmentResult = {
@@ -446,12 +449,12 @@ export class PassageAligner {
     let partialFraction = 0;
     let exactMatchCount = 0;
 
-    const addInsertion = (token: Token, afterRef: number) => {
+    const addInsertion = (token: Token, afterRef: number, substitution = false) => {
       if (!currentInsertionRun) {
         currentInsertionRun = [];
         insertionRuns.push(currentInsertionRun);
       }
-      currentInsertionRun.push({ token, afterRef });
+      currentInsertionRun.push({ token, afterRef, substitution });
     };
 
     for (const entry of steps) {
@@ -479,7 +482,7 @@ export class PassageAligner {
           skippedRefs.push(absoluteRef);
           provisionalRef = absoluteRef;
           partialFraction = 0.58;
-          addInsertion(pendingTokens[entry.tokenIndex], lastMatch ?? this.lastCommittedMatch);
+          addInsertion(pendingTokens[entry.tokenIndex], lastMatch ?? this.lastCommittedMatch, true);
           break;
         }
         case 'insert':
@@ -606,6 +609,7 @@ export class PassageAligner {
             endMsInSegment: entry.token.endMs,
             atActiveMs: event.atActiveMs,
             afterMatchableIndex: entry.afterRef,
+            substitution: entry.substitution,
             filler: fillerAt[j],
             discourseMarker,
           });
