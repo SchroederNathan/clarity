@@ -1,0 +1,141 @@
+import { createHash } from 'node:crypto';
+
+import { getDrill } from '@/constants/drills';
+import { PASSAGES } from '@/constants/passages';
+import { tokenizePassage } from '@/lib/passage-text';
+
+export const speakers = [
+  { id: 'alex', voice: 'Reed (English (US))', locale: 'en-US', rate: [175, 220] },
+  { id: 'sarah', voice: 'Samantha', locale: 'en-US', rate: [125, 155] },
+  { id: 'james', voice: 'Daniel', locale: 'en-GB', rate: [105, 130] },
+  { id: 'emma', voice: 'Karen', locale: 'en-AU', rate: [100, 120] },
+  { id: 'marcus', voice: 'Eddy (English (US))', locale: 'en-US', rate: [130, 160] },
+  { id: 'olivia', voice: 'Tara', locale: 'en-IN', rate: [140, 160] },
+  { id: 'daniel', voice: 'Aman', locale: 'en-IN', rate: [145, 175] },
+  { id: 'sophia', voice: 'Flo (English (US))', locale: 'en-US', rate: [130, 165] },
+  { id: 'maya', voice: 'Shelley (English (UK))', locale: 'en-GB', rate: [120, 150] },
+  { id: 'liam', voice: 'Rishi', locale: 'en-IN', rate: [135, 170] },
+] as const;
+
+type Speaker = (typeof speakers)[number];
+
+export type Take = {
+  speaker: string;
+  seed: number;
+  session: number;
+  voice: string;
+  locale: string;
+  passageId: string;
+  reference: string;
+  targetWpm: number;
+  wpm: number;
+  /** Peak dBFS of added noise, if any. */
+  noiseDb?: number;
+  omitted: number[];
+  tokens: {
+    text: string;
+    kind: 'word' | 'filler' | 'marker' | 'repeat' | 'substitution';
+    /** Reference display index. Insertions come immediately before this word. */
+    index: number;
+    pauseBeforeMs: number;
+    /** Synthetic clock for transcript replay. Real TTS has its own timing. */
+    startMs: number;
+    endMs: number;
+  }[];
+};
+
+// A take must replay independently of which other speakers or sessions ran.
+function randomFor(id: string, seed: number, session: number) {
+  let state = createHash('sha256').update(`${id}/${seed}/${session}`).digest().readUInt32LE();
+  return () => {
+    state = (Math.imul(1664525, state) + 1013904223) >>> 0;
+    return state / 2 ** 32;
+  };
+}
+
+const extracts = PASSAGES.flatMap(({ id, targetWpm, text }) =>
+  text.split('\n\n').map((reference) => ({ passageId: id, targetWpm, reference })),
+).filter(({ reference }) => {
+  const { words, sentences } = tokenizePassage(reference);
+  return words.length >= 35 && words.length <= 75 && sentences.every((s) => s.end - s.start <= 25);
+});
+
+// Real words that a synthesizer can say consistently. These probe substitutions,
+// without claiming that a generated voice produced a particular IPA realization.
+const alternates: Record<string, string> = {
+  three: 'Tree', thread: 'Tread', thirst: 'First', think: 'Sink', thank: 'Sank', path: 'Pass',
+};
+
+export function generateTake(speaker: Speaker, seed: number, session: number): Take {
+  const { id, voice, locale, rate } = speaker;
+  const random = randomFor(id, seed, session);
+  const int = (min: number, max: number) => min + Math.floor(random() * (max - min + 1));
+  const pick = <T>(items: readonly T[]) => items[int(0, items.length - 1)];
+  let extract = pick(extracts);
+  if (id === 'james') {
+    const drill = getDrill('drill-minimal-pairs')!;
+    const start = int(1, 2); // Include the /θ/ paragraph with either neighbor.
+    const reference = drill.text.split('\n\n').slice(start, start + 2).join('\n\n');
+    extract = { passageId: drill.id, targetWpm: drill.targetWpm, reference };
+  }
+
+  const { words, norms, matchableIndices } = tokenizePassage(extract.reference);
+  const wpm = int(rate[0], rate[1]);
+  const difficulty = 0.5 + random(); // A good or bad day affects the entire take.
+  const tokens: Take['tokens'] = [];
+  const omitted: number[] = [];
+  let clock = 0;
+  let lastChange = -10;
+  for (const index of matchableIndices) {
+    const text = words[index];
+    const norm = norms[index];
+    const boundary = /[.!?,:]$/.test(words[index - 1] ?? '');
+    const progress = index / words.length;
+    const room = index > 0 && index < words.length - 1 && index - lastChange > 1;
+    const speak = (word: string, kind: Take['tokens'][number]['kind'], pauseBeforeMs = 0) => {
+      const startMs = clock + pauseBeforeMs;
+      const beats = word.split(' ').length;
+      clock = startMs + Math.round((60_000 / wpm) * beats * (0.8 + random() * 0.4));
+      tokens.push({ text: word, kind, index, pauseBeforeMs, startMs, endMs: clock });
+      if (kind !== 'word' || pauseBeforeMs) lastChange = index;
+    };
+
+    if (id === 'james' && alternates[norm] && random() < 0.32 * difficulty) {
+      speak(text.replace(/[a-z]+/i, alternates[norm]), 'substitution');
+      continue;
+    }
+    let pause = 0;
+    if (room) {
+      const chance = random() / difficulty;
+      const hardWord = norm.length >= 8;
+      if (id === 'alex' && norm.length <= 4 && !boundary && chance < 0.12) {
+        omitted.push(index);
+        lastChange = index;
+        continue;
+      }
+      if (id === 'sarah' || id === 'daniel' || id === 'maya') {
+        // Sarah hesitates in bursts. Daniel tires, while Maya warms up.
+        const tendency = id === 'sarah' ? (index - lastChange <= 6 ? 0.13 : 0.036)
+          : 0.12 * (id === 'daniel' ? progress : 1 - progress);
+        if (chance < tendency * (hardWord || boundary ? 1.7 : 1)) {
+          if (id !== 'sarah' && random() < 0.4) pause = int(1650, 2600);
+          else speak(pick(['um', 'uh', 'you know']), 'filler');
+        }
+      } else if (id === 'emma' && chance < (boundary || hardWord ? 0.22 : 0.025)) {
+        pause = int(1650, 2600);
+      } else if (id === 'marcus' && chance < (hardWord ? 0.15 : 0.046) && norm !== 'so') {
+        // A repeated “so” in Tongue Twisters would also be a discourse marker.
+        speak(norm, 'repeat');
+      } else if (id === 'liam' && chance < (boundary ? 0.34 : 0.025)) {
+        speak(pick(['well', 'like', 'so']), 'marker');
+      }
+    }
+    speak(text, 'word', pause);
+  }
+
+  // Olivia is a clean control. Sophia reads cleanly in variable background noise.
+  return {
+    speaker: id, seed, session, voice, locale, ...extract, wpm, omitted, tokens,
+    ...(id === 'sophia' ? { noiseDb: int(-45, -28) } : {}),
+  };
+}

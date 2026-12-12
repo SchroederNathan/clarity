@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict';
+
+import { tokenizePassage } from '@/lib/passage-text';
+import { generateTake, speakers } from './speakers';
+
+assert.equal(new Set(speakers.map((speaker) => speaker.id)).size, 10);
+for (const speaker of speakers) {
+  const { id, rate } = speaker;
+  const sample = generateTake(speaker, 42, 1);
+  assert.notDeepEqual(generateTake(speaker, 43, 1), { ...sample, seed: 43 });
+  assert.notDeepEqual(generateTake(speaker, 42, 2), { ...sample, session: 2 });
+  assert.deepEqual(generateTake(speaker, 42, 1), sample, 'replay after other takes');
+
+  const events = new Set<string>();
+  let early = 0;
+  let late = 0;
+  for (let session = 1; session <= 100; session++) {
+    const take = generateTake(speaker, 42, session);
+    assert.equal(take.speaker, id);
+    assert.equal(take.voice, speaker.voice);
+    assert.equal(take.locale, speaker.locale);
+    assert(take.wpm >= rate[0] && take.wpm <= rate[1]);
+    if (take.noiseDb != null) {
+      assert(take.noiseDb >= -45 && take.noiseDb <= -28);
+      events.add('noise');
+    }
+
+    const { words, norms, matchableIndices } = tokenizePassage(take.reference);
+    assert(words.length >= 35 && words.length <= 75);
+    const spoken = take.tokens.filter((t) => t.kind === 'word' || t.kind === 'substitution');
+    assert.deepEqual(spoken.map((t) => t.index), matchableIndices.filter((i) => !take.omitted.includes(i)));
+    if (take.omitted.length) events.add('omission');
+    assert.equal(spoken.length + take.omitted.length, matchableIndices.length);
+    let clock = 0;
+    for (const [position, token] of take.tokens.entries()) {
+      const { kind, text, index, pauseBeforeMs, startMs, endMs } = token;
+      assert.equal(clock + pauseBeforeMs, startMs);
+      assert(endMs > startMs);
+      clock = endMs;
+      if (pauseBeforeMs) {
+        assert(pauseBeforeMs >= 1650 && pauseBeforeMs <= 2600);
+        events.add('pause');
+      }
+      if (kind === 'word') assert.equal(text, words[index]);
+      else {
+        events.add(kind);
+        if (kind === 'substitution') assert.notEqual(text, words[index]);
+        else assert.equal(take.tokens[position + 1].index, index, 'insertion precedes its anchor');
+        if (kind === 'repeat') assert.equal(text, norms[index]);
+        if (kind === 'filler') assert(['um', 'uh', 'you know'].includes(text));
+      }
+      if (kind !== 'word' || pauseBeforeMs) {
+        if (index < words.length / 2) early++;
+        else late++;
+      }
+    }
+  }
+  const expected = {
+    alex: ['omission'], sarah: ['filler'], james: ['substitution'], emma: ['pause'],
+    marcus: ['repeat'], olivia: [], daniel: ['filler', 'pause'], sophia: ['noise'],
+    maya: ['filler', 'pause'], liam: ['marker'],
+  };
+  assert.deepEqual([...events].sort(), expected[id], id);
+  if (id === 'daniel') assert(late > early, 'fatigue');
+  if (id === 'maya') assert(early > late, 'warming up');
+}
+console.log('Voice profiles passed (10 speakers, 1,000 seeded takes).');
