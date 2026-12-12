@@ -10,6 +10,7 @@ import {
 } from '@/services/scoring';
 import { downsampleWaveform, sliceWav, wavDurationMs } from '@/services/wav';
 import type { SessionResult } from '@/types/session';
+import type { Recording } from './corpus';
 import type { Take } from './speakers';
 
 export function scriptedSpeech(take: Take): LiveRecognitionHypothesis {
@@ -22,10 +23,15 @@ export function scriptedSpeech(take: Take): LiveRecognitionHypothesis {
   };
 }
 
+function scriptDuration(take: Take | Recording) {
+  if ('recording' in take) throw new Error('A human control requires a recording');
+  return take.tokens.at(-1)!.endMs;
+}
+
 /** Run a single continuous recording through the same basic result builder as Practice. */
-export function practice(take: Take, speech: LiveRecognitionHypothesis, wav?: Uint8Array) {
+export function practice(take: Take | Recording, speech: LiveRecognitionHypothesis, wav?: Uint8Array) {
   const tokenized = tokenizePassage(take.reference);
-  const durationMs = wav ? wavDurationMs(wav) : take.tokens.at(-1)!.endMs;
+  const durationMs = wav ? wavDurationMs(wav) : scriptDuration(take);
   const aligner = new PassageAligner(tokenized);
   aligner.beginSegment(0);
   applyRecognition(aligner, [speech], true, durationMs);
@@ -97,13 +103,14 @@ export function recognitionEdits(script: string, transcript: string) {
 type AudioMeasures = { pauseCount: number; longestPauseMs: number; spanMs: number };
 
 /** Compare to injected labels, never to what the recognizer decided was spoken. */
-export function judge(take: Take, result: SessionResult, audio?: AudioMeasures) {
+export function judge(take: Take | Recording, result: SessionResult, audio?: AudioMeasures) {
   const { words, matchableIndices } = tokenizePassage(take.reference);
   const reference = result.words.filter(w => w.status !== 'inserted');
   if (reference.length !== words.length || reference.some((w, i) => w.word !== words[i])) {
     throw new Error('Result lost or reordered reference words');
   }
-  const substitutions = take.tokens.filter(t => t.kind === 'substitution').map(t => t.index);
+  const tokens = 'recording' in take ? [] : take.tokens;
+  const substitutions = tokens.filter(t => t.kind === 'substitution').map(t => t.index);
   const clean = matchableIndices.filter(i => !take.omitted.includes(i) && !substitutions.includes(i));
   const describe = (index: number) => ({ index, word: words[index], verdict: reference[index].status });
   const falseFlags = clean.filter(i => reference[i].status !== 'good').map(describe);
@@ -113,11 +120,11 @@ export function judge(take: Take, result: SessionResult, audio?: AudioMeasures) 
   const alternateVerdicts = substitutions.map(describe);
   const missedAlternates = result.source === 'azure'
     ? alternateVerdicts.filter(w => w.verdict === 'good') : null;
-  const pauses = take.tokens.filter(t => t.pauseBeforeMs >= 1500);
-  const spanMs = audio?.spanMs ?? take.tokens.at(-1)!.endMs;
+  const pauses = tokens.filter(t => t.pauseBeforeMs >= 1500);
+  const spanMs = audio?.spanMs ?? scriptDuration(take);
   const expected = {
-    fillers: take.tokens.filter(t => t.kind === 'filler').length,
-    markers: take.tokens.filter(t => t.kind === 'marker').length,
+    fillers: tokens.filter(t => t.kind === 'filler').length,
+    markers: tokens.filter(t => t.kind === 'marker').length,
     pauses: audio?.pauseCount ?? pauses.length,
     longestPauseMs: audio?.longestPauseMs ?? Math.max(0, ...pauses.map(t => t.pauseBeforeMs)),
     // Clarity measures progress through the passage, excluding inserted material.

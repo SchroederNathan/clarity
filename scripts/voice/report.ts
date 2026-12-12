@@ -3,6 +3,7 @@ import { skillProfile } from '@/lib/stats';
 import { RECORD_SCHEMA_VERSION, type SessionRecord } from '@/types/history';
 import type { SessionResult } from '@/types/session';
 import type { Judgment } from './pipeline';
+import type { Recording } from './corpus';
 import type { Take } from './speakers';
 
 export type Finding = {
@@ -14,7 +15,7 @@ export type Finding = {
   record: SessionRecord;
 };
 
-export function historyRecord(take: Take, result: SessionResult, { coach }: Judgment): SessionRecord {
+export function historyRecord(take: Take | Recording, result: SessionResult, { coach }: Judgment): SessionRecord {
   const { session, speaker, passageId } = take;
   return {
     v: RECORD_SCHEMA_VERSION, id: speaker + '-' + session, seq: session,

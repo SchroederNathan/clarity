@@ -6,6 +6,7 @@ import { parseArgs } from 'node:util';
 import { tokenizePassage } from '@/lib/passage-text';
 import { buildContextualStrings, type LiveRecognitionHypothesis } from '@/services/live-recognition';
 import { azureAssessor, azureConfig } from './voice/azure';
+import { loadCorpus, type Recording } from './voice/corpus';
 import { assess, judge, practice, recognitionEdits, scriptedSpeech } from './voice/pipeline';
 import { measureAudio, renderTake } from './voice/render';
 import { historyRecord, summarize, type Finding } from './voice/report';
@@ -17,15 +18,17 @@ const { values } = parseArgs({
   options: {
     seed: { type: 'string' }, speaker: { type: 'string' }, sessions: { type: 'string' },
     session: { type: 'string' }, audio: { type: 'boolean' }, azure: { type: 'boolean' },
-    replay: { type: 'string' }, strict: { type: 'boolean' }, help: { type: 'boolean' },
+    corpus: { type: 'string' }, replay: { type: 'string' }, strict: { type: 'boolean' }, help: { type: 'boolean' },
   },
 });
 if (values.help) {
   console.log(`bun run eval:voice [--seed N] [--speaker ID] [--sessions N | --session N] [--audio] [--azure] [--strict]
+bun run eval:voice --corpus <manifest.json> [--strict]
 bun run eval:voice --replay <run or take directory> [--strict]
 
 Default: fresh seed, five transcript sessions per speaker.
 --audio   Synthesize WAVs and run local macOS recognition.
+--corpus  Run local recognition on labeled human WAV recordings.
 --azure   Also submit synthesized speech to Azure (billable, requires --audio).
 --strict  Exit 1 on judgment discrepancies. Setup and pipeline errors always fail.
 Speakers: ${speakers.map(s => s.id).join(', ')}`);
@@ -43,7 +46,7 @@ const save = (path: string, value: unknown) => writeFileSync(path, JSON.stringif
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
 type Input = {
-  take: Take;
+  take: Take | Recording;
   recognition?: LiveRecognitionHypothesis;
   recognizer?: { locale: string; hints: string[] };
   wavHash?: string;
@@ -52,11 +55,12 @@ type Input = {
 
 async function evaluate(input: Input, path: string, wav?: Uint8Array, replay = false) {
   const { take, recognition } = input;
-  const script = scriptedSpeech(take);
-  const scripted = practice(take, script);
-  const run = recognition ? practice(take, recognition, wav) : scripted;
+  const script = 'recording' in take ? undefined : scriptedSpeech(take);
+  const speech = recognition ?? script;
+  if (!speech) throw new Error('Missing recognition for a human recording');
+  const run = practice(take, speech, wav);
   const audio = wav && measureAudio(wav);
-  const edits = recognition && recognitionEdits(script.transcript, recognition.transcript);
+  const edits = recognition && recognitionEdits(script?.transcript ?? take.reference, recognition.transcript);
   const detailed = input.azure
     ? await assess(run, wav!, take.locale, azureAssessor(join(path, 'azure'), replay ? undefined : azureConfig()))
     : null;
@@ -68,7 +72,7 @@ async function evaluate(input: Input, path: string, wav?: Uint8Array, replay = f
   const details = {
     judgment, result, audio, edits, coverage: detailed?.coverage,
     insertions: run.base.insertions, chunks: run.chunks,
-    scripted: recognition ? judge(take, scripted.result) : undefined,
+    scripted: recognition && script ? judge(take, practice(take, script).result) : undefined,
     basic: input.azure ? judge(take, run.result, audio) : undefined,
   };
   if (!replay) save(join(path, 'report.json'), details);
@@ -77,6 +81,31 @@ async function evaluate(input: Input, path: string, wav?: Uint8Array, replay = f
     record: historyRecord(take, result, judgment),
   };
   return { row, details };
+}
+
+function plan() {
+  if (values.corpus !== undefined) {
+    if (Object.keys(values).some(k => k !== 'corpus' && k !== 'strict')) {
+      throw new Error('--corpus only accepts --strict. Recordings are processed locally.');
+    }
+    const cases = loadCorpus(values.corpus);
+    return { name: 'human', size: cases.length, audio: true, cases };
+  }
+  if (values.azure && !values.audio) throw new Error('--azure requires --audio');
+  if (values.azure) azureConfig();
+  if (values.sessions !== undefined && values.session !== undefined) throw new Error('Use either --session or --sessions');
+  const seed = values.seed === undefined ? randomInt(2 ** 32) : number(values.seed, 0, 2 ** 32 - 1);
+  const first = number(values.session ?? '1');
+  const count = values.session !== undefined ? 1 : number(values.sessions ?? '5');
+  const profiles = speakers.filter(s => values.speaker === undefined || s.id === values.speaker);
+  if (!profiles.length) throw new Error('Unknown speaker. Use --help to list profiles.');
+  const engine = values.azure ? 'azure' : values.audio ? 'apple' : 'scripted';
+  function* generate() {
+    for (const profile of profiles) {
+      for (let i = first; i < first + count; i++) yield { take: generateTake(profile, seed, i) };
+    }
+  }
+  return { name: engine + '-' + seed, size: profiles.length * count, audio: values.audio, cases: generate() };
 }
 
 async function main() {
@@ -101,46 +130,37 @@ async function main() {
       if (paths.length === 1) console.log(JSON.stringify(details.judgment, null, 2));
     }
   } else {
-    if (values.azure && !values.audio) throw new Error('--azure requires --audio');
-    if (values.azure) azureConfig();
-    if (values.sessions && values.session) throw new Error('Use either --session or --sessions');
-    const seed = values.seed === undefined ? randomInt(2 ** 32) : number(values.seed, 0, 2 ** 32 - 1);
-    const first = number(values.session ?? '1');
-    const count = values.session !== undefined ? 1 : number(values.sessions ?? '5');
-    const profiles = speakers.filter(s => values.speaker === undefined || s.id === values.speaker);
-    if (!profiles.length) throw new Error('Unknown speaker. Use --help to list profiles.');
-    const engine = values.azure ? 'azure' : values.audio ? 'apple' : 'scripted';
+    const batch = plan();
     mkdirSync(root, { recursive: true });
-    output = mkdtempSync(join(root, `${engine}-${seed}-`));
-    console.log(`${engine} • seed ${seed} • ${profiles.length * count} sessions • ${output}`);
+    output = mkdtempSync(join(root, batch.name + '-'));
+    console.log(`${batch.name} • ${batch.size} sessions • ${output}`);
     const binary = join(output, 'apple-speech');
-    if (values.audio) execFileSync('swiftc', ['scripts/voice/apple-speech.swift', '-o', binary], { timeout: 90_000 });
-    for (const profile of profiles) {
-      for (let i = first; i < first + count; i++) {
-        const take = generateTake(profile, seed, i);
-        const path = join(output, profile.id + '-' + String(i).padStart(5, '0'));
-        mkdirSync(path);
-        const input: Input = { take };
-        let wav: Uint8Array | undefined;
-        if (values.audio) {
-          wav = renderTake(take);
-          const file = join(path, 'recording.wav');
-          writeFileSync(file, wav);
-          // Practice requests en-US live recognition for every accent.
-          // The selected accent only changes the detailed assessment locale.
-          const hints = buildContextualStrings(tokenizePassage(take.reference), 0);
-          input.recognizer = { locale: 'en-US', hints };
-          const json = execFileSync(binary, [file, input.recognizer.locale, JSON.stringify(hints)],
-            { encoding: 'utf8', timeout: 90_000 });
-          input.recognition = { ...JSON.parse(json), confidence: 1 };
-          input.wavHash = sha256(wav);
-          input.azure = values.azure;
-        }
-        save(join(path, 'case.json'), input);
-        const { row } = await evaluate(input, path, wav);
-        rows.push(row);
-        if (values.audio) console.log(`${profile.id} ${i}  ${row.judgment.issues.join(', ') || 'OK'}`);
+    if (batch.audio) execFileSync('swiftc', ['scripts/voice/apple-speech.swift', '-o', binary], { timeout: 90_000 });
+    for (const item of batch.cases) {
+      const { take } = item;
+      const path = join(output, take.speaker + '-' + String(take.session).padStart(5, '0'));
+      mkdirSync(path);
+      const input: Input = { take };
+      let wav: Uint8Array | undefined;
+      if (batch.audio) {
+        wav = 'file' in item ? readFileSync(item.file) : renderTake(item.take);
+        measureAudio(wav); // validate before passing the file to macOS
+        const file = join(path, 'recording.wav');
+        writeFileSync(file, wav);
+        // Practice requests en-US live recognition for every accent.
+        // The selected accent only changes the detailed assessment locale.
+        const hints = buildContextualStrings(tokenizePassage(take.reference), 0);
+        input.recognizer = { locale: 'en-US', hints };
+        const json = execFileSync(binary, [file, input.recognizer.locale, JSON.stringify(hints)],
+          { encoding: 'utf8', timeout: 90_000 });
+        input.recognition = { ...JSON.parse(json), confidence: 1 };
+        input.wavHash = sha256(wav);
+        input.azure = values.azure;
       }
+      save(join(path, 'case.json'), input);
+      const { row } = await evaluate(input, path, wav);
+      rows.push(row);
+      if (batch.audio) console.log(`${take.speaker} ${take.session}  ${row.judgment.issues.join(', ') || 'OK'}`);
     }
   }
   const summary = summarize(rows);
