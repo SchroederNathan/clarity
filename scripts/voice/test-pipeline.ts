@@ -54,11 +54,17 @@ const take = { ...alex, omitted: [], reference, tokens: reference.split(' ').map
   text, index, kind: 'word' as const, startMs: 1000 * index, endMs: 1000 * (index + 1), pauseBeforeMs: 0,
 })) };
 const run = practice(take, scriptedSpeech(take), wav);
-const detailed = await assess(run, wav, take.locale, async (bytes, text) => {
+const { result: detailed, coverage } = await assess(run, wav, take.locale, async (bytes, text) => {
   assert.equal(text, reference);
   assert.equal(wavDurationMs(bytes), 3600);
   return response;
 });
+assert.deepEqual(coverage, { assessed: 3, missing: [], unanchored: 0 });
+const partial = structuredClone(response);
+partial.NBest[0].Words.pop();
+assert.deepEqual((await assess(run, wav, take.locale, async () => partial)).coverage.missing, [2]);
+partial.NBest[0].Words = [{ ...partial.NBest[0].Words[0], Word: 'unrelated' }];
+await assert.rejects(assess(run, wav, take.locale, async () => partial), /No assessed words matched/);
 const graded = judge(take, detailed);
 assert.deepEqual(graded.falseFlags, [{ index: 2, word: 'northern', verdict: 'mispronounced' }]);
 assert.deepEqual(graded.coach.challengingWords, ['northern']);

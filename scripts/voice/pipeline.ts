@@ -1,6 +1,7 @@
 import { requestSchema } from '@/convex/coachPrompt';
 import { normalizeToken, tokenizePassage } from '@/lib/passage-text';
 import { PassageAligner } from '@/services/alignment';
+import { mapAssessedWords } from '@/services/assessment-mapping';
 import { parseAssessmentResponse } from '@/services/azure-assessment';
 import { buildSpeechCoachStats } from '@/services/coach-stats';
 import { applyRecognition, liveProgress, type LiveRecognitionHypothesis } from '@/services/live-recognition';
@@ -51,18 +52,29 @@ export async function assess(run: Practice, wav: Uint8Array, locale: string, ass
   const { chunks, base } = run;
   if (!chunks.length || !run.result.spokenWords) throw new Error('No aligned speech to assess');
   const assessments = [];
+  const covered = new Set<number>();
+  let unanchored = 0;
   for (const chunk of chunks) {
     const bytes = sliceWav(wav, chunk.startMs, chunk.endMs);
     const response = await assessChunk(bytes, chunk.referenceText, locale);
     const parsed = parseAssessmentResponse(response);
     if (!parsed?.words.length) throw new Error('Missing word assessment for ' + chunk.referenceText);
+    // The app retains live verdicts where detailed mapping fails. Track those
+    // positions independently so they cannot count as successful assessments.
+    const { matchableIndices, norms } = base.tokenized;
+    const indices = matchableIndices.slice(chunk.matchableStart, chunk.matchableEnd);
+    const mapped = mapAssessedWords(indices, indices.map(i => norms[i]), parsed.words);
+    if (!mapped.words.size) throw new Error('No assessed words matched ' + chunk.referenceText);
+    for (const index of mapped.words.keys()) covered.add(index);
+    unanchored += mapped.unanchored;
     assessments.push(parsed);
   }
   const segments = { durationsMs: [base.durationMs], activeStartMs: [0] };
   const result = buildAzureResult({ ...base, chunks, assessments, segments });
   if (!result) throw new Error('Detailed scoring failed');
   result.mode = run.result.mode;
-  return result;
+  const missing = base.tokenized.matchableIndices.filter(i => !covered.has(i));
+  return { result, coverage: { assessed: covered.size, missing, unanchored } };
 }
 
 // Levenshtein distance between what was scripted (including mistakes) and

@@ -57,12 +57,16 @@ async function evaluate(input: Input, path: string, wav?: Uint8Array, replay = f
   const run = recognition ? practice(take, recognition, wav) : scripted;
   const audio = wav && measureAudio(wav);
   const edits = recognition && recognitionEdits(script.transcript, recognition.transcript);
-  const result = input.azure
+  const detailed = input.azure
     ? await assess(run, wav!, take.locale, azureAssessor(join(path, 'azure'), replay ? undefined : azureConfig()))
-    : run.result;
+    : null;
+  const result = detailed?.result ?? run.result;
   const judgment = judge(take, result, audio);
+  if (detailed && (detailed.coverage.missing.length || detailed.coverage.unanchored)) {
+    judgment.issues.push('assessment-coverage');
+  }
   const details = {
-    judgment, result, audio, edits,
+    judgment, result, audio, edits, coverage: detailed?.coverage,
     insertions: run.base.insertions, chunks: run.chunks,
     scripted: recognition ? judge(take, scripted.result) : undefined,
     basic: input.azure ? judge(take, run.result, audio) : undefined,
