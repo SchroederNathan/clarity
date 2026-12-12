@@ -67,6 +67,7 @@ export type WordCommit = {
   /** Recording segment (pause/resume cycle) this word was heard in. */
   segmentIndex: number;
   /** Ms offset within that segment's audio, when the recognizer provided timings. */
+  startMsInSegment?: number | null;
   endMsInSegment: number | null;
   /** Active-session ms at commit (wall-clock fallback). */
   atActiveMs: number;
@@ -78,6 +79,7 @@ export type CommittedInsertion = {
   /** Raw token as transcribed. */
   raw: string;
   segmentIndex: number;
+  startMsInSegment?: number | null;
   endMsInSegment: number | null;
   atActiveMs: number;
   /** Last matched matchable index before this insertion; -1 when none. */
@@ -89,7 +91,7 @@ export type CommittedInsertion = {
   discourseMarker: boolean;
 };
 
-type Token = { raw: string; norm: string; endMs: number | null };
+type Token = { raw: string; norm: string; startMs: number | null; endMs: number | null };
 
 type MatchKind = 'exact' | 'fuzzy' | 'prefix';
 
@@ -216,11 +218,13 @@ export function tokenizeTranscript(
     raws.forEach((raw, i) => {
       const norm = normalizeToken(raw);
       if (!norm) return;
+      let tokenStart: number | null = null;
       let tokenEnd: number | null = null;
       if (startMs != null && endMs != null) {
+        tokenStart = startMs + ((endMs - startMs) * i) / raws.length;
         tokenEnd = startMs + ((endMs - startMs) * (i + 1)) / raws.length;
       }
-      out.push({ raw, norm, endMs: tokenEnd });
+      out.push({ raw, norm, startMs: tokenStart, endMs: tokenEnd });
     });
   };
 
@@ -548,6 +552,7 @@ export class PassageAligner {
           matchableIndex: m.refIdx,
           displayIndex: this.refDisplay[m.refIdx],
           segmentIndex: this.segmentIndex,
+          startMsInSegment: m.token.startMs,
           endMsInSegment: m.token.endMs,
           atActiveMs: event.atActiveMs,
         };
@@ -583,6 +588,7 @@ export class PassageAligner {
             norm: entry.token.norm,
             raw: entry.token.raw,
             segmentIndex: this.segmentIndex,
+            startMsInSegment: entry.token.startMs,
             endMsInSegment: entry.token.endMs,
             atActiveMs: event.atActiveMs,
             afterMatchableIndex: entry.afterRef,

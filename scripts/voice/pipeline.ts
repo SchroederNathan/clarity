@@ -31,7 +31,7 @@ export function practice(take: Take, speech: LiveRecognitionHypothesis, wav?: Ui
   const base: ResultBuildParams = {
     tokenized, durationMs, targetWpm: take.targetWpm,
     ...liveProgress(aligner, durationMs),
-    ...pauseStats(aligner.timeline, [0]),
+    ...pauseStats(aligner.timeline, [0], aligner.committedInsertions),
     fillerCount: aligner.fillerCount,
     discourseMarkerCount: aligner.discourseMarkerCount,
     insertions: aligner.committedInsertions,
@@ -117,10 +117,7 @@ export function judge(take: Take, result: SessionResult, audio?: AudioMeasures) 
   if (result.fillerCount !== expected.fillers) issues.push('fillers');
   if ((result.discourseMarkerCount ?? 0) !== expected.markers) issues.push('markers');
   if (result.pauseCount !== expected.pauses) issues.push('pauses');
-  // Basic feedback estimates end-to-end gaps. A word's duration contributes
-  // to those gaps. Only detailed feedback measures the silence itself.
-  if (result.source === 'azure' &&
-      Math.abs((result.longestPauseMs ?? 0) - expected.longestPauseMs) > 300) issues.push('pause-length');
+  if (Math.abs((result.longestPauseMs ?? 0) - expected.longestPauseMs) > 300) issues.push('pause-length');
   if (Math.abs(result.paceWpm - expected.paceWpm) > expected.paceWpm * 0.08) issues.push('pace');
   return { issues, expected, coach, falseFlags, missedOmissions, alternateVerdicts, missedAlternates };
 }

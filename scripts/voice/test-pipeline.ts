@@ -23,6 +23,15 @@ for (const [i, speaker] of speakers.entries()) {
   if (speaker.id === 'emma') assert.equal(run.chunks.length, 2);
 }
 
+// Sarah said "there [you know] it is" without a break. The matched words
+// were 1.6 s apart. The phrase in the middle must not be scored as silence.
+const continuous = generateTake(speakers[1], 42, 5);
+const flow = practice(continuous, scriptedSpeech(continuous)).result;
+assert.equal(flow.fillerCount, 3);
+assert.equal(flow.pauseCount, 0);
+const emma = generateTake(speakers[3], 1337, 1);
+assert.equal(practice(emma, scriptedSpeech(emma)).result.longestPauseMs, 2188);
+
 const alex = generateTake(speakers[0], 1337, 1);
 const script = scriptedSpeech(alex);
 const dropped = { transcript: script.transcript.split(' ').slice(1).join(' '), confidence: 1 };

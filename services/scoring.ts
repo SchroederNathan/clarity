@@ -224,58 +224,31 @@ export function spokenWordCount(words: readonly ResultWord[]): number {
 }
 
 /**
- * Pauses over `PAUSE_MIN_MS` between spoken words — the raw measure behind the
- * Flow caption, which previously had none because this was never recorded.
- *
- * Reads the same aligner commit timeline `buildChunks` consumes, with the same
- * two-tier time resolution (recognizer timings when present, otherwise the
- * active-ms coordinate). Commits are SORTED first: they are stored per reference
- * word but arrive per utterance, so several words share an arrival time and the
- * raw series can appear to move backwards.
- *
- * Two honest limits. Active ms excludes paused time, so a deliberate mic-off
- * pause is correctly not counted as a disfluency. And under the fallback the gap
- * is attributed to the first word of the burst that ended it, so the count and
- * length are right while the placement within an utterance is coarse.
+ * Every committed spoken token interrupts silence, even a filler or a
+ * substitution. Prefer recognizer spans and use event arrival as a point
+ * estimate only where that token has no timing. Both use active time so a
+ * mic-off pause between recording segments doesn't count.
  */
 export function pauseStats(
   timeline: readonly (WordCommit | null)[],
   segmentActiveStartMs: readonly number[],
+  insertions: readonly CommittedInsertion[] = [],
 ): { pauseCount: number; longestPauseMs: number } {
-  const times: number[] = [];
-  for (const commit of timeline) {
-    if (!commit) continue;
-    if (commit.endMsInSegment != null) {
-      times.push((segmentActiveStartMs[commit.segmentIndex] ?? 0) + commit.endMsInSegment);
-    } else {
-      times.push(commit.atActiveMs);
-    }
+  const spans: WordTiming[] = [];
+  for (const word of [...timeline, ...insertions]) {
+    if (!word) continue;
+    const base = segmentActiveStartMs[word.segmentIndex] ?? 0;
+    const endMs = word.endMsInSegment == null ? word.atActiveMs : base + word.endMsInSegment;
+    const startMs = word.startMsInSegment == null ? endMs : base + word.startMsInSegment;
+    spans.push({ startMs, endMs });
   }
-  times.sort((a, b) => a - b);
-
-  let pauseCount = 0;
-  let longestPauseMs = 0;
-  for (let i = 1; i < times.length; i++) {
-    const gap = times[i] - times[i - 1];
-    if (gap >= PAUSE_MIN_MS) {
-      pauseCount += 1;
-      longestPauseMs = Math.max(longestPauseMs, gap);
-    }
-  }
-  return { pauseCount, longestPauseMs };
+  return pauseStatsFromTimings(spans);
 }
 
 /** A spoken word's span on the session's active-ms timeline. */
 export type WordTiming = { startMs: number; endMs: number };
 
-/**
- * Pauses from real word spans, which is what Azure's per-word offsets give us.
- *
- * Strictly better than `pauseStats`, and different in kind: that one only has
- * END times, so it measures end-to-end gaps and counts each word's own duration
- * as part of the silence before it. With a start and an end per word the gap is
- * the actual silence between them.
- */
+/** Count silence between non-overlapping spans, excluding word durations. */
 export function pauseStatsFromTimings(timings: readonly WordTiming[]): {
   pauseCount: number;
   longestPauseMs: number;
@@ -283,8 +256,10 @@ export function pauseStatsFromTimings(timings: readonly WordTiming[]): {
   const sorted = [...timings].sort((a, b) => a.startMs - b.startMs);
   let pauseCount = 0;
   let longestPauseMs = 0;
+  let lastEnd = sorted[0]?.endMs ?? 0;
   for (let i = 1; i < sorted.length; i++) {
-    const gap = sorted[i].startMs - sorted[i - 1].endMs;
+    const gap = sorted[i].startMs - lastEnd;
+    lastEnd = Math.max(lastEnd, sorted[i].endMs);
     if (gap >= PAUSE_MIN_MS) {
       pauseCount += 1;
       longestPauseMs = Math.max(longestPauseMs, gap);

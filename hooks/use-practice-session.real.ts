@@ -577,7 +577,7 @@ export function usePracticeSession(passage: Passage): PracticeSession {
 
     // The raw measure behind the Flow caption, from the same commit timeline
     // buildChunks consumes.
-    const pauses = pauseStats(aligner.timeline, m.segmentActiveStartMs);
+    const pauses = pauseStats(aligner.timeline, m.segmentActiveStartMs, aligner.committedInsertions);
 
     const base = {
       tokenized,
