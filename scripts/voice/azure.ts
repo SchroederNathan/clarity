@@ -10,13 +10,17 @@ export function azureConfig() {
   if (!key || !region || !/^[a-z0-9-]+$/.test(region)) {
     throw new Error('--azure requires AZURE_SPEECH_KEY and AZURE_SPEECH_REGION in the local environment');
   }
-  return { key, region };
+  return { key, region, cache: join('output/voice-eval/azure-cache', region) };
 }
 
 // This optional developer-only adapter uses a separate Speech resource.
 // No application accounts or Convex operations are created. Offline replay
 // reads only the saved responses, even when credentials are available.
-export function azureAssessor(directory: string, config?: ReturnType<typeof azureConfig>): AssessChunk {
+export function azureAssessor(
+  directory: string,
+  config?: ReturnType<typeof azureConfig>,
+  send: (url: URL, options: RequestInit) => Promise<Response> = fetch,
+): AssessChunk {
   return async (wav, reference, locale) => {
     const params = {
       ReferenceText: reference, GradingSystem: 'HundredMark', Granularity: 'Phoneme',
@@ -28,10 +32,17 @@ export function azureAssessor(directory: string, config?: ReturnType<typeof azur
     const file = join(directory, id + '.json');
     if (existsSync(file)) return JSON.parse(readFileSync(file, 'utf8'));
     if (!config) throw new Error('No saved Azure response for this audio slice and reference');
+    const cached = join(config.cache, id + '.json');
+    if (existsSync(cached)) {
+      const response = readFileSync(cached, 'utf8');
+      mkdirSync(directory, { recursive: true });
+      writeFileSync(file, response);
+      return JSON.parse(response);
+    }
     const url = new URL(`https://${config.region}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1`);
     url.searchParams.set('language', locale);
     url.searchParams.set('format', 'detailed');
-    const response = await fetch(url, {
+    const response = await send(url, {
       method: 'POST', body: new Uint8Array(wav), signal: AbortSignal.timeout(30_000),
       headers: {
         'Ocp-Apim-Subscription-Key': config.key, 'Content-Type': 'audio/wav',
@@ -42,6 +53,8 @@ export function azureAssessor(directory: string, config?: ReturnType<typeof azur
     const data = await response.json();
     if (!parseAssessmentResponse(data)?.words.length) throw new Error('Azure returned no word assessment');
     mkdirSync(directory, { recursive: true });
+    mkdirSync(config.cache, { recursive: true });
+    writeFileSync(cached, JSON.stringify(data));
     writeFileSync(file, JSON.stringify(data));
     return data;
   };

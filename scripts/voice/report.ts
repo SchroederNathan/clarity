@@ -35,6 +35,9 @@ function totals(rows: Finding[]) {
   const falseFlags = sum(j => j.falseFlags.length);
   const omitted = sum(j => j.expected.omitted);
   const missed = sum(j => j.missedOmissions.length);
+  const found = omitted - missed;
+  const falseOmissions = sum(j => j.falseFlags.filter(w => w.verdict === 'omitted').length);
+  const predicted = found + falseOmissions;
   const words = rows.reduce((n, row) => n + (row.recognition?.words ?? 0), 0);
   const edits = rows.reduce((n, row) => n + (row.recognition?.edits ?? 0), 0);
   const issues: Record<string, number> = {};
@@ -45,7 +48,10 @@ function totals(rows: Finding[]) {
     sessions: rows.length, flagged: rows.filter(row => row.judgment.issues.length).length, issues,
     recognition: words ? { words, edits, wordErrorRate: edits / words } : null,
     clean, falseFlags, falseFlagRate: clean ? falseFlags / clean : null,
-    omitted, missed, omissionRecall: omitted ? (omitted - missed) / omitted : null,
+    // Exclude substitutions, whose exact verdict needs pronunciation labels.
+    omitted, missed, omissionRecall: omitted ? found / omitted : null,
+    omissionPrecision: predicted ? found / predicted : null,
+    omissionF1: predicted + omitted ? 2 * found / (predicted + omitted) : null,
     injectedFillers: sum(j => j.expected.fillers), countedFillers: sum(j => j.coach.fillerCount),
     injectedAlternates: sum(j => j.expected.alternates),
     missedAlternates: rows[0].record.source === 'azure' ? sum(j => j.missedAlternates!.length) : null,
