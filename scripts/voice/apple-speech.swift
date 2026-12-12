@@ -21,7 +21,7 @@ func fail(_ message: String) -> Never {
 }
 
 @available(macOS 26, *)
-func transcribe(path: String, language: String) async throws -> Hypothesis {
+func transcribe(path: String, language: String, hints: [String]) async throws -> Hypothesis {
     guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: language)),
           await SpeechTranscriber.installedLocales.contains(locale) else {
         fail("No installed SpeechTranscriber model for \(language).")
@@ -31,6 +31,11 @@ func transcribe(path: String, language: String) async throws -> Hypothesis {
         locale: locale, transcriptionOptions: [], reportingOptions: [], attributeOptions: [.audioTimeRange]
     )
     let analyzer = SpeechAnalyzer(modules: [transcriber])
+    if !hints.isEmpty {
+        let context = AnalysisContext()
+        context.contextualStrings[.general] = hints
+        try await analyzer.setContext(context)
+    }
     let results = transcriber.results
     try await analyzer.start(inputAudioFile: file, finishAfterFile: true)
 
@@ -59,10 +64,13 @@ func transcribe(path: String, language: String) async throws -> Hypothesis {
 }
 
 let args = CommandLine.arguments
-guard (2...3).contains(args.count) else { fail("usage: apple-speech input.wav [locale]") }
+guard (2...4).contains(args.count) else { fail("usage: apple-speech input.wav [locale [hints-json]]") }
 if #available(macOS 26, *), SpeechTranscriber.isAvailable {
     do {
-        let hypothesis = try await transcribe(path: args[1], language: args.count == 3 ? args[2] : "en-US")
+        let hints = args.count == 4 ? try JSONDecoder().decode([String].self, from: Data(args[3].utf8)) : []
+        let hypothesis = try await transcribe(
+            path: args[1], language: args.count >= 3 ? args[2] : "en-US", hints: hints
+        )
         FileHandle.standardOutput.write(try JSONEncoder().encode(hypothesis))
     } catch {
         fail("\(args[1]): \(error)")
