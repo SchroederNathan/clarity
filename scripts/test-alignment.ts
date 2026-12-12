@@ -220,6 +220,23 @@ section('fuzzy substitution recovery');
 }
 
 // ---------------------------------------------------------------------------
+section('expanded pronoun contractions in speech recognition');
+{
+  const a = new PassageAligner(tokenizePassage("If I'd been delayed, we'd have missed it."));
+  a.handleEvent({
+    transcript: 'if i had been delayed we would have missed it', isFinal: true, atActiveMs: 4000,
+    segments: [{ segment: 'if i had been delayed we would have missed it', startTimeMillis: 0, endTimeMillis: 4000 }],
+  });
+  assertEq(a.matchedCount, 8, 'expansions each match one reference word');
+  assertEq(a.committedInsertions.length, 0, 'auxiliaries are part of their contractions');
+  assertEq(a.timeline[1]?.startMsInSegment, 400, 'onset from the first token');
+  assertEq(a.timeline[1]?.endMsInSegment, 1200, 'release from the second token');
+
+  const b = new PassageAligner(tokenizePassage("I'd been delayed."));
+  b.handleEvent(ev('i am been delayed', true, 2000));
+  assertEq(b.refWordStatuses()[0], 'skipped', 'a different auxiliary cannot satisfy the contraction');
+}
+
 section('reference-aware hypothesis reranking');
 {
   const tokenized = tokenizePassage('The quick brown fox jumps over the fence.');

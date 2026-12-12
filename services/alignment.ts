@@ -24,6 +24,7 @@
 // "so" spoken where the passage says "so" is never a filler).
 import { DISCOURSE_MARKERS, FILLER_BIGRAMS, FILLER_UNIGRAMS } from '@/lib/fillers';
 import { normalizeToken, type TokenizedPassage } from '@/lib/passage-text';
+import { PAUSE_MIN_MS } from '@/lib/score';
 
 /** Kept as a public compatibility constant for the self-tests and callers. */
 export const SKIP_TOLERANCE = 4;
@@ -123,7 +124,7 @@ type AlignmentResult = {
 };
 
 type DpStep =
-  | { kind: 'match'; matchKind: MatchKind }
+  | { kind: 'match'; matchKind: MatchKind; expanded?: boolean }
   | { kind: 'substitute' }
   | { kind: 'insert' }
   | { kind: 'insert-pair' }
@@ -174,6 +175,24 @@ function phoneticKey(input: string): string {
     .replace(/[aeiouy]/g, '')
     .replace(/(.)\1+/g, '$1');
   return value.slice(0, 6);
+}
+
+// A recognizer may expand a written pronoun contraction into two words.
+// Match only an explicit expansion and never absorb a pause between words.
+function contractedForm(first: Token, next: Token): string | null {
+  if (!/^(i|you|he|she|it|we|they)$/.test(first.norm)) return null;
+  if (next.startMs != null && first.endMs != null && next.startMs - first.endMs >= PAUSE_MIN_MS) return null;
+  switch (next.norm) {
+    case 'would':
+    case 'had': return first.norm + "'d";
+    case 'will': return first.norm + "'ll";
+    case 'have': return first.norm + "'ve";
+    case 'are': return first.norm + "'re";
+    case 'am': return first.norm + "'m";
+    case 'is':
+    case 'has': return first.norm + "'s";
+    default: return null;
+  }
 }
 
 function matchCost(
@@ -382,6 +401,8 @@ export class PassageAligner {
       // the cost of matching a phrase that belongs in the passage.
       const fillerPair = i + 1 < pendingTokens.length &&
         FILLER_BIGRAMS.has(`${pendingTokens[i].norm} ${pendingTokens[i + 1].norm}`);
+      const contraction = i + 1 < pendingTokens.length
+        ? contractedForm(pendingTokens[i], pendingTokens[i + 1]) : null;
       for (let j = 0; j < columns; j++) {
         const cell = dp[i][j];
         if (!Number.isFinite(cell.cost)) continue;
@@ -396,6 +417,9 @@ export class PassageAligner {
           update(i, j + 1, cell.cost + DELETION_COST, i, j, { kind: 'delete' });
         }
         if (i < pendingTokens.length && j < references.length) {
+          if (contraction === references[j]) {
+            update(i + 2, j + 1, cell.cost, i, j, { kind: 'match', matchKind: 'exact', expanded: true });
+          }
           const comparison = matchCost(
             pendingTokens[i],
             references[j],
@@ -461,7 +485,10 @@ export class PassageAligner {
       const absoluteRef = this.anchorRef + entry.refIndex;
       switch (entry.step.kind) {
         case 'match': {
-          const token = pendingTokens[entry.tokenIndex];
+          const first = pendingTokens[entry.tokenIndex];
+          const token = entry.step.expanded
+            ? { ...first, endMs: pendingTokens[entry.tokenIndex + 1].endMs }
+            : first;
           const matchKind = entry.step.matchKind;
           matches.push({ token, refIdx: absoluteRef, kind: matchKind });
           lastMatch = absoluteRef;
