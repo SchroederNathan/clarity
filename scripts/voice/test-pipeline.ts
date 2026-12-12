@@ -15,7 +15,8 @@ const expected = [
 for (const [i, speaker] of speakers.entries()) {
   const take = generateTake(speaker, 1337, 1);
   const run = practice(take, scriptedSpeech(take));
-  const { expected: e, issues, missedAlternates } = judge(take, run.result);
+  const { expected: e, issues, missedAlternates, coach } = judge(take, run.result);
+  assert.equal(coach.mode, speaker.id === 'james' ? 'drill' : 'passage');
   assert.deepEqual([e.omitted, e.fillers, e.markers, e.pauses, e.alternates], expected[i], speaker.id);
   assert.deepEqual(issues, [], speaker.id);
   assert.equal(missedAlternates, null, 'basic scoring never evaluates pronunciation');

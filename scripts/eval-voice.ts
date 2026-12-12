@@ -3,7 +3,8 @@ import { createHash, randomInt } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import type { LiveRecognitionHypothesis } from '@/services/live-recognition';
+import { tokenizePassage } from '@/lib/passage-text';
+import { buildContextualStrings, type LiveRecognitionHypothesis } from '@/services/live-recognition';
 import { azureAssessor, azureConfig } from './voice/azure';
 import { assess, judge, practice, recognitionEdits, scriptedSpeech } from './voice/pipeline';
 import { measureAudio, renderTake } from './voice/render';
@@ -41,7 +42,13 @@ function number(value: string, min = 1, max = 10000) {
 const save = (path: string, value: unknown) => writeFileSync(path, JSON.stringify(value, null, 2) + '\n');
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
-type Input = { take: Take; recognition?: LiveRecognitionHypothesis; wavHash?: string; azure?: boolean };
+type Input = {
+  take: Take;
+  recognition?: LiveRecognitionHypothesis;
+  recognizer?: { locale: string; hints: string[] };
+  wavHash?: string;
+  azure?: boolean;
+};
 
 async function evaluate(input: Input, path: string, wav?: Uint8Array, replay = false) {
   const { take, recognition } = input;
@@ -115,7 +122,12 @@ async function main() {
           wav = renderTake(take);
           const file = join(path, 'recording.wav');
           writeFileSync(file, wav);
-          const json = execFileSync(binary, [file, take.locale], { encoding: 'utf8', timeout: 90_000 });
+          // Practice requests en-US live recognition for every accent.
+          // The selected accent only changes the detailed assessment locale.
+          const hints = buildContextualStrings(tokenizePassage(take.reference), 0);
+          input.recognizer = { locale: 'en-US', hints };
+          const json = execFileSync(binary, [file, input.recognizer.locale, JSON.stringify(hints)],
+            { encoding: 'utf8', timeout: 90_000 });
           input.recognition = { ...JSON.parse(json), confidence: 1 };
           input.wavHash = sha256(wav);
           input.azure = values.azure;

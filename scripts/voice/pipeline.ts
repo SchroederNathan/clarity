@@ -38,7 +38,9 @@ export function practice(take: Take, speech: LiveRecognitionHypothesis, wav?: Ui
     audioUri: null, waveform: wav ? downsampleWaveform(wav) : [],
   };
   const chunks = buildChunks(tokenized, aligner.timeline, [durationMs], [0]);
-  return { base, chunks, result: buildLiveFallbackResult(base) };
+  const result = buildLiveFallbackResult(base);
+  result.mode = take.passageId.startsWith('drill-') ? 'drill' : 'passage';
+  return { base, chunks, result };
 }
 
 export type Practice = ReturnType<typeof practice>;
@@ -59,6 +61,7 @@ export async function assess(run: Practice, wav: Uint8Array, locale: string, ass
   const segments = { durationsMs: [base.durationMs], activeStartMs: [0] };
   const result = buildAzureResult({ ...base, chunks, assessments, segments });
   if (!result) throw new Error('Detailed scoring failed');
+  result.mode = run.result.mode;
   return result;
 }
 

@@ -19,7 +19,7 @@ export function historyRecord(take: Take, result: SessionResult, { coach }: Judg
   return {
     v: RECORD_SCHEMA_VERSION, id: speaker + '-' + session, seq: session,
     completedAt: Date.UTC(2026, 0, session), tzOffsetMinutes: 0, endedReason: 'completed',
-    mode: passageId.startsWith('drill-') ? 'drill' : 'passage', passageId,
+    mode: coach.mode, passageId,
     accuracy: result.accuracy, fluency: result.fluency, intonation: result.intonation,
     completeness: result.completeness, durationMs: result.durationMs, targetWpm: result.targetWpm,
     paceWpm: result.paceWpm, fillerCount: result.fillerCount, spokenWords: result.spokenWords,
