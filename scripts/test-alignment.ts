@@ -461,6 +461,41 @@ section('locate a displaced word after a skip without clearing a separate mistak
   }
 }
 
+section('a spoken hesitation stays between two phrases after a skip');
+{
+  function read({ hesitation = 'um', weak = '', pause = false, rerank = false } = {}) {
+    const passage = 'We turned behind the large wooden gate in the garden onto the narrow road before taking another path.';
+    const a = new PassageAligner(tokenizePassage(passage));
+    let time = 0;
+    for (const part of ['we turned', 'onto the', 'narrow road', hesitation, 'before taking', 'another path']) {
+      if (pause && part === hesitation) time += 1500;
+      const segments = part.split(' ').map(segment => ({
+        segment, startTimeMillis: time, endTimeMillis: time += 250, confidence: segment === weak ? 0.749 : 0.95,
+      }));
+      a.handleEvent({ ...ev(part, true, time, segments),
+        ...(rerank && part === hesitation ? { nativeTop: { transcript: 'a' } } : {}) });
+    }
+    return a;
+  }
+  for (const form of ['um', 'uh']) {
+    const live = read({ hesitation: form });
+    const stopped = live.forScoring();
+    assertEq(stopped.timeline.map(w => w?.heardNorm ?? null),
+      ['we', 'turned', ...Array(8).fill(null), 'onto', 'the', 'narrow', 'road', 'before', 'taking', 'another', 'path'],
+      'the short update matched the wrong copy of the, but the whole phrase locates it after the skip');
+    assertEq(stopped.fillerCount, 1, 'keep the hesitation exactly once');
+    assertEq(stopped.committedInsertions.map(t => [t.norm, t.afterMatchableIndex, t.startMsInSegment, t.endMsInSegment]),
+      [[form, 13, 1500, 1750]], 'keep the hesitation between road and before, with its own original clock');
+    assertEq(live.timeline[3]?.startMsInSegment, 750, 'final feedback never rewrites the live position');
+  }
+  for (const options of [{ pause: true }, { rerank: true }, { weak: 'before' }, { weak: 'road' }]) {
+    const live = read(options);
+    const result = live.forScoring();
+    assertEq(result.timeline[3], live.timeline[3], 'do not move the anchor across uncertain or disconnected speech');
+    assertEq(result.fillerCount, live.fillerCount, 'do not infer a second hesitation');
+  }
+}
+
 section('a short ending after a long skip');
 {
   function read({

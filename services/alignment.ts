@@ -1499,7 +1499,7 @@ export class PassageAligner {
   // whole reading, starting immediately after that gap.
   private rejoinsAfterGap(joined: PassageAligner, tokens: TimedToken[]): boolean {
     if (this.cumulativeFinal || joined.matchedCount < this.matchedCount + 2 ||
-        this.fillerCount || this.discourseMarkerCount || joined.fillerCount || joined.discourseMarkerCount ||
+        this.fillerCount !== joined.fillerCount || this.discourseMarkerCount || joined.discourseMarkerCount ||
         tokens.some((t, i) => i && t.startMs - tokens[i - 1].endMs >= PAUSE_MIN_MS)) return false;
     const end = joined.timeline.findIndex((hit, i) => hit && !this.timeline[i]);
     if (end < 4) return false;
@@ -1515,6 +1515,16 @@ export class PassageAligner {
     const anchors = joined.confirmedWords(tokens, true);
     if (!anchors.has(end) || !anchors.has(end + 1) ||
         ![...anchors].some(i => i >= end + 2 && anchors.has(i + 1))) return false;
+    // A lone hesitation can survive the correction if both phrases
+    // locate it independently and it is the same timed sound.
+    if (this.fillerCount) {
+      const [sound] = joined.committedInsertions;
+      const after = sound?.afterMatchableIndex;
+      if (joined.committedInsertions.length !== 1 || !sound.filler || sound.alternativeOnly ||
+          after < end + 1 || !anchors.has(after) || !anchors.has(after + 1) ||
+          !this.committedInsertions.some(t => t.filler && !t.alternativeOnly && t.norm === sound.norm &&
+            t.startMsInSegment === sound.startMsInSegment && t.endMsInSegment === sound.endMsInSegment)) return false;
+    }
 
     // Every displaced word must belong to a confirmed pair at its own
     // time. Require literal new matches and preserve all unrelated ones.
