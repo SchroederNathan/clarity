@@ -1619,6 +1619,41 @@ export class PassageAligner {
   forScoring(): PassageAligner {
     const tokens = this.finalTokens;
     if (!tokens || this.interim || !this.finalBoundaries.length) return this;
+    const scored = this.alignFinal(tokens);
+    const extras = scored.committedInsertions;
+    if (extras.length < 2) return scored;
+
+    // A final callback can split “you | know”. An unrelated recognition
+    // error elsewhere need not hide two isolated extras at the same slot.
+    let copy: PassageAligner | undefined;
+    for (let k = 1; k < extras.length; k++) {
+      const a = extras[k - 1], b = extras[k];
+      const slot = a.afterMatchableIndex;
+      if (b.afterMatchableIndex !== slot || extras[k - 2]?.afterMatchableIndex === slot ||
+          extras[k + 1]?.afterMatchableIndex === slot || a.filler || b.filler || a.substitution || b.substitution) continue;
+      const index = this.finalBoundaries.find(i => tokens[i].startMs === b.startMsInSegment);
+      if (index == null) continue;
+      const first = tokens[index - 1], second = tokens[index];
+      if (first.reranked || second.reranked || first.norm !== a.norm || second.norm !== b.norm ||
+          first.startMs !== a.startMsInSegment || first.endMs !== a.endMsInSegment ||
+          second.endMs !== b.endMsInSegment || !fillerPair(first, second)) continue;
+      const left = scored.timeline[slot], right = scored.timeline[slot + 1];
+      if (left?.matchKind !== 'exact' || right?.matchKind !== 'exact' || left.alternativeOnly || right.alternativeOnly ||
+          left.endMsInSegment == null || right.startMsInSegment == null ||
+          first.startMs < left.endMsInSegment || first.startMs - left.endMsInSegment >= PAUSE_MIN_MS ||
+          second.endMs > right.startMsInSegment || right.startMsInSegment - second.endMs >= PAUSE_MIN_MS) continue;
+      if (!copy) {
+        copy = scored.copyForScoring();
+        copy.committedInsertions.push(...extras);
+      }
+      copy.committedInsertions[k - 1] = { ...a, filler: true };
+      copy.committedInsertions[k] = { ...b, filler: true };
+      copy.fillerCount++;
+    }
+    return copy ?? scored;
+  }
+
+  private alignFinal(tokens: TimedToken[]): PassageAligner {
     const stranded = this.matchedCount < this.totalMatchable &&
       this.committedInsertions.some(t => !t.filler && !t.substitution);
     if (tokens.some(t => t.reranked)) return stranded ? this.recoverLiteralPhrases(tokens) : this;

@@ -555,6 +555,51 @@ section('a timed filler at a final phrase boundary');
   }
 }
 
+section('an isolated filler can be split even when a later word is missing');
+{
+  const reference = 'The morning fog sits low beneath the trees.';
+  function split(parts: string[], options: { gap?: number; rerank?: number; reference?: string } = {}) {
+    const live = new PassageAligner(tokenizePassage(options.reference ?? reference));
+    let clock = 0;
+    for (const [i, text] of parts.entries()) {
+      if (i) clock += options.gap ?? 0;
+      const segments = text.split(' ').map(segment => ({
+        segment, confidence: 0.9, startTimeMillis: clock, endTimeMillis: clock += 260,
+      }));
+      live.handleEvent({ ...ev(text, true, clock, segments),
+        nativeTop: i === options.rerank ? { transcript: 'other words' } : undefined });
+    }
+    return live;
+  }
+  for (const phrase of ['you know', 'you no', 'i mean', 'kind of', 'sort of']) {
+    const [a, b] = phrase.split(' ');
+    const live = split(['the morning fog ' + a, b + ' sits low the trees']);
+    const scored = live.forScoring();
+    assertEq(scored.fillerCount, 1, 'count both halves as one event for ' + phrase);
+    assertEq(scored.committedInsertions.map(t => [t.norm, t.afterMatchableIndex, t.filler]),
+      [[a, 2, true], [b, 2, true]], 'the two extras retain their location');
+    assertEq(scored.timeline, live.timeline, 'keep all word times including the gap');
+    assertEq(scored.refWordStatuses()[5], 'skipped', 'do not clear the later omission');
+    assertEq(live.fillerCount, 0, 'the live count is unchanged');
+    assert(live.committedInsertions.every(t => !t.filler), 'do not mutate the original extras');
+    assertEq(live.forScoring().fillerCount, 1, 'repeatable Stop calculation');
+  }
+  const parts = ['the morning fog you', 'know sits low the trees'];
+  const multiple = split(['the morning fog you', 'know sits low you', 'know beneath trees']);
+  assertEq(multiple.forScoring().fillerCount, 2, 'two independent pairs have separate anchors');
+  const interrupted = split(parts);
+  interrupted.beginSegment(1);
+  const interim = split(parts);
+  interim.handleEvent(ev('and', false, 3000));
+  for (const live of [
+    interrupted, interim, split(parts, { gap: 1500 }), split(parts, { gap: -10 }),
+    split(parts, { rerank: 0 }), split(parts, { rerank: 1 }),
+    split(parts, { reference: 'The morning fog you know sits low beneath the trees.' }),
+    split([parts[0], 'know more sits low the trees']), split([parts[0], 'know']),
+    split([parts[0], 'know runs low the trees']),
+  ]) assertEq(live.forScoring().fillerCount, 0, 'require two isolated first choices between exact neighbours');
+}
+
 // ---------------------------------------------------------------------------
 section('repeated words at a timed phrase boundary');
 {

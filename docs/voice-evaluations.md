@@ -258,6 +258,10 @@ or out-of-order winners provide no reliable sound name.
   nearby recognition error. “You know” counts once, including “you no”
   when the aligner marked both words as a filler. Spelling variants such
   as “uhh” match “uh”. “Um” and “uh” remain distinct.
+  If the recognizer splits a filler across two final updates, Stop can
+  count the pair even when the reader missed another word elsewhere.
+  Both halves must be timed first choices and the only extras between
+  two exact matches. A pause or a recording restart breaks the pair.
   A final alternative can also supply a single extra “uh” or “um” when
   all its other words match the selected phrase. Both surrounding words
   must align exactly at a unique boundary. For two copies of the same
