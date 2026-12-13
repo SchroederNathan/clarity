@@ -2,22 +2,7 @@
 import { createHash } from 'node:crypto';
 import { tokenizePassage } from '@/lib/passage-text';
 import { humanControls, referenceFlags } from './human-controls';
-import { readingPairs } from './speakers';
-
-// Include common connected speech outside the synthetic drill vocabulary.
-// Only the test runner sees this list. No phoneme labels are inferred.
-const replacements = new Map<string, string>();
-for (const [a, b] of [
-  ...readingPairs, ['thing', 'sing'], ['free', 'flee'], ['they', 'day'], ['then', 'den'],
-  ['like', 'bike'], ['well', 'bell'], ['just', 'dust'], ['this', 'miss'], ['can', 'tan'],
-  ['could', 'good'], ['will', 'fill'], ['time', 'dime'], ['turn', 'burn'], ['see', 'tea'],
-  ['now', 'how'], ['might', 'night'], ['say', 'pay'], ['more', 'door'], ['same', 'name'],
-  ['talk', 'walk'], ['look', 'book'], ['get', 'pet'], ['make', 'take'],
-]) {
-  if (a === b || replacements.has(a) || replacements.has(b)) throw new Error('Ambiguous pair ' + a + '/' + b);
-  replacements.set(a, b);
-  replacements.set(b, a);
-}
+import { swapChoices, swapWord } from './reference-edits';
 
 function counts() {
   return { targets: 0, alteredOnly: 0, cleanOnly: 0, both: 0, neither: 0,
@@ -30,26 +15,12 @@ const trials = [];
 for (const control of controls) {
   const { name, take, wavHash } = control;
   // Select by text and waveform identity before examining either verdict.
-  // Avoid immediate repetitions where a skipped copy is ambiguous.
-  const { words, norms, matchableIndices } = tokenizePassage(take.reference);
-  const candidates = matchableIndices.filter((index, i) => {
-    const other = replacements.get(norms[index]);
-    if (!other || !/^[a-z]+[.,!?;:]*$/i.test(words[index])) return false;
-    return [i - 1, i + 1].every(j => {
-      const adjacent = norms[matchableIndices[j]];
-      return adjacent !== other && adjacent !== norms[index];
-    });
-  });
+  const passage = tokenizePassage(take.reference);
+  const candidates = swapChoices(passage);
   if (!candidates.length) continue;
   const hash = createHash('sha256').update(seed + '/' + wavHash).digest();
-  const index = candidates[hash.readUInt32LE() % candidates.length];
-  const replacement = replacements.get(norms[index])!;
-  let position = 0;
-  const reference = take.reference.replace(/\S+/g, raw => position++ !== index ? raw :
-    raw.replace(/^[a-z]+/i, word => {
-      if (word === word.toUpperCase()) return replacement.toUpperCase();
-      return /^[A-Z]/.test(word) ? replacement[0].toUpperCase() + replacement.slice(1) : replacement;
-    }));
+  const { index, replacement } = candidates[hash.readUInt32LE() % candidates.length];
+  const reference = swapWord(take.reference, { index, replacement });
   const compare = (stats: ReturnType<typeof counts>, flags: (reference: string) => Set<number>) => {
     const before = flags(take.reference), after = flags(reference);
     const clean = before.has(index), altered = after.has(index);
@@ -66,7 +37,7 @@ for (const control of controls) {
   };
   const score = referenceFlags(control);
   trials.push({
-    name, index, spoken: norms[index], replacement,
+    name, index, spoken: passage.norms[index], replacement,
     whole: compare(whole, score.whole),
     streamed: score.streamed && compare(streamed, score.streamed),
   });

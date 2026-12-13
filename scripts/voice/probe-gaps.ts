@@ -2,12 +2,7 @@
 import { createHash } from 'node:crypto';
 import { tokenizePassage } from '@/lib/passage-text';
 import { humanControls, referenceFlags } from './human-controls';
-
-const phrases = [
-  'in the morning', 'after a short break', 'before we went back home',
-  'at the end of the day', 'once everyone had a chance to speak',
-  'while we were waiting for the next train',
-].map(text => text.split(' '));
+import { addGap, gapChoices } from './reference-edits';
 
 function counts() {
   return { trials: 0, complete: 0, skippedWords: 0, detected: 0, baselineFlags: 0, editedFlags: 0,
@@ -19,20 +14,14 @@ const whole = counts(), streamed = counts();
 const trials = [];
 for (const control of controls) {
   const { name, take, wavHash } = control;
-  const { norms, matchableIndices, sentences } = tokenizePassage(take.reference);
-  // Keep two words before and three after the gap. Don't split at a
-  // sentence boundary, next to punctuation alone or against a repeated word.
-  const candidates = matchableIndices.slice(2, -2).flatMap(index => {
-    if (!norms[index - 1] || sentences.some(s => s.start === index)) return [];
-    return phrases.filter(p => !p.includes(norms[index - 1]) && !p.includes(norms[index]))
-      .map(phrase => ({ index, phrase }));
-  });
+  const passage = tokenizePassage(take.reference);
+  const { matchableIndices } = passage;
+  const candidates = gapChoices(passage);
   if (!candidates.length) continue;
   const hash = createHash('sha256').update(seed + '/' + wavHash).digest();
   const { index, phrase } = candidates[hash.readUInt32LE() % candidates.length];
   const omitted = phrase.map((_, i) => index + i);
-  let position = 0;
-  const edited = take.reference.replace(/\S+/g, w => position++ === index ? phrase.join(' ') + ' ' + w : w);
+  const edited = addGap(take.reference, { index, phrase });
   const score = referenceFlags(control);
   function compare(stats: ReturnType<typeof counts>, flags: (reference: string) => Set<number>) {
     const baseline = flags(take.reference), altered = flags(edited);
