@@ -24,6 +24,7 @@ Run from the repository root after `bun install --frozen-lockfile`.
 | `bun run eval:voice --replay <audio run or take> --phrases` | Compare basic results from each saved Apple callback with the complete transcript. |
 | `bun run eval:voice:human` | Fetch and verify ten LibriSpeech controls on first use, then run Apple recognition locally. |
 | `bun scripts/voice/probe-omissions.ts <human run directory> [--seed N]` | Test skipped words locally using the saved human hypotheses. |
+| `bun scripts/voice/probe-substitutions.ts <human run or take> [--seed N]` | Change one reference word per eligible human control and compare basic judgments on the same audio. |
 | `bun scripts/voice/probe-stream.ts <scripted run or take> [--seed N]` | Split a saved script into timed recognition updates and check the final feedback offline. |
 | `bun scripts/voice/probe-pace.ts <audio run or take> [--seed N]` | Add randomized quiet time to a saved reading and check basic pace and pauses offline. |
 
@@ -310,6 +311,18 @@ alternatives, then runs the app's selector and scoring again. It exits
 with status 1 for a missed skip or any newly flagged clean position.
 The baseline flag count stays visible. Ten trials per recording test
 alignment on that recording. The speaker and cadence stay the same.
+
+The substitution probe chooses one similar-sounding replacement in each
+eligible passage using only the seed, WAV hash and reference text. For
+example, a recording of “turn right” is scored against both “turn right”
+and “turn light”. The probe counts a success only when the original target
+passes and the edited target is flagged. It reports the four paired
+outcomes, new flags elsewhere and the number of ineligible recordings.
+`whole` uses the complete transcript and `streamed` uses saved Apple
+phrases when available. Either a failed pair or a new false flag exits
+with status 1. Both human probes reject duplicate WAVs within a batch.
+Recognition and its original vocabulary hints stay fixed. This tests
+reference matching. The recordings provide no expert pronunciation labels.
 
 The pace probe adds 0.5 to 3 seconds of silence or low background noise
 before a reading, after it or both. The original samples, selected words

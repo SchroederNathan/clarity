@@ -205,6 +205,13 @@ const contrastGroups = [
   [['sick', 'thick'], ['sell', 'shell'], ['seal', 'zeal'], ['cheer', 'jeer']],
   [['load', 'road'], ['bent', 'vent'], ['veil', 'wail'], ['grass', 'glass']],
 ];
+
+/** Reuse the scripted vocabulary when testing recordings of real readers. */
+export const readingPairs: readonly (readonly string[])[] = [
+  ...contrasts, ...contrastGroups.flat(),
+  ...Object.entries(alternates).map(([a, b]) => [a, b.toLowerCase()]),
+];
+
 const sentences = [
   'The list starts with * and ends with *. Between them I wrote * followed by * and finally * today.',
   'I circled * near the top. Below * I found * and *. The last word was * again.',

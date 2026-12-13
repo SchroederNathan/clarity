@@ -304,6 +304,9 @@ try {
   const probe = (seed = '42') => spawnSync(process.execPath,
     [resolve('scripts/voice/probe-omissions.ts'), controls, '--seed', seed],
     { cwd: dir, encoding: 'utf8', timeout: 10_000 });
+  const swaps = (path = controls, seed = '42') => spawnSync(process.execPath,
+    [resolve('scripts/voice/probe-substitutions.ts'), path, '--seed=' + seed],
+    { cwd: dir, encoding: 'utf8', timeout: 10_000 });
   const paceProbe = (path = controls, seed = '42') => spawnSync(process.execPath,
     [resolve('scripts/voice/probe-pace.ts'), path, '--seed=' + seed],
     { cwd: dir, encoding: 'utf8', timeout: 10_000 });
@@ -322,6 +325,7 @@ try {
   assert.match(annotatedReplay.stdout, /"injectedFillers": 1/);
   assert.match(cli('--reassess', reader, '--azure', '--max-requests', '0').stderr, /requires saved synthetic audio/);
   assert.match(probe().stderr, /Expected clean human controls/);
+  assert.match(swaps().stderr, /Expected clean human controls/);
   const firstPart = timed('we', 0, 300);
   const secondPart = timed('agree now', 450, 1150);
   const captured = {
@@ -352,7 +356,38 @@ try {
   assert.equal(savedDetailed.status, 0, savedDetailed.stderr);
   assert.equal(JSON.parse(savedDetailed.stdout).streamed.coverage, null, 'ignore assessment data even on Azure cases');
   assert.equal(readFileSync(join(reader, 'case.json'), 'utf8'), JSON.stringify(synthetic));
+  assert.match(swaps().stderr, /Expected clean human controls/);
+  const contrast = (word: string, transcript: string, phrases = true) => {
+    const speech = timed(transcript, 0, 1200);
+    writeFileSync(join(reader, 'case.json'), JSON.stringify({
+      take: { ...labeled.take, reference: 'A — ' + word + '!\n\nAgain.', fillers: [] },
+      recognition: speech, wavHash: input.wavHash,
+      ...(phrases ? { recognizer: { phrases: [[speech]] } } : {}),
+    }));
+  };
+  contrast('LIGHT', 'a light again');
+  const contrastInput = readFileSync(join(reader, 'case.json'), 'utf8');
+  const contrastResult = swaps();
+  const swapped = JSON.parse(contrastResult.stdout);
+  assert.equal(contrastResult.status, 1, 'forgiving a real swap is a finding');
+  assert.equal(swapped.whole.neither, 1, 'preserve indistinguishable targets in the denominator');
+  assert.deepEqual(swapped.whole, swapped.streamed);
+  assert.equal(swapped.trials[0].index, 2, 'report display positions across punctuation');
+  assert.equal(swapped.trials[0].replacement, 'right');
+  assert.equal(swaps(reader).stdout, contrastResult.stdout, 'the single recording reproduces its trial');
+  assert.equal(readFileSync(join(reader, 'case.json'), 'utf8'), contrastInput);
+  contrast('think', 'a think again', false);
+  const distinct = swaps();
+  assert.equal(distinct.status, 0, distinct.stderr || distinct.stdout);
+  assert.equal(JSON.parse(distinct.stdout).whole.alteredOnly, 1);
+  assert.equal(JSON.parse(distinct.stdout).streamed, null, 'no invented callbacks on legacy recordings');
+  contrast('think', 'a sink again');
+  assert.equal(JSON.parse(swaps().stdout).whole.cleanOnly, 1);
+  contrast('think', 'a horse again');
+  assert.equal(JSON.parse(swaps().stdout).whole.both, 1, 'a flag on both readings earns no credit');
+  assert.match(swaps(controls, '-1').stderr, /Usage/);
   fixture('red fox');
+  assert.match(swaps().stderr, /No eligible/);
   assert.deepEqual(JSON.parse(probe().stdout), {
     seed: 42, recordings: 1, trials: 10, skipsFound: 10, newFalseFlags: 0, baselineFalseFlags: 0, errors: [],
   });
@@ -369,6 +404,7 @@ try {
   assert(JSON.parse(missed.stdout).errors.some((e: { word: string }) => e.word === 'the'));
   writeFileSync(join(reader, 'recording.wav'), wav.slice(0, -2));
   assert.match(probe().stderr, /Changed recording/);
+  assert.match(swaps().stderr, /Changed recording/);
   assert.match(paceProbe().stderr, /Changed recording/);
   assert.match(cli('--replay', controls, '--phrases').stderr, /Changed recording/);
   writeFileSync(join(reader, 'case.json'), JSON.stringify(input));
