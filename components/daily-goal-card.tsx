@@ -1,6 +1,6 @@
 import { Mic02Icon } from '@hugeicons-pro/core-solid-rounded';
 import { useEffect } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, {
   Easing,
   Extrapolation,
@@ -15,7 +15,7 @@ import Svg, { Line } from 'react-native-svg';
 
 import { AnimatedRoundedNumber } from '@/components/animated-rounded-number';
 import { GlassSurface, PrimaryButton, ThemedText } from '@/components/ui';
-import { fonts, radius, spacing } from '@/constants/theme';
+import { fonts, radius, spacing, textScale } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
 /** Radial tick gauge: exactly the BOTTOM half of a ring whose centre sits at
@@ -93,6 +93,13 @@ function Tick({
 
 export function DailyGoalCard({ percent, onStartPractice }: DailyGoalCardProps) {
   const { colors } = useTheme();
+  const { fontScale } = useWindowDimensions();
+  const largeText = fontScale >= textScale.accessibility;
+  const caption = (
+    <ThemedText variant="subhead" weight="medium" tone="secondary" style={styles.caption}>
+      Daily Goal
+    </ThemedText>
+  );
 
   const clamped = Math.max(0, Math.min(percent, 100));
   const progress = useSharedValue(0);
@@ -110,6 +117,8 @@ export function DailyGoalCard({ percent, onStartPractice }: DailyGoalCardProps) 
           effect (nested glass doesn't render on iOS 26). */}
       <GlassSurface radius="xl" style={StyleSheet.absoluteFill} />
 
+      {/* Keep the full-size caption outside the fixed tick marks when it grows. */}
+      {largeText && <View style={styles.expandedCaption}>{caption}</View>}
       <View style={styles.gaugeWindow}>
         <Svg width={GAUGE_SIZE} height={GAUGE_SIZE} style={styles.gauge}>
           {Array.from({ length: TICK_COUNT }, (_, i) => (
@@ -123,14 +132,13 @@ export function DailyGoalCard({ percent, onStartPractice }: DailyGoalCardProps) 
           ))}
         </Svg>
         <View style={styles.gaugeCenter} pointerEvents="none">
-          <ThemedText variant="subhead" weight="medium" tone="secondary">
-            Daily Goal
-          </ThemedText>
+          {!largeText && caption}
           <AnimatedRoundedNumber
             text={`${clamped}%`}
             value={clamped}
             color={colors.foreground}
             fontSize={PERCENT_SIZE}
+            maxFontSizeMultiplier={textScale.fixedLabel}
             font={fonts.bold}
             weight="bold"
             duration={0.6}
@@ -140,7 +148,8 @@ export function DailyGoalCard({ percent, onStartPractice }: DailyGoalCardProps) 
 
       <PrimaryButton
         title="Start Practicing"
-        icon={Mic02Icon}
+        icon={largeText ? undefined : Mic02Icon}
+        multiline={largeText}
         onPress={onStartPractice}
         style={styles.button}
       />
@@ -160,6 +169,12 @@ const styles = StyleSheet.create({
   },
   gaugeWindow: {
     height: WINDOW_HEIGHT,
+  },
+  caption: {
+    textAlign: 'center',
+  },
+  expandedCaption: {
+    marginTop: spacing.lg,
   },
   gauge: {
     position: 'absolute',

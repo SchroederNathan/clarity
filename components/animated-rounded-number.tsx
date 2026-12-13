@@ -7,6 +7,8 @@ export type AnimatedRoundedNumberProps = {
   value: number;
   color: string;
   fontSize: number;
+  /** Limit the native Text fallback to the space available in a fixed chart. */
+  maxFontSizeMultiplier?: number;
   /** The face to render with on Android and web; iOS uses `weight` instead. */
   font: FontFace;
   /** Subset of SwiftUI's Font.Weight the app actually uses. */
@@ -30,10 +32,12 @@ export function AnimatedRoundedNumber({
   text,
   color,
   fontSize,
+  maxFontSizeMultiplier,
   font,
 }: AnimatedRoundedNumberProps) {
   return (
     <Text
+      maxFontSizeMultiplier={maxFontSizeMultiplier}
       style={[
         font,
         {
