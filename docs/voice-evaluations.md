@@ -214,7 +214,16 @@ of hesitations stay intact.
 A short update after a skip can also look like a substitution. Scoring can
 reconsider that call when the complete first-choice transcript fits the
 passage exactly around one unambiguous gap. Each spoken word has to keep
-its original time. Both checks leave the live reading cursor alone.
+its original time.
+
+A long skip can make the aligner discard a short ending even when it
+heard the words correctly. At Stop, Clarity checks a path through the
+last word if the final three words form a unique phrase in both readings.
+Every word after the gap needs confidence of at least 0.5, with two at
+0.75 or higher. An ending with only short words or a repetition such as
+“side by side” needs confidence of 0.9 throughout. The path must account
+for every spoken word at its original time and preserve the entire gap.
+These checks leave the live reading cursor alone.
 
 For a new failure, compare the script to the recognition result and listen to
 the WAV. A discrepancy that reproduces with the intended transcript can be

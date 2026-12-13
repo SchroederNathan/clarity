@@ -796,7 +796,7 @@ export class PassageAligner {
     return span - edits >= Math.max(2, span / 2) ? overlap : 0;
   }
 
-  private alignPending(tokens: Token[], isFinal: boolean): AlignmentResult {
+  private alignPending(tokens: Token[], isFinal: boolean, requireEnd = false): AlignmentResult {
     const pendingTokens = tokens.slice(this.pendingStart(tokens));
     const spoken = pendingTokens.map(t => spokenForm(t.raw, t.norm));
     const normalEnd = Math.min(
@@ -1005,6 +1005,11 @@ export class PassageAligner {
         endJ += 2;
       }
     }
+
+    // At Stop an independently located, literal ending can be cheaper
+    // to discard than to reach across a long skip. Inspect the complete
+    // path in that case. The caller verifies every word and timestamp.
+    if (requireEnd) endJ = references.length;
 
     const steps: { step: DpStep; tokenIndex: number; refIndex: number }[] = [];
     let i = pendingTokens.length;
@@ -1227,8 +1232,12 @@ export class PassageAligner {
   }
 
   handleEvent(event: AlignerEvent): void {
+    this.applyEvent(event, false);
+  }
+
+  private applyEvent(event: AlignerEvent, requireEnd: boolean): void {
     const tokens = tokenizeTranscript(event.transcript, event.segments);
-    const alignment = this.alignPending(tokens, event.isFinal);
+    const alignment = this.alignPending(tokens, event.isFinal, requireEnd);
 
     if (event.isFinal) {
       // Compare at the same passage position, not the same transcript
@@ -1486,6 +1495,22 @@ export class PassageAligner {
     return start;
   }
 
+  // Require a unique ending made up of independently timed words.
+  private clearEnding(tokens: TimedToken[], start: number): boolean {
+    const suffix = tokens.slice(start);
+    if (suffix.some(t => t.confidence == null || !(t.confidence >= 0.5 && t.confidence <= 1))) return false;
+    const strong = suffix.filter(t => t.confidence! >= 0.75);
+    const final = suffix.slice(-3).map(t => t.norm);
+    if (final.some((w, i) => !/^[a-z']+$/.test(w) || w === final[i - 1])) return false;
+    // Short words and repetitions such as “side by side” need strong
+    // independent support on every word in the ending.
+    const distinct = new Set(final).size === 3 && strong.some(t => t.norm.length >= 4);
+    if (strong.length < 2 || (!distinct && suffix.some(t => t.confidence! < 0.9))) return false;
+    const phrase = final.join(' ');
+    return uniquePhrases(this.refNorms, 3).get(phrase) === this.totalMatchable - 3 &&
+      uniquePhrases(tokens.map(t => t.norm), 3).get(phrase) === tokens.length - 3;
+  }
+
   // Copy the committed state at Stop. Each recovery supplies its own
   // insertions and leaves the live word cursor and recording untouched.
   private copyForScoring(): PassageAligner {
@@ -1656,8 +1681,11 @@ export class PassageAligner {
   /** Use the completed reading only for scoring, leaving the live cursor alone. */
   forScoring(): PassageAligner {
     const tokens = this.finalTokens;
-    if (!tokens || this.interim || !this.finalBoundaries.length) return this;
-    const scored = this.joinSplitFillers(this.alignFinal(tokens), tokens);
+    if (!tokens || this.interim) return this;
+    const start = this.singleGapStart(tokens);
+    const requireEnd = start != null && !tokens.some(t => t.reranked) && this.clearEnding(tokens, start);
+    if (!this.finalBoundaries.length && !requireEnd) return this;
+    const scored = this.joinSplitFillers(this.alignFinal(tokens, start, requireEnd), tokens);
     if (!this.finalHesitations.size) return scored;
 
     // An unrelated reranking can rule out a global replay. A timed
@@ -1718,11 +1746,10 @@ export class PassageAligner {
     return copy ?? scored;
   }
 
-  private alignFinal(tokens: TimedToken[]): PassageAligner {
+  private alignFinal(tokens: TimedToken[], gapStart: number | null, requireEnd: boolean): PassageAligner {
     const stranded = this.matchedCount < this.totalMatchable &&
       this.committedInsertions.some(t => !t.filler && !t.substitution);
     if (tokens.some(t => t.reranked)) return stranded ? this.recoverLiteralPhrases(tokens) : this;
-    const gapStart = this.singleGapStart(tokens);
     const contrasts = tokens.length === this.totalMatchable ? this.splitContrasts(tokens) : null;
     const extra = tokens.length > this.totalMatchable && this.hasSplitExtra(tokens);
     const hesitations = Array.from(this.finalHesitations.values())
@@ -1731,15 +1758,16 @@ export class PassageAligner {
     const boundaryHesitation = hesitations.some(h => this.finalBoundaries.includes(h.index));
     if (gapStart == null && !contrasts?.size && !extra && !stranded && !boundaryHesitation) return this;
     const joined = new PassageAligner(this.tokenized);
-    joined.handleEvent({
+    joined.applyEvent({
       isFinal: true, atActiveMs: tokens.at(-1)!.endMs, ...timedTranscript(tokens),
       hesitations, wordAlternatives: this.finalAlternatives,
-    });
+    }, requireEnd);
     if (gapStart != null && !joined.committedInsertions.length && joined.matchedCount === tokens.length &&
         tokens.every((t, i) => {
           const hit = joined.timeline[i < gapStart ? i : i + this.totalMatchable - tokens.length];
           return hit?.matchKind === 'exact' && hit.startMsInSegment === t.startMs && hit.endMsInSegment === t.endMs;
         })) return joined;
+    if (requireEnd) return this;
     if ((stranded || boundaryHesitation) && this.recoversPhrase(joined, boundaryHesitation)) return joined;
     if (stranded && !extra && !contrasts?.size) return this.recoverLiteralPhrases(tokens);
     if (contrasts?.size) {

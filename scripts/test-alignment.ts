@@ -395,6 +395,58 @@ section('the first words after a skip can look like replacements until the next 
   }
 }
 
+section('a short ending after a long skip');
+{
+  function read({
+    start = 'we walk', gap = 'through the park past the little bridge towards',
+    ending = 'hidden caves tonight', spoken = ending, scores = [0.5, 0.75, 0.75],
+    split = false, pause = 0, resume = false, reranked = false,
+  }: {
+    start?: string; gap?: string; ending?: string; spoken?: string; scores?: (number | undefined)[];
+    split?: boolean; pause?: number; resume?: boolean; reranked?: boolean;
+  } = {}) {
+    const live = new PassageAligner(tokenizePassage([start, gap, ending].join(' ')));
+    const first = start.split(' ').length;
+    let clock = 0;
+    const segments = (start + ' ' + spoken).split(' ').map((segment, i) => {
+      if (i === first) clock += pause;
+      return { segment, startTimeMillis: clock, endTimeMillis: clock += 300,
+        confidence: i < first ? 0.97 : scores[i - first] };
+    });
+    const parts = split ? [segments.slice(0, first), ...segments.slice(first).map(t => [t])] : [segments];
+    for (const [i, part] of parts.entries()) {
+      if (resume && i === 1) live.beginSegment(1);
+      live.handleEvent({
+        ...ev(part.map(t => t.segment).join(' '), true, part.at(-1)!.endTimeMillis, part),
+        ...(reranked && i === 0 ? { nativeTop: { transcript: 'another reading' } } : {}),
+      });
+    }
+    return live;
+  }
+  for (const split of [false, true]) {
+    const live = read({ split });
+    const scored = live.forScoring();
+    assertEq(scored.refWordStatuses(), ['matched', 'matched', ...Array(8).fill('skipped'),
+      'matched', 'matched', 'matched'], 'all and only the skipped words remain flagged');
+    assertEq(scored.timeline[10]?.startMsInSegment, 600, 'the ending keeps its original clock');
+    assertEq(scored.committedInsertions, [], 'the ending cannot count as extra speech as well');
+    assertEq(live.matchedCount, 2, 'do not advance the live cursor before Stop');
+  }
+  for (const ending of ['side by side', 'of a bay']) {
+    assertEq(read({ ending, scores: [0.9, 0.9, 0.9] }).forScoring().matchedCount, 5,
+      'short and repeated words require strong support throughout the ending');
+  }
+  for (const live of [
+    read({ scores: [0.499, 0.75, 0.75] }), read({ scores: [0.5, 0.75, 0.749] }),
+    read({ scores: [1.1, 0.95, 0.95] }), read({ scores: [undefined, 0.95, 0.95] }),
+    read({ ending: 'side by side', scores: [0.9, 0.9, 0.899] }),
+    read({ pause: 1500 }), read({ split: true, resume: true }), read({ reranked: true }),
+    read({ spoken: 'hidden caves later' }), read({ spoken: 'hidden caves' }),
+    read({ start: 'we walk hidden caves tonight and go' }),
+    read({ gap: 'through the park past the little bridge walk' }),
+  ]) assert(live.forScoring() === live, 'do not force an uncertain ending or an ambiguous skip');
+}
+
 section('recover first-choice phrases after a dropout without replacing other final decisions');
 {
   const reference = 'Every morning we walk to the office and meet our friends there.';
