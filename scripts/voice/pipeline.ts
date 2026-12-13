@@ -55,6 +55,7 @@ export function practiceUpdates(take: Take | Recording, updates: RecognitionUpda
   const base: ResultBuildParams = {
     tokenized, durationMs, targetWpm: take.targetWpm,
     timeline: aligner.timeline,
+    assessmentEvidence: live.assessmentEvidence(),
     ...liveProgress(aligner, durationMs, pauses?.speechSpanMs),
     ...pauseStats(aligner.timeline, [0], aligner.committedInsertions),
     audioPauses: pauses,

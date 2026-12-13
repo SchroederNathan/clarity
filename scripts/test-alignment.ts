@@ -1404,6 +1404,65 @@ section('single-word alternatives stay anchored to the selected transcript');
   assertEq(exact.timeline[1]?.alternatives, undefined, 'an available reference reading vetoes an alternate');
 }
 
+section('a later final word can locate an earlier attempt for detailed assessment');
+{
+  const timed = (text: string, start: number, confidence = 0.93) => {
+    const segments = text.split(' ').map(segment => ({
+      segment, startTimeMillis: start, endTimeMillis: start += 300, confidence,
+    }));
+    return ev(text, true, start, segments);
+  };
+  const read = (events: AlignerEvent[], target = 'chest') => {
+    const a = new PassageAligner(tokenizePassage(`now say ${target} again`));
+    for (const event of events) a.handleEvent(event);
+    return a;
+  };
+  const first = timed('now say', 0);
+  const last = timed('again', 900);
+  const attempt = timed('jest', 600);
+  const live = read([timed('now', 0), timed('say', 300), attempt, last]);
+  const captured = live.assessmentEvidence()!;
+  const joined = captured();
+  assertEq(joined.insertions.map(i => [i.norm, i.substitutionMatchableIndex, i.startMsInSegment, i.confidence]),
+    [['jest', 2, 600, 0.93]], 'both neighbours identify the attempted word and preserve its timing');
+  assertEq(live.committedInsertions[0].afterMatchableIndex, 1, 'leave the live cursor and insertions alone');
+  assertEq(live.committedInsertions[0].substitutionMatchableIndex, undefined, 'live insertion remains an extra');
+  live.reset();
+  live.handleEvent(timed('now say chest again', 0));
+  assertEq(captured(), joined, 'assessment still belongs to the saved take after a restart');
+  assert(captured().timeline !== joined.timeline, 'reassessment does not share mutable results');
+
+  const fuzzy = read([first, { ...timed('best', 600, 0.4), wordAlternatives: new Map([[0, ['vest']]]) },
+    last], 'west');
+  assertEq(fuzzy.assessmentEvidence()!().timeline[2]?.alternatives, ['vest'], 'anchor an isolated alternative');
+  const reranked = read([first, { ...timed('back', 600), nativeTop: timed('bag', 600) }, last], 'back');
+  const match = reranked.assessmentEvidence()!().timeline[2];
+  assertEq([match?.heardNorm, match?.alternativeOnly, match?.firstChoiceNorm], ['back', true, 'bag'],
+    'passage-aware selection cannot supply its own confirmation');
+
+  const cumulative = timed('now say jest again', 0);
+  const repeated = read([first, first, cumulative]);
+  assertEq(repeated.assessmentEvidence()!().insertions.map(i => i.norm), ['jest'], 'exact repeated prefix counts once');
+  const resumed = read([first, attempt]);
+  resumed.beginSegment(1);
+  resumed.handleEvent(timed('again', 0));
+  assert(!resumed.assessmentEvidence(), 'never join across recording segments');
+  for (const events of [
+    [cumulative], [first, attempt, ev('again', false)], [first, attempt, timed('again', 2400)],
+    [first, ev('jest', true), last], [first, timed('jest', 599), last],
+    [first, { ...attempt, transcript: 'jest and' }, last],
+    [first, ev('jest', true, 600, [{ segment: 'jest', startTimeMillis: 600, endTimeMillis: 600 }]), last],
+    [first, timed('now say jest again', 1)], [first, timed('now say jest again', 0, 0.82)],
+    [first, timed('one '.repeat(255).trim(), 600)],
+  ]) assert(!read(events).assessmentEvidence(), 'require a bounded, complete, continuous sequence of finals');
+  for (const nativeTop of [
+    ev('bag', true), ev('', true), timed('bag', 900), { ...timed('bag', 600), transcript: 'bag here' },
+  ]) {
+    const invalid = read([first, { ...timed('back', 600), nativeTop }, last], 'back');
+    assert(!invalid.assessmentEvidence(), 'require a timed first choice over the same audio');
+  }
+}
+
 section('hesitations need evidence of extra speech');
 {
   const read = (reference: string, transcript: string) => {

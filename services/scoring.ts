@@ -518,6 +518,8 @@ export type ResultBuildParams = {
   statuses: RefWordStatus[];
   /** Final live matches, indexed by matchable word, when available. */
   timeline?: readonly (WordCommit | null)[];
+  /** Continuous final speech, used only to corroborate assessed words. */
+  assessmentEvidence?: () => Pick<ResultBuildParams, 'timeline' | 'statuses' | 'insertions'>;
   insertions: CommittedInsertion[];
   /** Live-derived pace, used when Azure supplied no word timings. */
   paceWpm: number;
@@ -612,6 +614,7 @@ export function buildAzureResult(
   const succeeded: { chunk: SentenceChunk; assessment: ChunkAssessment }[] = [];
 
   const verdicts = baseVerdicts(tokenized, statuses);
+  let evidence: ResultBuildParams | undefined;
   const extras: ClipInsertions[] = [];
   const spoken = new Map<number, ClipWord>();
   /** Spoken-word spans on the active-ms clock, for pace and pauses. */
@@ -639,7 +642,8 @@ export function buildAzureResult(
     // carry aggregate scores. Neither graded a single passage word.
     if (!mapped.words.size) continue;
     succeeded.push({ chunk, assessment });
-    reconcileAssessment(mapped, chunk, params);
+    evidence ??= params.assessmentEvidence ? { ...params, ...params.assessmentEvidence() } : params;
+    reconcileAssessment(mapped, chunk, evidence);
 
     // A word's chunk-relative offset, placed on the two timelines that matter.
     const activeBase = (segments?.activeStartMs[chunk.segmentIndex] ?? 0) + chunk.startMs;

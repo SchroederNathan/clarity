@@ -696,6 +696,9 @@ export class PassageAligner {
   // selected using the passage so it cannot corroborate its own wording.
   // A recognizer may finalize "you know" before the words that disambiguate it.
   private finalTokens: TimedToken[] | null = [];
+  // Only start a parallel first-choice transcript when an alternative
+  // wins. Null means the original timings could not be verified.
+  private finalNative?: TimedToken[] | null;
   private finalBoundaries: number[] = [];
   private readonly finalHesitations = new Map<number, AlternativeHesitation['form']>();
   private readonly finalAlternatives = new Map<number, string[]>();
@@ -1219,11 +1222,12 @@ export class PassageAligner {
     const alignment = this.alignPending(tokens, event.isFinal);
 
     if (event.isFinal) {
-      this.rememberFinal(event, tokens);
       // Compare at the same passage position, not the same transcript
       // offset. A different choice can add or remove earlier words.
       const top = event.nativeTop;
-      const first = top && this.alignPending(tokenizeTranscript(top.transcript, top.segments), true);
+      const nativeTokens = top && tokenizeTranscript(top.transcript, top.segments);
+      this.rememberFinal(event, tokens, nativeTokens);
+      const first = nativeTokens && this.alignPending(nativeTokens, true);
       const original = first && new Map(first.matches.map(m => [m.refIdx, m.token.norm]));
       const replacements = new Map<number, string>();
       // Only attach alternatives between the actual two tokens matched
@@ -1329,9 +1333,13 @@ export class PassageAligner {
     }
   }
 
-  private rememberFinal(event: AlignerEvent, tokens: Token[]): void {
+  private rememberFinal(event: AlignerEvent, tokens: Token[], nativeTokens?: Token[]): void {
     const saved = this.finalTokens;
-    if (!saved || !tokens.length) return;
+    if (!saved) return;
+    if (!tokens.length) {
+      if (nativeTokens?.length) this.finalNative = null;
+      return;
+    }
     const start = this.pendingStart(tokens);
     this.cumulativeFinal ||= start > 0;
     // A cumulative alternative might revise evidence already committed.
@@ -1350,7 +1358,17 @@ export class PassageAligner {
       this.finalTokens = null;
       return;
     }
-    if (boundary && saved.length > boundary) this.finalBoundaries.push(boundary);
+    if (saved.length === boundary) return;
+    if (this.finalNative !== null && (nativeTokens || this.finalNative)) {
+      const first = this.finalNative ?? saved.slice(0, boundary);
+      const at = first.length;
+      const valid = appendFinal(first, event.nativeTop?.transcript ?? event.transcript, nativeTokens ?? tokens, 0, false);
+      // The alternative may use different word boundaries, but the two
+      // hypotheses must actually describe the same stretch of audio.
+      this.finalNative = valid && first.length > at && first[at].startMs < saved.at(-1)!.endMs &&
+        first.at(-1)!.endMs > saved[boundary].startMs ? first : null;
+    }
+    if (boundary) this.finalBoundaries.push(boundary);
     // Alternative offsets refer to normalized tokens in this phrase, even
     // when one of the anchors is in the previous or next callback.
     for (const [i, readings] of event.wordAlternatives ?? []) this.finalAlternatives.set(boundary + i, readings);
@@ -1558,6 +1576,35 @@ export class PassageAligner {
     return recovered;
   }
 
+  /**
+   * Snapshot the completed transcript for a possible later assessment.
+   * A word finalized alone may look like an insertion until the next
+   * phrase supplies its right neighbour. Recheck the wording for Azure
+   * without moving the cursor, reslicing audio or changing basic feedback.
+   */
+  assessmentEvidence() {
+    const tokens = this.finalTokens;
+    const first = this.finalNative;
+    if (!tokens || this.interim || !this.finalBoundaries.length || first === null) return;
+    const interrupted = (words: TimedToken[]) =>
+      words.some((t, i) => i && t.startMs - words[i - 1].endMs >= PAUSE_MIN_MS);
+    if (interrupted(tokens) || (first && interrupted(first))) return;
+    const passage = this.tokenized;
+    const selected = tokens.slice();
+    const native = first?.slice();
+    const wordAlternatives = new Map(this.finalAlternatives);
+    // Only pay for another alignment when detailed feedback is requested.
+    // A new take can reset the live aligner before that happens.
+    return () => {
+      const joined = new PassageAligner(passage);
+      joined.handleEvent({
+        isFinal: true, atActiveMs: selected.at(-1)!.endMs, ...timedTranscript(selected),
+        nativeTop: native && timedTranscript(native), wordAlternatives,
+      });
+      return { timeline: joined.timeline, statuses: joined.refWordStatuses(), insertions: joined.committedInsertions };
+    };
+  }
+
   /** Use the completed reading only for scoring, leaving the live cursor alone. */
   forScoring(): PassageAligner {
     const tokens = this.finalTokens;
@@ -1658,6 +1705,7 @@ export class PassageAligner {
 
   reset(): void {
     this.finalTokens = [];
+    this.finalNative = undefined;
     this.finalBoundaries = [];
     this.finalHesitations.clear();
     this.finalAlternatives.clear();

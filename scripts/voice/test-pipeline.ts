@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { audioPauses } from '@/services/audio-pauses';
 import { buildWavHeader, wavDurationMs } from '@/services/wav';
 import response from '../fixtures/azure-phoneme-response.json';
-import { assess, judge, practice, recognitionEdits, scriptedSpeech } from './pipeline';
+import { assess, judge, practice, practiceUpdates, recognitionEdits, scriptedSpeech } from './pipeline';
 import { historyRecord, summarize, wordChanges } from './report';
 import { generateTake, speakers } from './speakers';
 
@@ -151,6 +151,48 @@ for (const session of [7, 130]) {
 const reference = 'the deep-sea northern';
 const wav = new Uint8Array(44 + 32_000 * 4);
 wav.set(buildWavHeader({ channels: 1, sampleRate: 16000, bitsPerSample: 16 }, wav.length - 44));
+// The recognizer finalized “jest” before “again” located the substitution.
+// Detailed feedback can now check that sound without changing the basic
+// result, the audio slice, or the fallback on an unassessed word.
+{
+  const sample = { ...alex, reference: 'now say chest again' };
+  const segments = 'now say jest again'.split(' ').map((segment, i) => ({
+    segment, confidence: 0.93, startTimeMillis: i * 300, endTimeMillis: (i + 1) * 300,
+  }));
+  const whole = practice(sample, { transcript: 'now say jest again', confidence: 0.93, segments }, wav);
+  const split = practiceUpdates(sample, segments.map(s => ({
+    isFinal: true, atActiveMs: s.endTimeMillis,
+    hypotheses: [{ transcript: s.segment, segments: [s], confidence: s.confidence }],
+  })), wav);
+  assert.deepEqual(split.chunks, whole.chunks);
+  assert.equal(split.base.insertions[0].substitution, false);
+  assert.equal(split.result.words.find(w => w.word === 'chest')?.status, 'omitted');
+  const basic = structuredClone(split.result);
+  const provider = (scores?: number[], missing = false) => async (_: Uint8Array, text: string) => {
+    assert.equal(text, sample.reference);
+    return { RecognitionStatus: 'Success', NBest: [{ AccuracyScore: 90, PronScore: 90,
+      Words: text.split(' ').map((Word, i) => ({
+        Word, ErrorType: 'None', AccuracyScore: 90, Offset: i * 3_000_000, Duration: 3_000_000,
+        Phonemes: i === 2 ? scores?.map(AccuracyScore => ({ Phoneme: '', AccuracyScore })) : undefined,
+      })).filter((_, i) => !missing || i !== 2),
+    }] };
+  };
+  const confirmed = provider([32, 90, 90, 90]);
+  const combined = await assess(whole, wav, sample.locale, confirmed);
+  const revised = await assess(split, wav, sample.locale, confirmed);
+  assert.deepEqual(revised.result.words, combined.result.words);
+  assert.equal(revised.result.words[2].status, 'mispronounced');
+  const prior = { ...split, base: { ...split.base, assessmentEvidence: undefined } };
+  assert.equal((await assess(prior, wav, sample.locale, confirmed)).result.words[2].status, 'good');
+  for (const weak of [provider(), provider([95, 32, 90, 90])]) {
+    assert.equal((await assess(split, wav, sample.locale, weak)).result.words[2].status, 'good',
+      'the spelling alone cannot establish a weak first sound');
+  }
+  const incomplete = await assess(split, wav, sample.locale, provider(undefined, true));
+  assert.deepEqual(incomplete.coverage.missing, [2]);
+  assert.equal(incomplete.result.words[2].status, 'omitted', 'uncovered words keep their original live verdict');
+  assert.deepEqual(split.result, basic);
+}
 const take = { ...alex, omitted: [], reference, tokens: reference.split(' ').map((text, index) => ({
   text, index, kind: 'word' as const, startMs: 1000 * index, endMs: 1000 * (index + 1), pauseBeforeMs: 0,
 })) };

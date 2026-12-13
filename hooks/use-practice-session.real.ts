@@ -586,6 +586,7 @@ export function usePracticeSession(passage: Passage): PracticeSession {
       tokenized,
       statuses,
       timeline: [...aligner.timeline],
+      assessmentEvidence: live.assessmentEvidence(),
       insertions: [...aligner.committedInsertions],
       paceWpm,
       targetWpm: passage.targetWpm,
