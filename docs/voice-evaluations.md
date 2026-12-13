@@ -21,6 +21,7 @@ Run from the repository root after `bun install --frozen-lockfile`.
 | `bun run eval:voice --audio --paired-omissions --sessions 10` | Give each voice five clean passages and five versions with matching short words skipped. |
 | `bun run eval:voice --audio --paired-gaps --sessions 12` | Give each voice six pairs of readings with three to eight consecutive words missing from the second reading. |
 | `bun run eval:voice --paired-endings --sessions 36` | Test each skip length with three, four and five words left to read. Add `--audio` for local speech recognition. |
+| `bun run eval:voice --audio --paired-mixed --sessions 24` | Compare the same word change with and without a skipped phrase. Six groups per voice cover skips of three to eight words. |
 | `bun run eval:voice --audio --speaker sarah --session 5 --seed 42` | Regenerate just one take. |
 | `bun run eval:voice --retranscribe <directory>` | Run Apple recognition again on the identical saved audio. |
 | `bun run eval:voice --replay <audio run or take> --phrases` | Compare basic results from each saved Apple callback with the complete transcript. |
@@ -49,8 +50,8 @@ the original profile. Use the same seed without the flag to compare the
 usual voices. Rotated summaries group results by both profile (`speakers`)
 and synthesizer (`voices`). Paired runs already exercise every voice
 and keep the same voice on both sides. Choose just one of `--rotate-voices`,
-`--contrasts`, `--varied-contrasts`, `--paired-omissions`, `--paired-gaps`
-and `--paired-endings`.
+`--contrasts`, `--varied-contrasts`, `--paired-omissions`, `--paired-gaps`,
+`--paired-endings` and `--paired-mixed`.
 
 Use `--varied-contrasts` to check a change on different words from the
 original `--contrasts` drill. Each eight-session block contains four clean
@@ -58,8 +59,8 @@ readings and four changed readings with five swaps apiece. Each voice
 covers the 20 pairs once per block. The seed changes order, direction,
 timing and sentence assignment. Both drills report `pairedTargets`.
 
-Paired modes default to two sessions per voice. Use an even session
-count for complete pairs. With `--paired-omissions`, all ten voices read
+Paired modes default to two sessions per voice, except for the four
+readings in `--paired-mixed`. With `--paired-omissions`, all ten voices read
 the same fast passage with the same short words removed in even sessions.
 The control restores those words and keeps the other planned word
 durations. Each pair tests at least one skip. Separate the number of
@@ -76,8 +77,17 @@ five words left. Each block of 36 sessions covers all 18 combinations for
 each speaker. Both recordings use the same voice, sentence, requested rate
 and planned duration for each shared word.
 
-All three omission modes report `pairedOmissions` by word.
-Check the even sessions for flags that continue past the skipped words.
+With `--paired-mixed`, each group of four sessions uses the same voice,
+prompt and requested pace. The first reading is clean. The second changes
+one word. The third skips a phrase. The fourth includes both mistakes.
+Compare `mixedTargets.withoutGap` (sessions 1 and 2) with
+`mixedTargets.withGap` (3 and 4). Each `alteredOnly` is a change caught
+on the altered version while its control passed. `pairedTargets` pools
+both comparisons. `pairedOmissions` compares sessions 1 and 3, then 2 and 4.
+An incomplete group contributes only the pairs actually recorded.
+
+All omission modes report `pairedOmissions` by word.
+Check the readings with skips for flags on the words that follow.
 Use `--replay <directory> --phrases` to see if the same problem occurs
 when the recognizer finalizes the following words in separate updates.
 

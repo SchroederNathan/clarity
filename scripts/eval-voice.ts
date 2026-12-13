@@ -11,7 +11,7 @@ import { measureAudio, renderTake, verifyRender } from './voice/render';
 import { historyRecord, summarize, wordChanges, type Finding } from './voice/report';
 import {
   generateContrast, generateEndingPair, generateGapPair, generateOmissionPair, generateRotatedTake, generateTake,
-  generateVariedContrast, speakers, type Take,
+  generateMixedReading, generateVariedContrast, speakers, type Take,
 } from './voice/speakers';
 
 const root = 'output/voice-eval';
@@ -23,7 +23,7 @@ const { values } = parseArgs({
     corpus: { type: 'string' }, replay: { type: 'string' }, strict: { type: 'boolean' }, help: { type: 'boolean' },
     reassess: { type: 'string' }, retranscribe: { type: 'string' }, 'max-requests': { type: 'string' },
     contrasts: { type: 'boolean' }, 'varied-contrasts': { type: 'boolean' }, 'paired-omissions': { type: 'boolean' },
-    'paired-gaps': { type: 'boolean' }, 'paired-endings': { type: 'boolean' },
+    'paired-gaps': { type: 'boolean' }, 'paired-endings': { type: 'boolean' }, 'paired-mixed': { type: 'boolean' },
     'verify-render': { type: 'boolean' }, 'rotate-voices': { type: 'boolean' }, compare: { type: 'boolean' },
     phrases: { type: 'boolean' }, cached: { type: 'boolean' },
   },
@@ -44,6 +44,7 @@ Default: fresh seed, five transcript sessions per speaker.
 --paired-omissions  Pair a clean read with the same skipped words across all voices.
 --paired-gaps  Pair a clean read with a version missing three to eight consecutive words.
 --paired-endings  Pair a clean sentence with a skip just before its last three to five words.
+--paired-mixed  Read each prompt four times: clean, word change, skipped phrase, both.
 --corpus  Run local recognition on labeled human WAV recordings.
 --compare  Print saved and replayed totals and every changed word as one JSON document.
 --phrases  Compare basic feedback for saved Apple callbacks and the full transcript offline.
@@ -118,11 +119,16 @@ async function evaluate(input: Input, path: string, wav?: Uint8Array, replay = f
   if (!replay) save(join(path, 'report.json'), { ...details, caseHash: sha256(readFileSync(join(path, 'case.json'))) });
   const pair = !('recording' in take) && (take.passageId === 'drill-contrast' || take.pairedOmissions)
     ? JSON.stringify([take.seed, take.speaker, Math.ceil(take.session / 2), take.reference]) : undefined;
+  // Recordings 1/2 and 3/4 differ by one word. Recordings 1/3 and
+  // 2/4 differ only by the missing phrase.
+  const mixed = 'pairedOmissions' in take && take.pairedOmissions === 'mixed';
   const row: Finding = {
     speaker: take.speaker, session: take.session, judgment, recognition: edits, path,
     voice: !('recording' in take) && take.rotatedVoice ? take.voice : undefined,
-    contrastPair: take.passageId === 'drill-contrast' ? pair : undefined,
-    omissionPair: 'pairedOmissions' in take && take.pairedOmissions ? pair : undefined,
+    contrastPair: take.passageId === 'drill-contrast' || mixed ? pair : undefined,
+    omissionPair: mixed
+      ? JSON.stringify([take.seed, take.speaker, Math.ceil(take.session / 4), take.session % 2, take.reference])
+      : 'pairedOmissions' in take && take.pairedOmissions ? pair : undefined,
     basic: details.basic, coverage: details.coverage,
     record: historyRecord(take, result, judgment),
   };
@@ -205,6 +211,7 @@ function loadSaved(path: string, reassess: boolean) {
     const profile = speakers.find(s => s.id === take.speaker);
     const generate = 'variedContrasts' in take && take.variedContrasts ? generateVariedContrast
       : take.passageId === 'drill-contrast' ? generateContrast
+      : 'pairedOmissions' in take && take.pairedOmissions === 'mixed' ? generateMixedReading
       : 'pairedOmissions' in take && take.pairedOmissions === 'ending' ? generateEndingPair
       : 'pairedOmissions' in take && take.pairedOmissions === 'phrase' ? generateGapPair
       : 'pairedOmissions' in take && take.pairedOmissions ? generateOmissionPair
@@ -230,10 +237,11 @@ function plan() {
   if (values['verify-render'] && !values.audio) throw new Error('--verify-render requires --audio');
   const pairedOmissions = values['paired-omissions'];
   const gaps = values['paired-gaps'];
+  const mixed = values['paired-mixed'];
   const endings = values['paired-endings'];
   const varied = values['varied-contrasts'];
   const modes = [
-    'paired-endings', 'paired-gaps', 'varied-contrasts', 'paired-omissions', 'contrasts', 'rotate-voices',
+    'paired-mixed', 'paired-endings', 'paired-gaps', 'varied-contrasts', 'paired-omissions', 'contrasts', 'rotate-voices',
   ] as const;
   const selected = modes.filter(mode => values[mode]);
   if (selected.length > 1) {
@@ -245,12 +253,13 @@ function plan() {
   const seed = values.seed === undefined ? randomInt(2 ** 32) : number(values.seed, 0, 2 ** 32 - 1);
   const first = number(values.session ?? '1');
   const paired = values.contrasts || pairedOmissions || varied || gaps || endings;
-  const count = values.session !== undefined ? 1 : number(values.sessions ?? (paired ? '2' : '5'));
+  const count = values.session !== undefined ? 1 : number(values.sessions ?? (mixed ? '4' : paired ? '2' : '5'));
   const profiles = speakers.filter(s => values.speaker === undefined || s.id === values.speaker);
   if (!profiles.length) throw new Error('Unknown speaker. Use --help to list profiles.');
   const engine = values.azure ? 'azure' : values.audio ? 'apple' : 'scripted';
   const [mode, generator] = values.contrasts ? ['-contrasts-', generateContrast] as const
     : varied ? ['-varied-contrasts-', generateVariedContrast] as const
+    : mixed ? ['-mixed-', generateMixedReading] as const
     : endings ? ['-endings-', generateEndingPair] as const
     : gaps ? ['-gaps-', generateGapPair] as const
     : pairedOmissions ? ['-omissions-', generateOmissionPair] as const

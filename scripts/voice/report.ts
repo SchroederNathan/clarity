@@ -65,16 +65,20 @@ export function pairedTargets(
   assessedOnly = false,
   key: 'contrastPair' | 'omissionPair' = 'contrastPair',
 ) {
-  const controls = new Map(rows.filter(r => r[key] && r.session % 2 === 1)
+  // In a four-way comparison, the control for a skip may itself have
+  // a word change elsewhere. Match on the edit being measured.
+  const targets = (row: (typeof rows)[number]) => key === 'omissionPair'
+    ? row.judgment.omissionVerdicts : row.judgment.alternateVerdicts;
+  const controls = new Map(rows.filter(r => r[key] && !targets(r).length)
     .map(r => [r[key], r]));
   const counts = { targets: 0, alteredOnly: 0, cleanOnly: 0, both: 0, neither: 0 };
   const gaps = { missingCleanOnly: 0, missingAlteredOnly: 0, missingBoth: 0 };
   for (const row of rows) {
-    if (!row[key] || row.session % 2 !== 0) continue;
+    if (!row[key] || !targets(row).length) continue;
     const control = controls.get(row[key]);
     if (!control) continue;
     const skips = key === 'omissionPair';
-    for (const { index, verdict } of skips ? row.judgment.omissionVerdicts : row.judgment.alternateVerdicts) {
+    for (const { index, verdict } of targets(row)) {
       if (assessedOnly) {
         const missingClean = control.coverage?.missing.includes(index) ?? true;
         const missingAltered = row.coverage?.missing.includes(index) ?? true;
@@ -102,10 +106,15 @@ export function pairedTargets(
 }
 
 function pairMetrics(rows: Finding[], assessedOnly = false) {
+  const mixed = rows.filter(r => r.contrastPair && r.omissionPair);
   return {
     pairedTargets: pairedTargets(rows, assessedOnly),
     ...(rows.some(row => row.omissionPair)
       ? { pairedOmissions: pairedTargets(rows, assessedOnly, 'omissionPair') } : {}),
+    ...(mixed.length ? { mixedTargets: {
+      withoutGap: pairedTargets(mixed.filter(r => !r.judgment.omissionVerdicts.length), assessedOnly),
+      withGap: pairedTargets(mixed.filter(r => r.judgment.omissionVerdicts.length), assessedOnly),
+    } } : {}),
   };
 }
 
