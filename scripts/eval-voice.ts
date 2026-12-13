@@ -5,7 +5,7 @@ import { isDeepStrictEqual, parseArgs } from 'node:util';
 import type { LiveRecognitionHypothesis } from '@/services/live-recognition';
 import { captureApple, compileApple, selectAppleRecognition, type AppleRecognizer } from './voice/apple';
 import { azureAssessor, azureConfig, requestBudget } from './voice/azure';
-import { loadCorpus, type Recording } from './voice/corpus';
+import { loadCorpus, recordingTranscript, type Recording } from './voice/corpus';
 import { assess, judge, practice, recognitionEdits, scriptedSpeech } from './voice/pipeline';
 import { measureAudio, renderTake, verifyRender } from './voice/render';
 import { historyRecord, summarize, type Finding } from './voice/report';
@@ -81,7 +81,8 @@ async function evaluate(input: Input, path: string, wav?: Uint8Array, replay = f
     : script;
   if (!speech) throw new Error('Missing recognition for a human recording');
   const run = practice(take, speech, wav);
-  const edits = recognition && recognitionEdits(script?.transcript ?? take.reference, recognition.transcript);
+  const spoken = 'recording' in take ? recordingTranscript(take) : script!.transcript;
+  const edits = recognition && recognitionEdits(spoken, recognition.transcript);
   const detailed = input.azure
     ? await assess(run, wav!, take.locale, azureAssessor(
         join(path, 'azure'), replay ? undefined : azureConfig(), budget.send, previous && join(previous, 'azure'),
@@ -96,7 +97,7 @@ async function evaluate(input: Input, path: string, wav?: Uint8Array, replay = f
   const details = {
     judgment, result, audio, edits, coverage: detailed?.coverage,
     selected: input.recognizer?.phrases && {
-      transcript: speech.transcript, edits: recognitionEdits(script?.transcript ?? take.reference, speech.transcript),
+      transcript: speech.transcript, edits: recognitionEdits(spoken, speech.transcript),
     },
     insertions: run.base.insertions, chunks: run.chunks,
     scripted: intended ? judge(take, intended.result, undefined, intended.base.insertions) : undefined,

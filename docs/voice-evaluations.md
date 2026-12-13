@@ -245,7 +245,7 @@ with status 1 for a missed skip or any newly flagged clean position.
 The baseline flag count stays visible. Ten trials per recording test
 alignment on that recording. The speaker and cadence stay the same.
 
-To use your own clean reads, run `bun run eval:voice --corpus manifest.json`
+To use your own recordings, run `bun run eval:voice --corpus manifest.json`
 with a JSON array like this one. Paths are relative to the manifest.
 
 ```json
@@ -255,12 +255,25 @@ with a JSON array like this one. Paths are relative to the manifest.
     "reference": "The exact words spoken in the recording.",
     "file": "reading.wav",
     "targetWpm": 150
+  },
+  {
+    "speaker": "reader02",
+    "reference": "We agree on the next step.",
+    "file": "hesitation.wav",
+    "fillers": [{ "text": "um", "afterMatchableIndex": 0 }]
   }
 ]
 ```
 
-The target defaults to 150. Human controls assume a verbatim read. They
-stay local and cannot be combined with `--azure`. The runner copies audio
+The second recording says “We um agree on the next step.” Keep “um” out
+of the reference. Only evaluation uses the label, including the transcript
+used for word error rate. List labeled “um” and “uh” events in spoken
+order. Count words from zero, skipping punctuation-only tokens. Use -1
+for a hesitation before the first word. Omit `fillers` for verbatim controls.
+Only those controls can be used with the omission probe.
+
+The target defaults to 150. Human recordings stay local and cannot
+be combined with `--azure`. The runner copies audio
 into the run directory. Keep recordings private and delete runs when done.
 
 ## Optional Azure assessment

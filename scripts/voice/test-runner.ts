@@ -9,8 +9,8 @@ import { buildWavHeader, sliceWav } from '@/services/wav';
 import { pauseStats } from '@/services/scoring';
 import { selectAppleRecognition } from './apple';
 import { azureAssessor, requestBudget } from './azure';
-import { loadCorpus } from './corpus';
-import { practice, scriptedSpeech } from './pipeline';
+import { loadCorpus, recordingTranscript } from './corpus';
+import { judge, practice, scriptedSpeech } from './pipeline';
 import { EmptySpeechError, verifyRender } from './render';
 import { generateOmissionPair, generateRotatedTake, generateTake, speakers } from './speakers';
 
@@ -123,6 +123,21 @@ try {
   writeFileSync(manifest, JSON.stringify([{ ...entry, speaker: '../escape' }]));
   assert.throws(() => loadCorpus(manifest));
 
+  const annotation = (afterMatchableIndex: number, text = 'uh') => ({ text, afterMatchableIndex });
+  for (const fillers of [[annotation(-2)], [annotation(3)], [annotation(1.1)],
+    [annotation(1, 'like')], [annotation(1), annotation(0)]]) {
+    writeFileSync(manifest, JSON.stringify([{ ...entry, fillers }]));
+    assert.throws(() => loadCorpus(manifest));
+  }
+  writeFileSync(manifest, JSON.stringify([
+    { ...entry, reference: 'We — agree now', fillers: [annotation(0)] },
+    { ...entry, reference: 'We — agree now', fillers: [annotation(-1), annotation(1), annotation(1, 'um'), annotation(2)] },
+  ]));
+  const [labeled, several] = loadCorpus(manifest);
+  assert.equal(labeled.take.reference, 'We — agree now', 'the recognizer never sees the label');
+  assert.equal(recordingTranscript(labeled.take), 'We uh — agree now');
+  assert.equal(recordingTranscript(several.take), 'uh We — agree uh um now uh');
+
   // Validate the wire request without credentials or an external call.
   const settings = { region: 'westus', key: 'test-only', cache: join(dir, 'cache') };
   const bytes = Uint8Array.of(1, 2, 3);
@@ -199,6 +214,17 @@ try {
   assert.equal(phrases.renderHashes.length, 3, 'the complete assembly still has to repeat');
   assert.deepEqual(phrases.wav, Uint8Array.of(1, 2));
 
+  const local = (transcript: string) => {
+    const run = practice(labeled.take, { transcript, confidence: 1 }, wav);
+    return judge(labeled.take, run.result,
+      { spanMs: run.base.durationMs, pauseCount: 0, longestPauseMs: 0 }, run.base.insertions);
+  };
+  assert.equal(local('we uh agree now').events?.fillers.matched.length, 1);
+  assert.equal(local('we agree now').events?.fillers.missed.length, 1);
+  assert.equal(local('we um agree now').events?.fillers.extra.length, 1);
+  assert.equal(local('we um agree now').events?.fillers.matched.length, 0, 'the form matters');
+  assert.equal(local('we agree now uh').events?.fillers.matched.length, 0, 'the position matters');
+
   // Exercise the human-control probe with a local PCM fixture and a
   // known transcript. Inserting "the" has only one possible location.
   const controls = join(dir, 'controls');
@@ -213,6 +239,15 @@ try {
     recognition: { transcript, confidence: 1 }, wavHash: input.wavHash,
   }));
   writeFileSync(join(reader, 'recording.wav'), wav);
+  const annotated = { take: labeled.take, recognition: { transcript: 'we uh agree now', confidence: 1 },
+    wavHash: input.wavHash };
+  writeFileSync(join(reader, 'case.json'), JSON.stringify(annotated));
+  const annotatedReplay = cli('--replay', reader);
+  assert.equal(annotatedReplay.status, 0, annotatedReplay.stderr);
+  assert.match(annotatedReplay.stdout, /"wordErrorRate": 0[\n,]/);
+  assert.match(annotatedReplay.stdout, /"injectedFillers": 1/);
+  assert.match(cli('--reassess', reader, '--azure', '--max-requests', '0').stderr, /requires saved synthetic audio/);
+  assert.match(probe().stderr, /Expected clean human controls/);
   fixture('red fox');
   assert.deepEqual(JSON.parse(probe().stdout), {
     seed: 42, recordings: 1, trials: 10, skipsFound: 10, newFalseFlags: 0, baselineFalseFlags: 0, errors: [],

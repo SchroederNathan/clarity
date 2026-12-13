@@ -34,7 +34,7 @@ for (const { name } of dirs) {
     take: Recording; recognition: LiveRecognitionHypothesis; recognizer?: AppleRecognizer; wavHash: string;
   } = JSON.parse(readFileSync(join(path, 'case.json'), 'utf8'));
   const { take, recognition, recognizer } = input;
-  if (!take.recording || take.omitted.length || !recognition) throw new Error('Expected clean human controls');
+  if (!take.recording || take.omitted.length || take.fillers?.length || !recognition) throw new Error('Expected clean human controls');
   const wav = readFileSync(join(path, 'recording.wav'));
   if (createHash('sha256').update(wav).digest('hex') !== input.wavHash) {
     throw new Error('Changed recording in ' + path);

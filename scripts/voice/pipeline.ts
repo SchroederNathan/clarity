@@ -191,10 +191,11 @@ export function judge(
     if (position < 0) throw new Error('Invalid ' + kind + ' anchor at ' + t.index);
     return { text: t.text, afterMatchableIndex: position - 1 };
   });
+  const fillers = 'recording' in take ? take.fillers ?? [] : labels('filler');
   const observed = insertions && observedEvents(insertions);
   const passage = matchableIndices.map(i => norms[i]);
   const events = observed ? {
-    fillers: matchEvents(labels('filler'), observed.fillers, passage),
+    fillers: matchEvents(fillers, observed.fillers, passage),
     markers: matchEvents(labels('marker'), observed.markers, passage),
   } : null;
   const substitutions = tokens.filter(t => t.kind === 'substitution').map(t => t.index);
@@ -211,7 +212,7 @@ export function judge(
   const pauses = tokens.filter(t => t.pauseBeforeMs >= 1500);
   const spanMs = audio?.spanMs ?? scriptDuration(take);
   const expected = {
-    fillers: tokens.filter(t => t.kind === 'filler').length,
+    fillers: fillers.length,
     markers: tokens.filter(t => t.kind === 'marker').length,
     pauses: audio?.pauseCount ?? pauses.length,
     longestPauseMs: audio?.longestPauseMs ?? Math.max(0, ...pauses.map(t => t.pauseBeforeMs)),
