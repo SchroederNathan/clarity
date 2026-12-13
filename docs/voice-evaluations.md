@@ -217,9 +217,16 @@ For a reading with a separate word change, try the mixed probe as well.
 If Clarity has to move later matches, the complete transcript must fit
 one unambiguous skip of 2 to 12 words and one disputed word. Every other
 word must match literally at its own time. The first choices on either
-side must identify the new position, and the disputed word needs
-confidence of at least 0.75. That word counts toward pace and stays
-unmatched. The correction leaves the live cursor alone.
+side must identify the new position. At confidence 0.75 or higher,
+Clarity can assign the disputed word to the attempted position.
+
+With confidence above zero but below 0.75, Clarity can still restore
+the surrounding words if the two words immediately before and the two
+immediately after the attempt belong to confirmed phrases. The attempt
+must already be unassigned. It stays that way and cannot decide where
+the skip occurred. Missing or zero confidence blocks this correction.
+In both cases, the attempt counts toward pace, the disputed word
+receives no credit and the live cursor stays in place.
 
 A reader can finish the last sentence while the live cursor is still
 in the preceding sentence. Before assessment, Clarity can include that
