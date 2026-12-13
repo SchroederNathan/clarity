@@ -461,6 +461,22 @@ section('a short ending after a long skip');
     assertEq(read({ ending, scores: [0.9, 0.9, 0.9] }).forScoring().matchedCount, 5,
       'short and repeated words require strong support throughout the ending');
   }
+  for (const split of [false, true]) {
+    for (const [written, heard] of [['nineteenth', '19th'], ['19th', 'nineteenth'], ['second', '2nd']]) {
+      const live = read({ ending: 'the ' + written + ' century', spoken: 'the ' + heard + ' century', split });
+      const scored = live.forScoring();
+      assertEq(scored.refWordStatuses().slice(2), [...Array(8).fill('skipped'), 'matched', 'matched', 'matched'],
+        'an ordinal written either way locates the ending after a skip');
+      assertEq(scored.timeline[11]?.heardNorm, heard, 'keep the actual recognizer spelling');
+      assertEq(scored.timeline[11]?.startMsInSegment, 900, 'keep the original ordinal timing');
+    }
+    for (const [written, heard] of [
+      ['nineteenth', '19'], ['nineteenth', '90th'], ['twenty', '20%'], ['twenty', '2.0'], ['20%', '20'],
+    ]) {
+      const stopped = read({ ending: 'the ' + written + ' entry', spoken: 'the ' + heard + ' entry', split });
+      assertEq(stopped.forScoring().timeline[11], null, 'a different value or unit cannot fill the gap');
+    }
+  }
   for (const live of [
     read({ scores: [0.499, 0.75, 0.75] }), read({ scores: [0.5, 0.75, 0.749] }),
     read({ scores: [1.1, 0.95, 0.95] }), read({ scores: [undefined, 0.95, 0.95] }),
@@ -511,6 +527,9 @@ section('recover first-choice phrases after a dropout without replacing other fi
     'stopping does not change the live state');
   assertEq(live.forScoring().timeline, result.timeline, 'repeated scoring is stable');
   const pair = ['office', 'and'];
+  const number = read(['2', 'visitors'], { passage: 'Every morning we walk to the two visitors.' });
+  assertEq(number.forScoring().timeline.slice(-2).map(w => w?.heardNorm), ['2', 'visitors'],
+    'the same number can also anchor an isolated first-choice pair');
   for (const a of [
     read(['office']), read(['offices', 'and']), read(['to', 'the']), read(['friends', 'there', ...pair]),
     read([...pair, ...pair]), read([...pair, 'um']), read([...pair, 'well']),

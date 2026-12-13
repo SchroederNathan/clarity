@@ -439,6 +439,11 @@ function spokenForm(raw: string, norm: string): string {
   return ordinal.endsWith(suffix) ? ordinal : norm;
 }
 
+// Final phrase recovery must compare the same forms as live alignment.
+function spokenToken(t: Pick<Token, 'raw' | 'norm'>): string {
+  return spokenForm(t.raw, t.norm);
+}
+
 // A percentage can occupy one token on one side and up to three on the
 // other. Require the entire number and the unit, even for a short digit.
 function percentWidth(symbol: string, words: string[], at: number) {
@@ -798,7 +803,7 @@ export class PassageAligner {
 
   private alignPending(tokens: Token[], isFinal: boolean, requireEnd = false): AlignmentResult {
     const pendingTokens = tokens.slice(this.pendingStart(tokens));
-    const spoken = pendingTokens.map(t => spokenForm(t.raw, t.norm));
+    const spoken = pendingTokens.map(spokenToken);
     const normalEnd = Math.min(
       this.refNorms.length,
       this.anchorRef + pendingTokens.length + ALIGNMENT_LOOKAHEAD,
@@ -1462,7 +1467,7 @@ export class PassageAligner {
             hit?.startMsInSegment !== prior.startMsInSegment || hit?.endMsInSegment !== prior.endMsInSegment) return false;
       } else if (hit) {
         const word = available.get(hit.startMsInSegment);
-        if (!word || hit.matchKind !== 'exact' || hit.heardNorm !== this.refNorms[i] ||
+        if (!word || hit.matchKind !== 'exact' || spokenToken(word) !== this.refForms[i] ||
             word.norm !== hit.heardNorm || word.endMsInSegment !== hit.endMsInSegment) return false;
         const left = joined.timeline[i - 1], right = joined.timeline[i + 1];
         if (!(left?.matchKind === 'exact' && hit.startMsInSegment! - left.endMsInSegment! < PAUSE_MIN_MS) &&
@@ -1482,14 +1487,14 @@ export class PassageAligner {
     const gap = this.totalMatchable - tokens.length;
     if (gap < 2 || gap > ALIGNMENT_LOOKAHEAD || tokens.length < this.matchedCount ||
         this.fillerCount || this.discourseMarkerCount) return null;
-    const start = tokens.findIndex((t, i) => t.norm !== this.refNorms[i]);
+    const start = tokens.findIndex((t, i) => spokenToken(t) !== this.refForms[i]);
     // The first mismatch fixes the latest possible start. The preceding
     // word must differ from the last missing word, or an earlier start
     // would explain the exact same reading.
     if (start < 2 || tokens.length - start < 3 ||
-        tokens[start - 1].norm === this.refNorms[start + gap - 1]) return null;
+        spokenToken(tokens[start - 1]) === this.refForms[start + gap - 1]) return null;
     for (let i = start; i < tokens.length; i++) {
-      if (tokens[i].norm !== this.refNorms[i + gap] ||
+      if (spokenToken(tokens[i]) !== this.refForms[i + gap] ||
           tokens[i].startMs - tokens[i - 1].endMs >= PAUSE_MIN_MS) return null;
     }
     // The number of matches can be right while the first word after
@@ -1512,15 +1517,15 @@ export class PassageAligner {
     const suffix = tokens.slice(start);
     if (suffix.some(t => t.confidence == null || !(t.confidence >= 0.5 && t.confidence <= 1))) return false;
     const strong = suffix.filter(t => t.confidence! >= 0.75);
-    const final = suffix.slice(-3).map(t => t.norm);
+    const final = suffix.slice(-3).map(spokenToken);
     if (final.some((w, i) => !/^[a-z']+$/.test(w) || w === final[i - 1])) return false;
     // Short words and repetitions such as “side by side” need strong
     // independent support on every word in the ending.
-    const distinct = new Set(final).size === 3 && strong.some(t => t.norm.length >= 4);
+    const distinct = new Set(final).size === 3 && strong.some(t => spokenToken(t).length >= 4);
     if (strong.length < 2 || (!distinct && suffix.some(t => t.confidence! < 0.9))) return false;
     const phrase = final.join(' ');
-    return uniquePhrases(this.refNorms, 3).get(phrase) === this.totalMatchable - 3 &&
-      uniquePhrases(tokens.map(t => t.norm), 3).get(phrase) === tokens.length - 3;
+    return uniquePhrases(this.refForms, 3).get(phrase) === this.totalMatchable - 3 &&
+      uniquePhrases(tokens.map(spokenToken), 3).get(phrase) === tokens.length - 3;
   }
 
   // Copy the committed state at Stop. Each recovery supplies its own
@@ -1555,11 +1560,11 @@ export class PassageAligner {
       if (t.filler || t.discourseMarker) lastEvent.set(after, k);
     }
     if (extras.every(t => blocked.has(t.afterMatchableIndex))) return this;
-    const heard = tokens.map(t => t.norm);
+    const heard = tokens.map(spokenToken);
     const matches: PhraseMatch[] = [];
     const partial: PhraseMatch[] = [];
     for (let width = 2; width <= Math.min(4, extras.length); width++) {
-      const written = uniquePhrases(this.refNorms, width);
+      const written = uniquePhrases(this.refForms, width);
       const spoken = uniquePhrases(heard, width);
       let groupStart = 0;
       for (let k = 0; k + width <= extras.length; k++) {
@@ -1570,7 +1575,7 @@ export class PassageAligner {
         // phrase can establish a new position after one.
         const event = lastEvent.get(after);
         if (event != null && (width === 2 || k <= event)) continue;
-        const words = extras.slice(k, k + width).map(t => t.norm);
+        const words = extras.slice(k, k + width).map(spokenToken);
         if (words.some(w => !/^[a-z']+$/.test(w)) || new Set(words).size !== width) continue;
         const distinctive = words.filter(w => w.length >= 4).length;
         const completeContext = distinctive >= (width === 2 ? 1 : 2);
@@ -1585,7 +1590,7 @@ export class PassageAligner {
             this.timeline.slice(after + 1, j + width).some(Boolean)) continue;
         // Extending a confident pair to the edge of a repetition can
         // assign the same token to both copies ("at at school").
-        if (width > 2 && (words[0] === this.refNorms[j - 1] || words.at(-1) === this.refNorms[j + width] ||
+        if (width > 2 && (words[0] === this.refForms[j - 1] || words.at(-1) === this.refForms[j + width] ||
             words[0] === heard[i - 1] || words.at(-1) === heard[i + width])) continue;
         const evidence = phraseEvidence(tokens, i, extras, k, width);
         if (!evidence) continue;
@@ -1638,7 +1643,7 @@ export class PassageAligner {
   // an otherwise ambiguous short pair, as in "before you go".
   private confirmedWords(tokens: TimedToken[]): Set<number> {
     const confirmed = new Set<number>();
-    const heard = tokens.map(t => t.norm);
+    const heard = tokens.map(spokenToken);
     const literal = (i: number, j: number) => {
       const t = tokens[i], hit = this.timeline[j];
       return !t.reranked && t.confidence != null && t.confidence >= 0.5 && t.confidence <= 1 &&
@@ -1646,7 +1651,7 @@ export class PassageAligner {
         hit.startMsInSegment === t.startMs && hit.endMsInSegment === t.endMs;
     };
     for (const width of [2, 3]) {
-      const written = uniquePhrases(this.refNorms, width);
+      const written = uniquePhrases(this.refForms, width);
       for (const [key, i] of uniquePhrases(heard, width)) {
         const j = written.get(key);
         if (i < 0 || j == null || j < 0) continue;
@@ -1654,7 +1659,7 @@ export class PassageAligner {
         const last = words[width - 1];
         if (new Set(words).size !== width || !words.some(w => w.length >= 4) ||
             heard[i - 1] === words[0] || heard[i + width] === last ||
-            this.refNorms[j - 1] === words[0] || this.refNorms[j + width] === last ||
+            this.refForms[j - 1] === words[0] || this.refForms[j + width] === last ||
             words.some((w, k) => !/^[a-z']+$/.test(w) || !literal(i + k, j + k))) continue;
         const strong = words.map((_, k) => tokens[i + k].confidence! >= 0.75);
         if (width === 3 && strong.filter(Boolean).length < 2) continue;
