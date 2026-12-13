@@ -10,11 +10,12 @@ import { DarkTheme, DefaultTheme, ThemeProvider } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { StatusBar } from "expo-status-bar";
 import * as SystemUI from "expo-system-ui";
-import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 
+import { AccountLoading } from "@/components/onboarding/account-loading";
 import { AuthBridge } from "@/components/auth-bridge";
 import { ConvexSync } from "@/components/convex-sync";
 import { ProgressiveBlur } from "@/components/glass-tabs";
@@ -29,11 +30,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { clearAccountData } from "@/services/account";
 import { getLastSignedInUserId } from "@/services/auth-state";
 import { getSettings, subscribe as subscribeSettings } from "@/services/settings";
-import {
-  getSettingsResolved,
-  resetLocalStoresOnce,
-  subscribeSyncState,
-} from "@/services/sync-state";
+import { resetLocalStoresOnce } from "@/services/sync-state";
 
 /**
  * EAS Observe. The expo-router integration adds per-route navigation metrics
@@ -189,36 +186,14 @@ function NavThemeProvider({ children }: { children: ReactNode }) {
   return <ThemeProvider value={navTheme}>{children}</ThemeProvider>;
 }
 
-/**
- * The root navigator and its three-way gate: signed out, signed in but not
- * onboarded, and fully onboarded.
- *
- * The gate is SYNCHRONOUS. On the first frame Clerk has not loaded, so
- * `signedIn` comes from the flag the auth bridge keeps in MMKV. That is what
- * lets a returning user land on their tabs offline, exactly as they did before
- * accounts existed; Clerk then confirms or revokes and the guard follows.
- *
- * Declaration order matters. When a guard removes the group that owns the
- * current route, expo-router falls back to the first available screen, and
- * signed out that must be sign-in. Guard flips also drop the removed group's
- * history, which is why sign-out needs no `router.replace` anywhere.
- */
-function RootNavigator({ scheme }: { scheme: ColorSchemeName }) {
-  const { isLoaded, isSignedIn } = useAuth();
-  const { colors } = useTheme();
-  const { onboardingCompletedAt } = useSettings();
-  // Opt-in local replay. Finishing writes a new timestamp and exits normally;
-  // the saved completion is never cleared just to preview the screens.
-  const onboardingAtLaunch = useRef(onboardingCompletedAt).current;
-  const replayOnboarding =
-    __DEV__ &&
-    process.env.EXPO_PUBLIC_PREVIEW_ONBOARDING === "1" &&
-    onboardingCompletedAt === onboardingAtLaunch;
-  const signedIn = isLoaded
-    ? isSignedIn === true
-    : getLastSignedInUserId() !== null;
-  const onboarded = onboardingCompletedAt != null && !replayOnboarding;
+type Destination = "sign-in" | "onboarding" | "home";
 
+/** Guards drop the previous group's history on every change, including sign-out. */
+function RootNavigator({ scheme, destination }: {
+  scheme: ColorSchemeName;
+  destination: Destination;
+}) {
+  const { colors } = useTheme();
   // The modal header. iOS: transparent, with the shared progressive blur, so
   // the form scrolls beneath the toolbar. Android: an opaque bar in the screen
   // color. Android ignores `contentInsetAdjustmentBehavior`, so a transparent
@@ -246,13 +221,13 @@ function RootNavigator({ scheme }: { scheme: ColorSchemeName }) {
 
   return (
     <Stack>
-      <Stack.Protected guard={!signedIn}>
+      <Stack.Protected guard={destination === "sign-in"}>
         <Stack.Screen name="(auth)" options={{ headerShown: false }} />
       </Stack.Protected>
 
       {/* A one-way corridor at the root: no swipe back toward sign-in. Movement
           between steps stays inside the onboarding pager. */}
-      <Stack.Protected guard={signedIn && !onboarded}>
+      <Stack.Protected guard={destination === "onboarding"}>
         <Stack.Screen
           name="(onboarding)"
           options={{ headerShown: false, gestureEnabled: false }}
@@ -261,7 +236,7 @@ function RootNavigator({ scheme }: { scheme: ColorSchemeName }) {
 
       {/* Every existing screen, modals included: a signed-out deep link to
           /settings or /paywall must not resolve. */}
-      <Stack.Protected guard={signedIn && onboarded}>
+      <Stack.Protected guard={destination === "home"}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen
           name="feedback"
@@ -314,31 +289,87 @@ function RootNavigator({ scheme }: { scheme: ColorSchemeName }) {
   );
 }
 
+// Limit the time the splash can block interaction. A slow connection is
+// not evidence that an account is new.
+const ACCOUNT_WAIT_MS = 3000;
+
+/**
+ * AccountBoundary keys this subtree by the prepared Clerk identity. Every
+ * login gets a fresh settings decision, including a second login after logout.
+ * A cached completion still opens Home synchronously, even with no connection.
+ */
+function AccountScreens({ intro, fontsReady }: {
+  intro: ReturnType<typeof useIntroReveal>;
+  fontsReady: boolean;
+}) {
+  const { revealed, setRevealed, splashDone, setSplashDone } = intro;
+  const { scheme } = useTheme();
+  const { isLoaded, isSignedIn } = useAuth();
+  const signedIn = isLoaded ? isSignedIn === true : getLastSignedInUserId() !== null;
+  const { onboardingCompletedAt } = useSettings();
+  // Undefined means no answer yet. Null means setup is needed or the user
+  // explicitly chose offline setup. AccountBoundary resets this on a switch.
+  const [restoredCompletion, setRestoredCompletion] = useState<number | null>();
+  const completedAt = onboardingCompletedAt ?? restoredCompletion;
+  const [slow, setSlow] = useState(false);
+  const pending = completedAt === undefined && (signedIn || !isLoaded);
+
+  useEffect(() => {
+    if (!pending) return;
+    const timer = setTimeout(() => setSlow(true), ACCOUNT_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [pending]);
+
+  // Opt-in local replay never clears the saved completion.
+  const onboardingAtLaunch = useRef(onboardingCompletedAt).current;
+  const replayOnboarding =
+    __DEV__ &&
+    process.env.EXPO_PUBLIC_PREVIEW_ONBOARDING === "1" &&
+    onboardingCompletedAt === onboardingAtLaunch;
+  const destination: Destination = !signedIn
+    ? "sign-in"
+    : completedAt == null || replayOnboarding
+      ? "onboarding"
+      : "home";
+  const hold = !splashDone && pending && !slow;
+
+  return (
+    <>
+      <ConvexSync onSettingsReady={setRestoredCompletion} />
+      <SubscriptionProvider>
+        <AppReadyProvider value={splashDone}>
+          <IntroRevealProvider value={revealed}>
+            <NavThemeProvider>
+              {fontsReady && !hold ? (
+                signedIn && pending ? (
+                  <AccountLoading onSetupOffline={slow ? () => setRestoredCompletion(null) : undefined} />
+                ) : (
+                  <RootNavigator scheme={scheme} destination={destination} />
+                )
+              ) : null}
+              <StatusBar style={splashDone ? "auto" : scheme} />
+              {!splashDone ? (
+                <SplashOverlay
+                  hold={hold}
+                  onReveal={() => setRevealed(true)}
+                  onDone={() => setSplashDone(true)}
+                />
+              ) : null}
+            </NavThemeProvider>
+          </IntroRevealProvider>
+        </AppReadyProvider>
+      </SubscriptionProvider>
+    </>
+  );
+}
+
 function RootLayout() {
   // Honour the privacy control immediately, including a preference restored
   // from another device. Reconfiguration retains the same router integration.
   useEffect(() => subscribeSettings(configureObserve), []);
-  // Only web loads font assets. The empty native map is ready on the first render.
   const [fontsReady, fontError] = useFonts(fontAssets);
-  const { scheme } = useTheme();
-  // revealed flips when the splash logo ends (content starts staggering in
-  // beneath the fade); splashDone flips when the fade completes (overlay unmounts).
-  const { revealed, setRevealed, splashDone, setSplashDone } = useIntroReveal();
-
-  // The fresh-install hold. `onboardingCompletedAt` is null both for a brand
-  // new user and for a returning user on a new device, and only the account's
-  // settings can tell them apart. Until they answer (or Clerk says signed out,
-  // or the bounded wait in ConvexSync expires) the splash stays on its last
-  // frame and the navigator waits, so a returning user never sees onboarding
-  // for a beat. Every later launch has the local value and never waits.
-  // Confined to the splash on purpose: after it, a hold would blank the app.
-  const { onboardingCompletedAt } = useSettings();
-  const settingsResolved = useSyncExternalStore(
-    subscribeSyncState,
-    getSettingsResolved,
-    getSettingsResolved,
-  );
-  const holdGate = !splashDone && onboardingCompletedAt == null && !settingsResolved;
+  // The splash runs once per launch, across account changes.
+  const intro = useIntroReveal();
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
@@ -358,44 +389,11 @@ function RootLayout() {
             tokenCache={tokenCache}
             __experimental_resourceCache={resourceCache}
           >
-            {/* Convex, authenticated by the Clerk session above it. Renders
-              its children unconditionally and never gates. `useConvexAuth`,
-              `<Authenticated>`, and `<AuthLoading>` belong ONLY inside
-              ConvexSync: the root gate below is synchronous and offline-first,
-              and a Convex gate would put a network wait in front of a
-              returning user's own local data. */}
             <AccountBoundary>
-            <ConvexRoot>
-            <AuthBridge />
-            <ConvexSync />
-            {/* Start the RevenueCat customer-info read before the routes mount
-              so each screen can read its entitlement on the first render. */}
-            <SubscriptionProvider>
-              {/* Observe's TTI is reported by each screen, but only once the
-                splash overlay is gone: until then it covers the routes and eats
-                every touch, so the app is not interactive no matter what has
-                rendered. */}
-              <AppReadyProvider value={splashDone}>
-                <IntroRevealProvider value={revealed}>
-                  <NavThemeProvider>
-                    {(fontsReady || fontError) && !holdGate ? (
-                      <RootNavigator scheme={scheme} />
-                    ) : null}
-                    {/* The splash backdrop inverts the scheme (light mode plays on
-                      black), so pin the status bar to stay legible until it's gone. */}
-                    <StatusBar style={splashDone ? "auto" : scheme} />
-                    {!splashDone ? (
-                      <SplashOverlay
-                        hold={holdGate}
-                        onReveal={() => setRevealed(true)}
-                        onDone={() => setSplashDone(true)}
-                      />
-                    ) : null}
-                  </NavThemeProvider>
-                </IntroRevealProvider>
-              </AppReadyProvider>
-            </SubscriptionProvider>
-            </ConvexRoot>
+              <ConvexRoot>
+                <AuthBridge />
+                <AccountScreens intro={intro} fontsReady={fontsReady || !!fontError} />
+              </ConvexRoot>
             </AccountBoundary>
           </ClerkProvider>
         </KeyboardProvider>
