@@ -294,6 +294,36 @@ section('fillers: finals only, unigrams + bigrams');
 }
 
 // ---------------------------------------------------------------------------
+section('a skipped phrase followed by individual final words');
+{
+  function read(parts: string[], pauseAt = -1, resetAt = -1) {
+    const a = new PassageAligner(tokenizePassage('We should now set the deadline here.'));
+    let clock = 0;
+    for (const [i, text] of parts.entries()) {
+      if (i === pauseAt) clock += 1800;
+      if (i === resetAt) a.beginSegment(1);
+      const segments = text.split(' ').map(segment => ({
+        segment, startTimeMillis: clock, endTimeMillis: clock += 300, confidence: 0.97,
+      }));
+      a.handleEvent(ev(text, true, clock, segments));
+    }
+    return a;
+  }
+  const words = ['we', 'the', 'deadline', 'here'];
+  const live = read(words);
+  const old = live.refWordStatuses();
+  const scored = live.forScoring();
+  assertEq(scored.refWordStatuses(), ['matched', 'skipped', 'skipped', 'skipped', 'matched', 'matched', 'matched'],
+    'keep the three actual omissions and recover the complete trailing phrase');
+  assertEq(scored.timeline[5]?.startMsInSegment, 600, 'the original clock locates the recovered word');
+  assertEq(scored.committedInsertions, [], 'do not also call the ending extra speech');
+  assertEq(live.refWordStatuses(), old, 'scoring leaves the live cursor alone');
+  for (const a of [
+    read(['we', 'the']), read(['we', 'the', 'deadlines', 'here']),
+    read(['we', 'the', 'deadline'], 2), read(words, -1, 2),
+  ]) assert(a.forScoring() === a, 'no new credit for isolated, approximate or interrupted speech');
+}
+
 section('a timed filler at a final phrase boundary');
 {
   const passage = tokenizePassage('We need the check you know we should run.');

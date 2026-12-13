@@ -1322,12 +1322,40 @@ export class PassageAligner {
     return positions;
   }
 
+  // A recognizer may finalize each word after a skip separately. None
+  // alone can cross the gap. Only reclaim literal extras with a close,
+  // exact neighbour. Keep all earlier matches and real replacements.
+  private recoversPhrase(joined: PassageAligner): boolean {
+    if (joined.matchedCount <= this.matchedCount) return false;
+    const available = new Map(this.committedInsertions.filter(t => !t.substitution && !t.filler)
+      .map(t => [t.startMsInSegment, t]));
+    for (const [i, prior] of this.timeline.entries()) {
+      const hit = joined.timeline[i];
+      if (prior) {
+        if (hit?.heardNorm !== prior.heardNorm || hit?.matchKind !== prior.matchKind ||
+            hit?.startMsInSegment !== prior.startMsInSegment || hit?.endMsInSegment !== prior.endMsInSegment) return false;
+      } else if (hit) {
+        const word = available.get(hit.startMsInSegment);
+        if (!word || hit.matchKind !== 'exact' || hit.heardNorm !== this.refNorms[i] ||
+            word.norm !== hit.heardNorm || word.endMsInSegment !== hit.endMsInSegment) return false;
+        const left = joined.timeline[i - 1], right = joined.timeline[i + 1];
+        if (!(left?.matchKind === 'exact' && hit.startMsInSegment! - left.endMsInSegment! < PAUSE_MIN_MS) &&
+            !(right?.matchKind === 'exact' && right.startMsInSegment! - hit.endMsInSegment! < PAUSE_MIN_MS)) return false;
+      }
+    }
+    return this.committedInsertions.every(t => !t.substitution || joined.committedInsertions.some(s =>
+      s.substitutionMatchableIndex === t.substitutionMatchableIndex && s.startMsInSegment === t.startMsInSegment));
+  }
+
   /** Use the completed reading only for scoring, leaving the live cursor alone. */
   forScoring(): PassageAligner {
     const tokens = this.finalTokens;
-    if (!tokens || this.interim || !this.finalBoundaries.length || tokens.length < this.totalMatchable) return this;
+    if (!tokens || this.interim || !this.finalBoundaries.length) return this;
     const contrasts = tokens.length === this.totalMatchable ? this.splitContrasts(tokens) : null;
-    if (contrasts ? !contrasts.size : !this.hasSplitExtra(tokens)) return this;
+    const extra = tokens.length > this.totalMatchable && this.hasSplitExtra(tokens);
+    const stranded = this.matchedCount < this.totalMatchable &&
+      this.committedInsertions.some(t => !t.filler && !t.substitution);
+    if (!contrasts?.size && !extra && !stranded) return this;
     const joined = new PassageAligner(this.tokenized);
     joined.handleEvent({
       isFinal: true, atActiveMs: tokens.at(-1)!.endMs, transcript: tokens.map(t => t.raw).join(' '),
@@ -1335,7 +1363,8 @@ export class PassageAligner {
         segment: t.raw, startTimeMillis: t.startMs, endTimeMillis: t.endMs, confidence: t.confidence,
       })),
     });
-    if (contrasts) {
+    if (stranded && this.recoversPhrase(joined)) return joined;
+    if (contrasts?.size) {
       // Keep every unrelated match and previously localized replacement.
       const prior = new Map(this.committedInsertions.map(i => [i.substitutionMatchableIndex, i.norm]));
       const attempts = new Map(joined.committedInsertions.map(i => [i.substitutionMatchableIndex, i.norm]));
@@ -1353,7 +1382,7 @@ export class PassageAligner {
     }
     // Every word must be present in order. Extra tokens must be fillers
     // or copies of the immediately adjacent passage word.
-    if (joined.fillerCount < this.fillerCount ||
+    if (!extra || joined.fillerCount < this.fillerCount ||
         (joined.fillerCount === this.fillerCount && joined.matchedCount <= this.matchedCount) ||
         joined.committedInsertions.length + this.totalMatchable !== tokens.length ||
         joined.committedInsertions.some(i => i.substitution || (!i.filler &&
