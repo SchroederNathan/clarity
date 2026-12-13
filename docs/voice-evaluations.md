@@ -429,9 +429,18 @@ Run `bun run eval:voice --replay <directory> --compare` for a single JSON
 document. It includes the saved and replayed totals, plus each changed
 reference word with its case path and zero-based display index. Check
 `fixed` and `regressed` separately. Changes between two incorrect outcomes
-or between two flags on a substitution count as `reclassified`. For event
-counts, timing, coverage and paired outcomes, compare `before` and `after`.
-Adding `--strict` still fails on any current discrepancy.
+or between two flags on a substitution count as `reclassified`.
+
+When a matched target enters or leaves `alteredOnly`, `pairedChanges` lists
+the number gained and lost, even if the total stays the same. Each entry
+in `pairedChanges.changes` identifies the original reading (`control`), the
+edited reading (`path`), the word index and both outcomes. For example,
+moving from `alteredOnly` to `both` loses a detection because the original
+word now gets a warning too. A skipped word must be labeled omitted to
+count. These comparisons include basic fallback decisions. Check
+`before.assessedOnly` and `after.assessedOnly` separately for coverage.
+The field is absent if no paired detection changed. Adding `--strict`
+still fails on any current discrepancy.
 
 Comparison reads each saved report without writing to the run or calling
 either provider. New reports include a SHA-256 hash of the entire

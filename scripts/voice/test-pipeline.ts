@@ -4,7 +4,7 @@ import { audioPauses } from '@/services/audio-pauses';
 import { buildWavHeader, wavDurationMs } from '@/services/wav';
 import response from '../fixtures/azure-phoneme-response.json';
 import { assess, judge, practice, practiceUpdates, recognitionEdits, scriptedSpeech } from './pipeline';
-import { historyRecord, summarize, wordChanges } from './report';
+import { historyRecord, pairedChanges, summarize, wordChanges } from './report';
 import { generateTake, speakers } from './speakers';
 
 // Pin the actual labels as well as the seed. Removing the injections shouldn't
@@ -508,6 +508,33 @@ assert.deepEqual(skipMetrics.assessedOnly?.pairedOmissions, {
 assert.equal(summarize([skips[0], skips[3]]).totals.pairedOmissions, null, 'separate pairs never match');
 assert.equal(summarize([skips[1]]).totals.assessedOnly?.pairedOmissions, null);
 assert.equal(summarize(skips.slice(-2)).totals.assessedOnly?.pairedOmissions?.targets, 0);
+
+// One newly flagged control can cancel a gain on a different pair.
+// The changed recordings in the first pair have identical verdicts.
+const oldPairs = pairs.slice(6, 10);
+const newPairs = await Promise.all([
+  targetCase(7, 'word', 'Mispronunciation'), targetCase(8, 'substitution', 'Mispronunciation'),
+  targetCase(9, 'word', 'None'), targetCase(10, 'substitution', 'Omission'),
+]);
+assert.equal(summarize(oldPairs).totals.pairedTargets!.alteredOnly,
+  summarize(newPairs).totals.pairedTargets!.alteredOnly);
+assert.deepEqual(pairedChanges([...oldPairs].reverse(), newPairs), {
+  gained: 1, lost: 1, changes: [
+    { label: 'alternate', index: 1, word: 'thin', control: '7', path: '8', before: 'alteredOnly', after: 'both' },
+    { label: 'alternate', index: 1, word: 'thin', control: '9', path: '10', before: 'neither', after: 'alteredOnly' },
+  ],
+});
+assert.equal(pairedChanges(oldPairs, oldPairs), undefined);
+assert.equal(pairedChanges([oldPairs[3]], [newPairs[3]]), undefined, 'no control, no paired gain');
+const reclassified = await targetCase(8, 'substitution', 'Omission');
+assert.equal(pairedChanges(oldPairs, [oldPairs[0], reclassified, ...oldPairs.slice(2)]), undefined);
+const missedSkip = [{ ...skips[0] }, { ...skips[1], judgment: skips[3].judgment }];
+assert.deepEqual(pairedChanges(missedSkip, skips.slice(0, 2)), {
+  gained: 1, lost: 0, changes: [
+    { label: 'omission', index: 1, word: 'thin', control: '1', path: '2', before: 'neither', after: 'alteredOnly' },
+  ],
+});
+assert.throws(() => pairedChanges(oldPairs, newPairs.slice(1)), /different paired targets/);
 
 // Equal totals can conceal movement in both directions. Insertions are
 // separate from the display indices in the answer key.

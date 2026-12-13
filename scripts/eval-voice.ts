@@ -8,7 +8,7 @@ import { azureAssessor, azureConfig, requestBudget } from './voice/azure';
 import { loadCorpus, recordingTranscript, type Recording } from './voice/corpus';
 import { assess, judge, practice, practiceUpdates, recognitionEdits, scriptedSpeech } from './voice/pipeline';
 import { measureAudio, renderTake, verifyRender } from './voice/render';
-import { historyRecord, summarize, wordChanges, type Finding } from './voice/report';
+import { historyRecord, pairedChanges, summarize, wordChanges, type Finding } from './voice/report';
 import {
   generateContrast, generateEndingPair, generateGapPair, generateOmissionPair, generateRotatedTake, generateTake,
   generateMixedReading, generateSingleContrast, generateVariedContrast, speakers, type Take,
@@ -47,7 +47,7 @@ Default: fresh seed, five transcript sessions per speaker.
 --paired-endings  Pair a clean sentence with a skip just before its last three to five words.
 --paired-mixed  Read each prompt four times: clean, word change, skipped phrase, both.
 --corpus  Run local recognition on labeled human WAV recordings.
---compare  Print saved and replayed totals and every changed word as one JSON document.
+--compare  Print saved and replayed totals, word changes and paired gains and losses as JSON.
 --phrases  Compare basic feedback for saved Apple callbacks and the full transcript offline.
 --cached   With --phrases, compare detailed feedback only on identical saved Azure inputs.
 --retranscribe  Run Apple recognition on saved WAVs locally in a new directory.
@@ -394,12 +394,14 @@ async function main() {
     }, null, 2));
     if (values.strict && unavailable.length) process.exitCode = 1;
   } else if (values.compare) {
+    const before = comparisons.map(c => c.before);
     const changes = comparisons.flatMap(c => c.changes);
     const count = (outcome: string) => changes.filter(c => c.outcome === outcome).length;
     console.log(JSON.stringify({
       legacyCasesWithoutHash: comparisons.filter(c => c.legacy).length,
-      before: summarize(comparisons.map(c => c.before)).totals, after: summary.totals,
+      before: summarize(before).totals, after: summary.totals,
       fixed: count('fixed'), regressed: count('regressed'), reclassified: count('reclassified'), changes,
+      pairedChanges: pairedChanges(before, rows),
     }, null, 2));
   } else {
     const report = values.replay && rows.length === 1

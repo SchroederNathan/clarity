@@ -140,6 +140,30 @@ try {
   assert.equal(singleMetrics.unchangedReadings.sessions, 24);
   assert.deepEqual(singleMetrics.pairedTargets, { targets: 24, alteredOnly: 24, both: 0, cleanOnly: 0, neither: 0 });
   assert.deepEqual(JSON.parse(cli('--replay', singleFolder).stdout), singleMetrics);
+  // Simulate an older scorer flagging both versions of the same word.
+  // Clearing the clean warning should gain the pair, even though the
+  // altered recording itself has no changed word in the comparison.
+  const control = join(singleFolder, 'alex-00001');
+  const altered = join(singleFolder, 'alex-00002');
+  const controlFile = join(dir, control, 'report.json');
+  const prior = JSON.parse(readFileSync(controlFile, 'utf8'));
+  const { take: controlTake } = JSON.parse(readFileSync(join(dir, control, 'case.json'), 'utf8'));
+  const [target] = JSON.parse(readFileSync(join(dir, altered, 'report.json'), 'utf8')).judgment.alternateVerdicts;
+  prior.result.words[target.index].status = 'omitted';
+  prior.judgment = judge(controlTake, prior.result, prior.audio, prior.insertions);
+  writeFileSync(controlFile, JSON.stringify(prior));
+  const checkPair = cli('--replay', singleFolder, '--compare', '--strict');
+  assert.equal(checkPair.status, 0, checkPair.stderr);
+  const pairReport = JSON.parse(checkPair.stdout);
+  assert.equal(pairReport.before.pairedTargets.both, 1);
+  assert.equal(pairReport.after.pairedTargets.both, 0);
+  assert.deepEqual(pairReport.pairedChanges, {
+    gained: 1, lost: 0, changes: [
+      { label: 'alternate', index: target.index, word: target.word, control, path: altered,
+        before: 'both', after: 'alteredOnly' },
+    ],
+  });
+  assert.equal(readFileSync(controlFile, 'utf8'), JSON.stringify(prior));
   assert.match(cli('--single-contrasts', '--varied-contrasts').stderr, /cannot be combined/);
   const mixedReadings = cli('--seed', '42', '--paired-mixed', '--speaker', 'alex');
   assert.equal(mixedReadings.status, 0, mixedReadings.stderr);

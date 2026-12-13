@@ -59,46 +59,76 @@ export function wordChanges(before: SessionResult, after: SessionResult, { omiss
   });
 }
 
-// A flag on both recordings is not evidence of detecting the change. Count
-// both halves, keyed by speaker, seed, pair and reference, even on replay.
-export function pairedTargets(
-  rows: Pick<Finding, 'contrastPair' | 'omissionPair' | 'session' | 'judgment' | 'coverage'>[],
-  assessedOnly = false,
-  key: 'contrastPair' | 'omissionPair' = 'contrastPair',
-) {
+type PairKey = 'contrastPair' | 'omissionPair';
+type PairRow = Pick<Finding, PairKey | 'session' | 'judgment' | 'coverage'>;
+type PairOutcome = 'alteredOnly' | 'cleanOnly' | 'both' | 'neither';
+
+// Use the same matching and success criteria in totals and revision comparisons.
+function* pairedPositions<T extends PairRow>(rows: T[], key: PairKey) {
   // In a four-way comparison, the control for a skip may itself have
   // a word change elsewhere. Match on the edit being measured.
   const targets = (row: (typeof rows)[number]) => key === 'omissionPair'
     ? row.judgment.omissionVerdicts : row.judgment.alternateVerdicts;
   const controls = new Map(rows.filter(r => r[key] && !targets(r).length)
     .map(r => [r[key], r]));
-  const counts = { targets: 0, alteredOnly: 0, cleanOnly: 0, both: 0, neither: 0 };
-  const gaps = { missingCleanOnly: 0, missingAlteredOnly: 0, missingBoth: 0 };
   for (const row of rows) {
     if (!row[key] || !targets(row).length) continue;
     const control = controls.get(row[key]);
     if (!control) continue;
     const skips = key === 'omissionPair';
-    for (const { index, verdict } of targets(row)) {
-      if (assessedOnly) {
-        const missingClean = control.coverage?.missing.includes(index) ?? true;
-        const missingAltered = row.coverage?.missing.includes(index) ?? true;
-        if (missingClean || missingAltered) {
-          if (missingClean && missingAltered) gaps.missingBoth++;
-          else if (missingClean) gaps.missingCleanOnly++;
-          else gaps.missingAlteredOnly++;
-          continue;
-        }
-      }
+    for (const { index, word, verdict } of targets(row)) {
       const clean = control.judgment.falseFlags.some(f => f.index === index);
       // A skip has an exact label. A changed word only establishes a difference.
       const altered = skips ? verdict === 'omitted' : verdict !== 'good';
-      counts.targets++;
-      if (clean && altered) counts.both++;
-      else if (clean) counts.cleanOnly++;
-      else if (altered) counts.alteredOnly++;
-      else counts.neither++;
+      const outcome: PairOutcome = clean ? altered ? 'both' : 'cleanOnly' : altered ? 'alteredOnly' : 'neither';
+      yield { row, control, index, word, outcome };
     }
+  }
+}
+
+// A new warning on a control can cancel a real detection on its partner.
+// Match by both case paths so even equal totals reveal the lost pair.
+export function pairedChanges(before: Finding[], after: Finding[]) {
+  const changes = [];
+  let gained = 0;
+  for (const key of ['contrastPair', 'omissionPair'] as const) {
+    const id = (p: { row: Finding; control: Finding; index: number }) =>
+      JSON.stringify([p.row.path, p.control.path, p.index]);
+    const prior = new Map<string, PairOutcome>();
+    for (const p of pairedPositions(before, key)) prior.set(id(p), p.outcome);
+    for (const p of pairedPositions(after, key)) {
+      const target = id(p);
+      const previous = prior.get(target);
+      if (!previous) throw new Error('Cannot compare different paired targets');
+      prior.delete(target);
+      if ((previous === 'alteredOnly') === (p.outcome === 'alteredOnly')) continue;
+      if (p.outcome === 'alteredOnly') gained++;
+      changes.push({
+        label: key === 'contrastPair' ? 'alternate' : 'omission', index: p.index, word: p.word,
+        control: p.control.path, path: p.row.path, before: previous, after: p.outcome,
+      });
+    }
+    if (prior.size) throw new Error('Cannot compare different paired targets');
+  }
+  return changes.length ? { gained, lost: changes.length - gained, changes } : undefined;
+}
+
+export function pairedTargets(rows: PairRow[], assessedOnly = false, key: PairKey = 'contrastPair') {
+  const counts = { targets: 0, alteredOnly: 0, cleanOnly: 0, both: 0, neither: 0 };
+  const gaps = { missingCleanOnly: 0, missingAlteredOnly: 0, missingBoth: 0 };
+  for (const { row, control, index, outcome } of pairedPositions(rows, key)) {
+    if (assessedOnly) {
+      const missingClean = control.coverage?.missing.includes(index) ?? true;
+      const missingAltered = row.coverage?.missing.includes(index) ?? true;
+      if (missingClean || missingAltered) {
+        if (missingClean && missingAltered) gaps.missingBoth++;
+        else if (missingClean) gaps.missingCleanOnly++;
+        else gaps.missingAlteredOnly++;
+        continue;
+      }
+    }
+    counts.targets++;
+    counts[outcome]++;
   }
   if (assessedOnly && (counts.targets || gaps.missingCleanOnly || gaps.missingAlteredOnly || gaps.missingBoth)) {
     return { ...counts, ...gaps };
