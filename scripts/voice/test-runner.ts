@@ -6,10 +6,34 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import response from '../fixtures/azure-phoneme-response.json';
 import { buildWavHeader, sliceWav } from '@/services/wav';
+import { selectAppleRecognition } from './apple';
 import { azureAssessor, requestBudget } from './azure';
 import { loadCorpus } from './corpus';
 import { practice, scriptedSpeech } from './pipeline';
 import { generateTake, speakers } from './speakers';
+
+// Apple reported "UMU" and a lower-confidence, timed "UM you" over the
+// same audio. The latter also recovers a passage word ("state you had").
+const timed = (segment: string, startTimeMillis: number, endTimeMillis: number) => ({
+  transcript: segment, segments: [{ segment, startTimeMillis, endTimeMillis }], confidence: 0.9,
+});
+const start = timed('state', 0, 300);
+const acronym = timed('UMU', 300, 1020);
+const end = timed('had', 1020, 1200);
+const alternate = {
+  transcript: 'UM you', confidence: 0.54,
+  segments: [...timed('UM', 300, 840).segments, ...timed('you', 840, 1020).segments],
+};
+const raw = timed('state UMU had', 0, 1200);
+const selected = selectAppleRecognition('state you had', raw, [[start], [acronym, alternate], [end]], 1200);
+assert.equal(selected.transcript, 'state UM you had');
+assert.equal(selected.segments?.[2].startTimeMillis, 840);
+assert.equal(raw.transcript, 'state UMU had');
+assert.equal(selectAppleRecognition('state you had', raw, undefined, 1200), raw, 'legacy recording');
+const untimed = selectAppleRecognition('state you had', raw,
+  [[start], [acronym, { ...alternate, segments: [] }], [end]], 1200);
+assert.equal(untimed.transcript, 'state UM you had');
+assert.deepEqual(untimed.segments, [], 'never drop the untimed phrase from alignment');
 
 const dir = mkdtempSync(join(tmpdir(), 'clarity-runner-'));
 const cli = (...args: string[]) => spawnSync(process.execPath, [resolve('scripts/eval-voice.ts'), ...args],

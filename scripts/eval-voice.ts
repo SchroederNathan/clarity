@@ -1,10 +1,9 @@
-import { execFileSync } from 'node:child_process';
 import { createHash, randomInt } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
-import { tokenizePassage } from '@/lib/passage-text';
-import { buildContextualStrings, type LiveRecognitionHypothesis } from '@/services/live-recognition';
+import type { LiveRecognitionHypothesis } from '@/services/live-recognition';
+import { captureApple, compileApple, selectAppleRecognition, type AppleRecognizer } from './voice/apple';
 import { azureAssessor, azureConfig, requestBudget } from './voice/azure';
 import { loadCorpus, type Recording } from './voice/corpus';
 import { assess, judge, practice, recognitionEdits, scriptedSpeech } from './voice/pipeline';
@@ -54,7 +53,7 @@ const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest(
 type Input = {
   take: Take | Recording;
   recognition?: LiveRecognitionHypothesis;
-  recognizer?: { locale: string; hints: string[] };
+  recognizer?: AppleRecognizer;
   wavHash?: string;
   azure?: boolean;
 };
@@ -66,10 +65,12 @@ const budget = requestBudget(limit === undefined ? Infinity : number(limit, 0));
 async function evaluate(input: Input, path: string, wav?: Uint8Array, replay = false, previous?: string) {
   const { take, recognition } = input;
   const script = 'recording' in take ? undefined : scriptedSpeech(take);
-  const speech = recognition ?? script;
+  const audio = wav && measureAudio(wav);
+  const speech = recognition && audio
+    ? selectAppleRecognition(take.reference, recognition, input.recognizer?.phrases, audio.durationMs)
+    : script;
   if (!speech) throw new Error('Missing recognition for a human recording');
   const run = practice(take, speech, wav);
-  const audio = wav && measureAudio(wav);
   const edits = recognition && recognitionEdits(script?.transcript ?? take.reference, recognition.transcript);
   const detailed = input.azure
     ? await assess(run, wav!, take.locale, azureAssessor(
@@ -83,6 +84,9 @@ async function evaluate(input: Input, path: string, wav?: Uint8Array, replay = f
   }
   const details = {
     judgment, result, audio, edits, coverage: detailed?.coverage,
+    selected: input.recognizer?.phrases && {
+      transcript: speech.transcript, edits: recognitionEdits(script?.transcript ?? take.reference, speech.transcript),
+    },
     insertions: run.base.insertions, chunks: run.chunks,
     scripted: recognition && script ? judge(take, practice(take, script).result) : undefined,
     basic: input.azure ? judge(take, run.result, audio) : undefined,
@@ -183,26 +187,19 @@ async function main() {
     mkdirSync(root, { recursive: true });
     output = mkdtempSync(join(root, batch.name + '-'));
     console.log(`${batch.name} • ${batch.size} sessions • ${output}`);
-    const binary = join(output, 'apple-speech');
-    if (batch.audio) execFileSync('swiftc', ['scripts/voice/apple-speech.swift', '-o', binary], { timeout: 90_000 });
+    const binary = batch.audio && compileApple(output);
     for (const item of batch.cases) {
       const { take } = item;
       const path = join(output, take.speaker + '-' + String(take.session).padStart(5, '0'));
       mkdirSync(path);
       const input: Input = { take };
       let wav: Uint8Array | undefined;
-      if (batch.audio) {
+      if (binary) {
         wav = 'file' in item ? readFileSync(item.file) : renderTake(item.take);
         measureAudio(wav); // validate before passing the file to macOS
         const file = join(path, 'recording.wav');
         writeFileSync(file, wav);
-        // Practice requests en-US live recognition for every accent.
-        // The selected accent only changes the detailed assessment locale.
-        const hints = buildContextualStrings(tokenizePassage(take.reference), 0);
-        input.recognizer = { locale: 'en-US', hints };
-        const json = execFileSync(binary, [file, input.recognizer.locale, JSON.stringify(hints)],
-          { encoding: 'utf8', timeout: 90_000 });
-        input.recognition = { ...JSON.parse(json), confidence: 1 };
+        Object.assign(input, captureApple(binary, file, take.reference));
         input.wavHash = sha256(wav);
         input.azure = values.azure;
       }
