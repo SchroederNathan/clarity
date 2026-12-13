@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { createHash, randomInt } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { parseArgs } from 'node:util';
+import { basename, join, resolve } from 'node:path';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { tokenizePassage } from '@/lib/passage-text';
 import { buildContextualStrings, type LiveRecognitionHypothesis } from '@/services/live-recognition';
-import { azureAssessor, azureConfig } from './voice/azure';
+import { azureAssessor, azureConfig, requestBudget } from './voice/azure';
 import { loadCorpus, type Recording } from './voice/corpus';
 import { assess, judge, practice, recognitionEdits, scriptedSpeech } from './voice/pipeline';
 import { measureAudio, renderTake } from './voice/render';
@@ -19,17 +19,21 @@ const { values } = parseArgs({
     seed: { type: 'string' }, speaker: { type: 'string' }, sessions: { type: 'string' },
     session: { type: 'string' }, audio: { type: 'boolean' }, azure: { type: 'boolean' },
     corpus: { type: 'string' }, replay: { type: 'string' }, strict: { type: 'boolean' }, help: { type: 'boolean' },
+    reassess: { type: 'string' }, 'max-requests': { type: 'string' },
   },
 });
 if (values.help) {
   console.log(`bun run eval:voice [--seed N] [--speaker ID] [--sessions N | --session N] [--audio] [--azure] [--strict]
 bun run eval:voice --corpus <manifest.json> [--strict]
 bun run eval:voice --replay <run or take directory> [--strict]
+bun run eval:voice --reassess <synthetic audio directory> --azure --max-requests N
 
 Default: fresh seed, five transcript sessions per speaker.
 --audio   Synthesize WAVs and run local macOS recognition.
 --corpus  Run local recognition on labeled human WAV recordings.
 --azure   Also submit synthesized speech to Azure (billable, requires --audio).
+--reassess  Reuse saved synthetic WAVs, recognition and matching assessments in a new run.
+--max-requests  Cap billable calls across the batch. Mandatory for reassessment.
 --strict  Exit 1 on judgment discrepancies. Setup and pipeline errors always fail.
 Speakers: ${speakers.map(s => s.id).join(', ')}`);
   process.exit(0);
@@ -53,7 +57,11 @@ type Input = {
   azure?: boolean;
 };
 
-async function evaluate(input: Input, path: string, wav?: Uint8Array, replay = false) {
+const limit = values['max-requests'];
+if (limit !== undefined && !values.azure) throw new Error('--max-requests requires --azure');
+const budget = requestBudget(limit === undefined ? Infinity : number(limit, 0));
+
+async function evaluate(input: Input, path: string, wav?: Uint8Array, replay = false, previous?: string) {
   const { take, recognition } = input;
   const script = 'recording' in take ? undefined : scriptedSpeech(take);
   const speech = recognition ?? script;
@@ -62,7 +70,9 @@ async function evaluate(input: Input, path: string, wav?: Uint8Array, replay = f
   const audio = wav && measureAudio(wav);
   const edits = recognition && recognitionEdits(script?.transcript ?? take.reference, recognition.transcript);
   const detailed = input.azure
-    ? await assess(run, wav!, take.locale, azureAssessor(join(path, 'azure'), replay ? undefined : azureConfig()))
+    ? await assess(run, wav!, take.locale, azureAssessor(
+        join(path, 'azure'), replay ? undefined : azureConfig(), budget.send, previous && join(previous, 'azure'),
+      ))
     : null;
   const result = detailed?.result ?? run.result;
   const judgment = judge(take, result, audio);
@@ -81,6 +91,23 @@ async function evaluate(input: Input, path: string, wav?: Uint8Array, replay = f
     record: historyRecord(take, result, judgment),
   };
   return { row, details };
+}
+
+function loadSaved(path: string, reassess: boolean) {
+  const input: Input = JSON.parse(readFileSync(join(path, 'case.json'), 'utf8'));
+  const wav = input.wavHash ? readFileSync(join(path, 'recording.wav')) : undefined;
+  if (wav && sha256(wav) !== input.wavHash) throw new Error(`Changed recording in ${path}`);
+  if (!!wav !== !!input.recognition || (input.azure && !wav)) throw new Error('Incomplete audio case');
+  if (reassess) {
+    const { take } = input;
+    const profile = speakers.find(s => s.id === take.speaker);
+    if (!wav || 'recording' in take || !profile || !Number.isSafeInteger(take.seed) ||
+        !Number.isSafeInteger(take.session) || !isDeepStrictEqual(take, generateTake(profile, take.seed, take.session))) {
+      throw new Error('Reassessment requires saved synthetic audio from the current generator');
+    }
+    input.azure = true;
+  }
+  return { input, wav };
 }
 
 function plan() {
@@ -111,21 +138,38 @@ function plan() {
 async function main() {
   const rows: Finding[] = [];
   let output: string | undefined;
-  const replay = values.replay;
+  const reassess = values.reassess !== undefined;
+  const replay = values.reassess ?? values.replay;
   if (replay !== undefined) {
-    if (!replay || Object.keys(values).some(k => k !== 'strict' && k !== 'replay')) {
+    if (reassess) {
+      if (!replay || !values.azure || limit === undefined ||
+          Object.keys(values).some(k => !['strict', 'reassess', 'azure', 'max-requests'].includes(k))) {
+        throw new Error('--reassess requires a synthetic audio directory, --azure and --max-requests');
+      }
+    } else if (!replay || Object.keys(values).some(k => k !== 'strict' && k !== 'replay')) {
       throw new Error('--replay requires a take or run directory and accepts only --strict');
     }
     const files = readdirSync(replay, { withFileTypes: true });
     const paths = files.some(f => f.name === 'case.json') ? [replay]
       : files.filter(f => f.isDirectory()).map(f => join(replay, f.name)).sort();
     if (!paths.length) throw new Error('No saved cases found');
-    for (const path of paths) {
-      const input: Input = JSON.parse(readFileSync(join(path, 'case.json'), 'utf8'));
-      const wav = input.wavHash ? readFileSync(join(path, 'recording.wav')) : undefined;
-      if (wav && sha256(wav) !== input.wavHash) throw new Error(`Changed recording in ${path}`);
-      if (!!wav !== !!input.recognition || (input.azure && !wav)) throw new Error('Incomplete audio case');
-      const { row, details } = await evaluate(input, path, wav, true);
+    if (reassess) {
+      // Reject mixed or corrupt batches before the first billable operation.
+      for (const path of paths) loadSaved(path, true);
+      azureConfig();
+      mkdirSync(root, { recursive: true });
+      output = mkdtempSync(join(root, 'reassessed-'));
+      console.log(`Reassessing ${paths.length} sessions • ${output}`);
+    }
+    for (const original of paths) {
+      const { input, wav } = loadSaved(original, reassess);
+      const path = output ? join(output, basename(resolve(original))) : original;
+      if (output) {
+        mkdirSync(path);
+        save(join(path, 'case.json'), input);
+        writeFileSync(join(path, 'recording.wav'), wav!);
+      }
+      const { row, details } = await evaluate(input, path, wav, !reassess, original);
       rows.push(row);
       if (paths.length === 1) console.log(JSON.stringify(details.judgment, null, 2));
     }
@@ -164,6 +208,7 @@ async function main() {
     }
   }
   const summary = summarize(rows);
+  if (values.azure) console.log(`New Azure requests: ${budget.used}`);
   if (output) save(join(output, 'summary.json'), summary);
   console.log(JSON.stringify(summary.totals, null, 2));
   if (summary.flagged.length) console.log(`Replay first finding with bun run eval:voice --replay ${summary.flagged[0].replay}`);

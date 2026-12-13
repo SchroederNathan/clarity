@@ -137,3 +137,13 @@ The cache is keyed by region, locale, assessment settings, reference and
 WAV bytes. Replay requires no credentials. The offline suite exercises a
 captured provider response. Neither mode requests paid coaching or measures
 the quality of generated advice.
+
+To compare scoring revisions on identical recordings, use
+`bun run eval:voice --reassess <saved synthetic run> --azure --max-requests 10`.
+This creates a new directory, checks the saved scripts against the generator
+and verifies WAV hashes before making requests. It reuses matching assessments
+from the source run first, then the regional cache. Only new audio slices or
+references need a new request. Use trusted local synthetic runs only. Use
+`--max-requests 0` to prohibit new requests. The same cap works on fresh
+`--audio --azure` runs. A cache miss beyond the limit stops the run.
+For ordinary offline checks, `--replay` still requires no Azure credentials.

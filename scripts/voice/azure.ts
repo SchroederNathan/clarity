@@ -13,6 +13,19 @@ export function azureConfig() {
   return { key, region, cache: join('output/voice-eval/azure-cache', region) };
 }
 
+// Share one limit across the entire batch. Cache hits never use the budget.
+export function requestBudget(limit: number, send: typeof fetch = fetch) {
+  let used = 0;
+  return {
+    get used() { return used; },
+    async send(url: URL, options: RequestInit) {
+      if (used >= limit) throw new Error('Stopped at --max-requests before sending another assessment');
+      used++;
+      return send(url, options);
+    },
+  };
+}
+
 // This optional developer-only adapter uses a separate Speech resource.
 // No application accounts or Convex operations are created. Offline replay
 // reads only the saved responses, even when credentials are available.
@@ -20,6 +33,7 @@ export function azureAssessor(
   directory: string,
   config?: ReturnType<typeof azureConfig>,
   send: (url: URL, options: RequestInit) => Promise<Response> = fetch,
+  previous?: string,
 ): AssessChunk {
   return async (wav, reference, locale) => {
     const params = {
@@ -32,7 +46,8 @@ export function azureAssessor(
     const file = join(directory, id + '.json');
     if (existsSync(file)) return JSON.parse(readFileSync(file, 'utf8'));
     if (!config) throw new Error('No saved Azure response for this audio slice and reference');
-    const cached = join(config.cache, id + '.json');
+    const original = previous && join(previous, id + '.json');
+    const cached = original && existsSync(original) ? original : join(config.cache, id + '.json');
     if (existsSync(cached)) {
       const response = readFileSync(cached, 'utf8');
       mkdirSync(directory, { recursive: true });
