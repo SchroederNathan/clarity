@@ -175,6 +175,37 @@ pcm.fill(0, 39_680, 40_000);
 assert.equal(audioPauses(wav)?.longestPauseMs, 1500);
 pcm.fill(0, 0, 16_000);
 assert.equal(audioPauses(wav)?.pauseCount, 0, 'leading silence is not a pause');
+
+// The reader starts 1.2 seconds after recording starts and stops well
+// before tapping Stop. Only the two quiet edges can be removed from pace.
+const padded = new Uint8Array(44 + 32 * 7610);
+padded.set(buildWavHeader({ channels: 1, sampleRate: 16000, bitsPerSample: 16 }, padded.length - 44));
+const samples = new Int16Array(padded.buffer, 44);
+samples.fill(2000, 16 * 1200, 16 * 2700);
+samples.fill(2000, 16 * 4700, 16 * 5800);
+const spoken = scriptedSpeech(take);
+const delayed = { ...spoken, segments: spoken.segments!.map((s, i) => ({
+  ...s, startTimeMillis: [1200, 2000, 4700][i], endTimeMillis: [2000, 2700, 5800][i],
+})) };
+const timed = practice(take, delayed, padded);
+assert.equal(audioPauses(padded)?.speechSpanMs, 4720, 'preserve quiet consonant margins');
+assert.equal(timed.result.durationMs, 7610, 'full recording length is still available');
+assert.equal(timed.result.paceWpm, 38, 'keep the internal two-second pause in reading pace');
+assert.equal(timed.result.longestPauseMs, 2000);
+assert.equal(timed.result.pauseCount, 1);
+assert.equal(timed.result.spokenWords, 3);
+assert.equal(practice(take, { transcript: 'the', confidence: 1 }, padded).result.paceWpm, 8,
+  'one word is insufficient for a shorter pace interval');
+samples[samples.length - 1] = -80;
+assert.equal(audioPauses(padded)?.speechSpanMs, 6470, 'even the last partial frame can contain speech');
+samples.fill(0);
+samples.fill(2000, 16 * 2000, 16 * 3600);
+assert.equal(audioPauses(padded)?.speechSpanMs, undefined, 'avoid a rate from under two seconds of speech');
+samples.fill(0);
+samples.fill(2000, 16 * 480, 16 * 2400);
+samples.fill(2000, 16 * 4000, 16 * 7200);
+assert.equal(audioPauses(padded)?.speechSpanMs, undefined, 'brief delays do not shorten the measurement');
+
 const partial = structuredClone(response);
 partial.NBest[0].Words.pop();
 const incomplete = await assess(run, wav, take.locale, async () => partial);

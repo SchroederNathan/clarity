@@ -519,7 +519,6 @@ export function usePracticeSession(passage: Passage): PracticeSession {
     const m = machineRef.current!;
     const durationMs = Math.max(1, Math.round(m.accumulatedActiveMs));
     const aligner = m.aligner;
-    const { statuses, paceWpm } = liveProgress(aligner, durationMs);
 
     let audioUri: string | null = null;
     let waveform: number[] | null = null;
@@ -578,6 +577,9 @@ export function usePracticeSession(passage: Passage): PracticeSession {
 
     // Treat interrupted or incomplete recordings as separate segments.
     const pauses = pauseStats(aligner.timeline, m.segmentActiveStartMs, aligner.committedInsertions);
+    const recording = segmentBytes.length === 1 && segmentBytes[0] && m.segmentActiveStartMs.length === 1
+      ? audioPauses(segmentBytes[0]) : undefined;
+    const { statuses, paceWpm } = liveProgress(aligner, durationMs, recording?.speechSpanMs);
 
     const base = {
       tokenized,
@@ -591,8 +593,7 @@ export function usePracticeSession(passage: Passage): PracticeSession {
       durationMs,
       audioUri,
       waveform: waveform ?? waveformFromMeterHistory(m.meterHistory),
-      audioPauses: segmentBytes.length === 1 && segmentBytes[0] && m.segmentActiveStartMs.length === 1
-        ? audioPauses(segmentBytes[0]) : undefined,
+      audioPauses: recording,
       pauseCount: pauses.pauseCount,
       longestPauseMs: pauses.longestPauseMs,
     };

@@ -53,5 +53,27 @@ export function audioPauses(wav: Uint8Array) {
     }
     last = i;
   }
-  if (last >= 0) return { pauseCount, longestPauseMs };
+  if (last < 0) return;
+
+  // For pace, exclude only sustained quiet before and after the read.
+  // Scan inwards at the original sample rate, including any partial final
+  // frame. Even one peak at -54 dBFS can be part of a soft consonant.
+  const samples = f.dataByteLength / 2;
+  const trim = (fromEnd: boolean) => {
+    let quiet = 0;
+    while (quiet < samples) {
+      const index = fromEnd ? samples - 1 - quiet : quiet;
+      if (Math.abs(data.getInt16(index * 2, true)) >= 64) break;
+      quiet++;
+    }
+    // Keep 60 ms of context. Brief delays and internal pauses all count.
+    const ms = Math.round(quiet * 1000 / f.sampleRate);
+    return ms >= 500 ? ms - 60 : 0;
+  };
+  const quietMs = trim(false) + trim(true);
+  const span = Math.round(samples * 1000 / f.sampleRate) - quietMs;
+  return {
+    pauseCount, longestPauseMs,
+    ...(quietMs > 0 && span >= 2000 ? { speechSpanMs: span } : {}),
+  };
 }

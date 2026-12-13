@@ -194,7 +194,12 @@ or out-of-order winners provide no reliable sound name.
   either side of “you know”. These still count as location errors.
 - **Pace** measures spoken reference positions per minute, including
   substitutions and excluding extra words. Audio expectations use the
-  measured speech span. A difference over 8% is flagged.
+  measured speech span. A difference over 8% is flagged. On a continuous
+  recording with clear speech, basic results exclude quiet lead-in and
+  trailing time of at least half a second, keeping a 60 ms margin.
+  All internal pauses count toward pace. A single attempted word, a
+  span under two seconds or a recording split by the pause button keeps
+  the original active duration. Detailed results prefer assessed word timings.
 - **Pauses** count internal gaps of at least 1.5 seconds. Audio expectations
   come from 10 ms energy windows in the WAV. A count mismatch or longest
   gap error over 300 ms is flagged. Noise can affect these estimates.

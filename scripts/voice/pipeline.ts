@@ -37,12 +37,13 @@ export function practice(take: Take | Recording, speech: LiveRecognitionHypothes
   const aligner = new PassageAligner(tokenized);
   aligner.beginSegment(0);
   applyRecognition(aligner, [speech], true, durationMs);
+  const pauses = wav ? audioPauses(wav) : undefined;
   const base: ResultBuildParams = {
     tokenized, durationMs, targetWpm: take.targetWpm,
     timeline: aligner.timeline,
-    ...liveProgress(aligner, durationMs),
+    ...liveProgress(aligner, durationMs, pauses?.speechSpanMs),
     ...pauseStats(aligner.timeline, [0], aligner.committedInsertions),
-    audioPauses: wav ? audioPauses(wav) : undefined,
+    audioPauses: pauses,
     fillerCount: aligner.fillerCount,
     discourseMarkerCount: aligner.discourseMarkerCount,
     insertions: aligner.committedInsertions,

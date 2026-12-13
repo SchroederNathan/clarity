@@ -245,15 +245,17 @@ export function applyRecognition(
 
 /** Count a spoken replacement toward pace, without marking the word correct.
  * Extra material (fillers, repeats) and silent skips don't advance the read. */
-export function liveProgress(aligner: PassageAligner, durationMs: number) {
+export function liveProgress(aligner: PassageAligner, durationMs: number, speechSpanMs?: number) {
   const replacements = aligner.committedInsertions.filter(
     i => i.substitution && !i.filler && !i.discourseMarker,
   ).length;
   const attempted = aligner.matchedCount + replacements;
+  const paceMs = attempted >= 2 && speechSpanMs != null && speechSpanMs >= 2000 && speechSpanMs < durationMs
+    ? speechSpanMs : durationMs;
   return {
     statuses: aligner.refWordStatuses(),
     paceWpm: attempted > 0 && durationMs >= 1_000
-      ? Math.round(attempted / (durationMs / 60_000))
+      ? Math.round(attempted / (paceMs / 60_000))
       : 0,
   };
 }
