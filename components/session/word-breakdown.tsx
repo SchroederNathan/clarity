@@ -55,7 +55,15 @@ function coverage(words: readonly ResultWord[]): { read: number; total: number; 
   return { read, total, clear };
 }
 
-const LEGEND: { status: WordVerdict; label: string }[] = [
+type LegendItem = { status: WordVerdict; label: string };
+
+const BASIC_LEGEND: LegendItem[] = [
+  { status: 'good', label: 'Matched' },
+  { status: 'omitted', label: 'Unmatched' },
+  { status: 'inserted', label: 'Added' },
+];
+
+const LEGEND: LegendItem[] = [
   { status: 'good', label: 'Clear' },
   { status: 'mispronounced', label: 'Unclear' },
   { status: 'omitted', label: 'Skipped' },
@@ -91,13 +99,14 @@ export function WordBreakdown({ words, source, onSelectWord }: WordBreakdownProp
   const tappable = useMemo(() => words.map(hasDetail), [words]);
   const anyTappable = useMemo(() => tappable.some(Boolean), [tappable]);
   const { read, total, clear } = useMemo(() => coverage(words), [words]);
+  const legend = source === 'live' ? BASIC_LEGEND : LEGEND;
 
   // The live fallback has no pronunciation signal at all: its only verdicts are
   // "the recognizer matched this" and "it did not". Presenting that as an
   // articulation judgement is the single most misleading thing this card can do.
   const caption =
     source === 'live'
-      ? 'Pronunciation scoring was unavailable, so this shows which words were recognized, not how clearly they were said.'
+      ? 'Basic feedback compares the transcript with the passage. Recognition can miss a word even when you said it.'
       : anyTappable
         ? 'Tap a highlighted word to hear it and see which sound to work on.'
         : 'Every word came through clearly.';
@@ -109,7 +118,8 @@ export function WordBreakdown({ words, source, onSelectWord }: WordBreakdownProp
       </ThemedText>
       {total > 0 ? (
         <ThemedText variant="footnote" tone="secondary" style={styles.coverage}>
-          {read === total ? `All ${total} words read` : `${read} of ${total} words read`}
+          {read === total ? `All ${total} words` : `${read} of ${total} words`}
+          {source === 'live' ? ' matched' : ' read'}
           {source === 'azure' ? ` · ${clear} clear` : null}
         </ThemedText>
       ) : null}
@@ -118,7 +128,7 @@ export function WordBreakdown({ words, source, onSelectWord }: WordBreakdownProp
       </ThemedText>
 
       <View style={styles.legend}>
-        {LEGEND.map(({ status, label }) => (
+        {legend.map(({ status, label }) => (
           <View key={status} style={styles.legendItem}>
             <View
               style={[
@@ -141,6 +151,7 @@ export function WordBreakdown({ words, source, onSelectWord }: WordBreakdownProp
       <ThemedText variant="body" weight="medium" style={styles.passage}>
         {words.map((w, i) => {
           const isTappable = tappable[i];
+          const label = isTappable ? legend.find(item => item.status === w.status)?.label ?? w.status : null;
           return (
             <Fragment key={i}>
               <Text
@@ -154,9 +165,7 @@ export function WordBreakdown({ words, source, onSelectWord }: WordBreakdownProp
                 }
                 suppressHighlighting={!isTappable}
                 accessibilityRole={isTappable ? 'button' : undefined}
-                accessibilityLabel={
-                  isTappable ? `${w.word}, ${w.status}. Show detail.` : undefined
-                }
+                accessibilityLabel={label ? `${w.word}, ${label}. Show detail.` : undefined}
                 style={{
                   color: colorFor(w.status),
                   textDecorationLine:
