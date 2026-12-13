@@ -1,6 +1,6 @@
 /// <reference types="bun" />
 import { strict as assert } from 'node:assert';
-import { mock, spyOn } from 'bun:test';
+import { mock, spyOn, test } from 'bun:test';
 import { getFunctionName, type FunctionReference } from 'convex/server';
 import { createElement, type ReactNode } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -82,92 +82,94 @@ mock.module('expo-observe', () => ({
 mock.module('expo-router', () => ({ ThemeProvider: childrenOnly, DarkTheme: {}, DefaultTheme: { colors: {} } }));
 mock.module('expo-router/stack', () => ({ Stack }));
 
-const { default: Root } = await import('../app/_layout');
+const { default: Root } = await import('../../app/_layout');
 const { getSettings, setSetting } = await import('@/services/settings');
 let renderer!: ReactTestRenderer;
 const render = () => act(async () => renderer.update(createElement(Root)));
 const splash = () => renderer.root.findByType(SplashOverlay);
 const loading = () => renderer.root.findByType(AccountLoading);
-const timers = spyOn(globalThis, 'setTimeout');
-async function expireWait() {
-  const timer = timers.mock.calls.findLast(([, delay]) => delay === 3000);
-  assert.ok(timer, 'The splash wait must be bounded');
-  await act(async () => { timer[0](); });
+
+test('route every login using that account’s restored settings, even after the splash', async () => {
+  const timers = spyOn(globalThis, 'setTimeout');
+  async function expireWait() {
+    const timer = timers.mock.calls.findLast(([, delay]) => delay === 3000);
+    assert.ok(timer, 'The splash wait must be bounded');
+    await act(async () => { timer[0](); });
+    timers.mockClear();
+  }
+  await act(async () => { renderer = create(createElement(Root)); });
+  assert.equal(splash().props.hold, false);
+  assert.equal(groups.at(-1), '(auth)');
+  await act(async () => splash().props.onDone());
+
+  groups.length = 0;
+  userId = 'returning';
+  await render();
+  authenticated = true;
+  await render();
+  assert.deepEqual(groups, [], 'After login the name page must wait for account settings');
+  assert.equal(loading().props.onSetupOffline, undefined);
+  await expireWait();
+  assert.equal(typeof loading().props.onSetupOffline, 'function');
+  assert.deepEqual(groups, [], 'Slow settings must not silently start setup');
+  settings = completed;
+  await render();
+  assert.deepEqual([...new Set(groups)], ['(tabs)'], 'Only Home rendered for the returning user');
+  assert.equal(getSettings().displayName, 'Avery');
+
+  await act(async () => renderer.unmount());
+  groups.length = 0;
+  loaded = authenticated = false;
+  settings = undefined;
+  await act(async () => { renderer = create(createElement(Root)); });
+  assert.equal(splash().props.hold, false);
+  assert.equal(groups[0], '(tabs)', 'The same account opens Home on the first frame offline');
+  await act(async () => splash().props.onDone());
+
+  loaded = true;
+  userId = null;
+  await render();
+  assert.equal(groups.at(-1), '(auth)');
+  assert.equal(getSettings().onboardingCompletedAt, null);
+  groups.length = 0;
+  userId = 'new';
+  authenticated = true;
+  await render();
+  assert.deepEqual(groups, [], 'A second login must resolve independently');
+  settings = null;
+  await render();
+  assert.equal(groups.at(-1), '(onboarding)', 'An explicit null document starts setup');
+  await act(async () => { setSetting('onboardingCompletedAt', 5678); });
+  assert.equal(groups.at(-1), '(tabs)', 'Finishing locally opens Home immediately');
+
+  groups.length = 0;
+  userId = 'unfinished';
+  settings = undefined;
+  await render();
+  assert.deepEqual(groups, [], 'Switching accounts discards the previous decision');
+  settings = { ...completed, onboardingCompletedAt: null };
+  await render();
+  assert.equal(groups.at(-1), '(onboarding)', 'An unfinished account still sees setup');
+  assert.equal(getSettings().displayName, 'Avery');
+  await act(async () => renderer.unmount());
+
+  // Cold launch with a cached identity, but no local completion and no network.
+  authenticated = loaded = false;
+  settings = undefined;
+  groups.length = 0;
   timers.mockClear();
-}
-await act(async () => { renderer = create(createElement(Root)); });
-assert.equal(splash().props.hold, false);
-assert.equal(groups.at(-1), '(auth)');
-await act(async () => splash().props.onDone());
-
-groups.length = 0;
-userId = 'returning';
-await render();
-authenticated = true;
-await render();
-assert.deepEqual(groups, [], 'After login the name page must wait for account settings');
-assert.equal(loading().props.onSetupOffline, undefined);
-await expireWait();
-assert.equal(typeof loading().props.onSetupOffline, 'function');
-assert.deepEqual(groups, [], 'Slow settings must not silently start setup');
-settings = completed;
-await render();
-assert.deepEqual([...new Set(groups)], ['(tabs)'], 'Only Home rendered for the returning user');
-assert.equal(getSettings().displayName, 'Avery');
-
-await act(async () => renderer.unmount());
-groups.length = 0;
-loaded = authenticated = false;
-settings = undefined;
-await act(async () => { renderer = create(createElement(Root)); });
-assert.equal(splash().props.hold, false);
-assert.equal(groups[0], '(tabs)', 'The same account opens Home on the first frame offline');
-await act(async () => splash().props.onDone());
-
-loaded = true;
-userId = null;
-await render();
-assert.equal(groups.at(-1), '(auth)');
-assert.equal(getSettings().onboardingCompletedAt, null);
-groups.length = 0;
-userId = 'new';
-authenticated = true;
-await render();
-assert.deepEqual(groups, [], 'A second login must resolve independently');
-settings = null;
-await render();
-assert.equal(groups.at(-1), '(onboarding)', 'An explicit null document starts setup');
-await act(async () => { setSetting('onboardingCompletedAt', 5678); });
-assert.equal(groups.at(-1), '(tabs)', 'Finishing locally opens Home immediately');
-
-groups.length = 0;
-userId = 'unfinished';
-settings = undefined;
-await render();
-assert.deepEqual(groups, [], 'Switching accounts discards the previous decision');
-settings = { ...completed, onboardingCompletedAt: null };
-await render();
-assert.equal(groups.at(-1), '(onboarding)', 'An unfinished account still sees setup');
-assert.equal(getSettings().displayName, 'Avery');
-await act(async () => renderer.unmount());
-
-// Cold launch with a cached identity, but no local completion and no network.
-authenticated = loaded = false;
-settings = undefined;
-groups.length = 0;
-timers.mockClear();
-await act(async () => { renderer = create(createElement(Root)); });
-assert.equal(splash().props.hold, true);
-await expireWait();
-assert.equal(splash().props.hold, false);
-await act(async () => splash().props.onDone());
-assert.deepEqual(groups, []);
-await act(async () => loading().props.onSetupOffline());
-assert.equal(groups.at(-1), '(onboarding)', 'Setup is available offline by choice');
-authenticated = loaded = true;
-settings = completed;
-await render();
-assert.equal(groups.at(-1), '(tabs)', 'A late completion still restores Home');
-await act(async () => renderer.unmount());
-timers.mockRestore();
-console.log('Onboarding route transitions passed');
+  await act(async () => { renderer = create(createElement(Root)); });
+  assert.equal(splash().props.hold, true);
+  await expireWait();
+  assert.equal(splash().props.hold, false);
+  await act(async () => splash().props.onDone());
+  assert.deepEqual(groups, []);
+  await act(async () => loading().props.onSetupOffline());
+  assert.equal(groups.at(-1), '(onboarding)', 'Setup is available offline by choice');
+  authenticated = loaded = true;
+  settings = completed;
+  await render();
+  assert.equal(groups.at(-1), '(tabs)', 'A late completion still restores Home');
+  await act(async () => renderer.unmount());
+  timers.mockRestore();
+});
