@@ -465,7 +465,7 @@ section('one changed word between two phrases after a skip');
 {
   function read({
     lead = 'we had', gap = 'in the morning', last = 'carried it|across the garden', heard = 'look',
-    weak = '', pause = false, resumed = false, rerank = false,
+    weak = '', pause = false, resumed = false, rerank = false, attemptConfidence = 0.95,
   } = {}) {
     const passage = lead + ' ' + gap + ' caught the book and carried it across the garden';
     const a = new PassageAligner(tokenizePassage(passage));
@@ -474,7 +474,8 @@ section('one changed word between two phrases after a skip');
       if (pause && i === 1) time += 1500;
       if (resumed && i === 1) a.beginSegment(1);
       const segments = text.split(' ').map(segment => ({
-        segment, startTimeMillis: time, endTimeMillis: time += 280, confidence: segment === weak ? 0.74 : 0.95,
+        segment, startTimeMillis: time, endTimeMillis: time += 280,
+        confidence: segment === weak ? 0.74 : segment === heard ? attemptConfidence : 0.95,
       }));
       a.handleEvent({ ...ev(text, true, time, segments),
         ...(rerank && i === 1 ? { nativeTop: { transcript: 'book and' } } : {}) });
@@ -495,6 +496,34 @@ section('one changed word between two phrases after a skip');
     assertEq(a.forScoring().timeline, s.timeline, 'scoring is repeatable');
     assertEq(a.timeline, live, 'the live cursor keeps its original matches');
   }
+  const uncertain = { gap: 'run to the door', attemptConfidence: 0.44 };
+  for (const heard of ['look', 'fish']) {
+    const a = read({ heard, ...uncertain });
+    const original = a.timeline.slice();
+    const s = a.forScoring();
+    assertEq(s.timeline.map(t => t?.startMsInSegment ?? null),
+      [0, 280, null, null, null, null, 560, 840, null, 1400, 1680, 1960, 2240, 2520, 2800],
+      'two confirmed phrases locate the literal words on either side of an uncertain attempt');
+    assertEq(s.committedInsertions.map(t => [t.norm, t.afterMatchableIndex, t.startMsInSegment,
+      !!t.substitution, t.substitutionMatchableIndex, t.firstChoiceReplacement]),
+      [[heard, 7, 1120, false, undefined, undefined]], 'the weak word stays unassigned at its own time');
+    const progress = liveProgress(s, 5500, undefined, a.assessmentEvidence());
+    assertEq(progress.statuses[8], 'skipped', 'the uncertain word gets no credit in final feedback');
+    assertEq(progress.paceWpm, 120, 'the completed reading counts the attempt once for pace');
+    assertEq(a.forScoring().timeline, s.timeline, 'rechecking the two phrases is repeatable');
+    assertEq(a.timeline, original, 'no change to the cursor’s committed words');
+  }
+  for (const options of [
+    { weak: 'caught' }, { weak: 'the' }, { weak: 'and' }, { weak: 'carried' },
+    { attemptConfidence: 0 }, { attemptConfidence: -1 }, { attemptConfidence: NaN },
+    { pause: true }, { resumed: true }, { rerank: true }, { last: 'carried it|across the forest' },
+  ]) {
+    const a = read({ ...uncertain, ...options });
+    assert(!a.forScoring().timeline[6], 'an uncertain attempt needs both timed phrases to resume after a gap');
+  }
+  const ambiguous = read({ attemptConfidence: 0.44 });
+  assertEq(ambiguous.forScoring().timeline[3], ambiguous.timeline[3],
+    'keep the earlier “the” when the uncertain word alone would distinguish the two gaps');
   for (const options of [
     { weak: 'caught' }, { weak: 'look' }, { weak: 'the' }, { pause: true }, { resumed: true },
     { rerank: true }, { lead: 'we caught the ball' }, { gap: 'before we had' }, { gap: 'saw the look' },

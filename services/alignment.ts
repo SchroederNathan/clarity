@@ -1567,13 +1567,16 @@ export class PassageAligner {
     if (start < 2 || words[start - 1] === this.refForms[end - 1]) return null;
     const at = words.findIndex((w, i) => i >= start && w !== this.refForms[i + gap]);
     const index = at + gap;
-    // If the first difference could itself be the changed word and
-    // the skip could come later, neither interpretation is unique.
     if (at < start + 2 || at + 2 >= words.length || this.timeline[index] ||
-        words.slice(start + 1, at + 1).every((w, k) => w === this.refForms[start + 1 + k]) ||
         words[at] === words[at - 1] || words[at] === words[at + 1]) return null;
     const spoken = tokens[at];
-    if (spoken.confidence == null || !(spoken.confidence >= 0.75 && spoken.confidence <= 1)) return null;
+    if (spoken.confidence == null || !(spoken.confidence > 0 && spoken.confidence <= 1)) return null;
+    const uncertain = spoken.confidence < 0.75;
+    // If the first difference could itself be the changed word and
+    // the skip could come later, neither interpretation is unique. An
+    // uncertain word cannot resolve that ambiguity on its own.
+    const context = words.slice(start + 1, uncertain ? at : at + 1);
+    if (context.every((w, k) => w === this.refForms[start + 1 + k])) return null;
     const attempt = this.committedInsertions.find(t => t.startMsInSegment === spoken.startMs &&
       t.endMsInSegment === spoken.endMs && t.norm === spoken.norm);
     if (!attempt) return null;
@@ -1582,6 +1585,10 @@ export class PassageAligner {
     if (!confirmed.has(end) || !confirmed.has(end + 1) ||
         ![...confirmed].some(i => i > index && confirmed.has(i + 1) &&
           (this.refForms[i].length >= 4 || this.refForms[i + 1].length >= 4))) return null;
+    // Two independently timed phrases can locate the surrounding words
+    // without identifying the sound between them. Leave it unassigned.
+    if (uncertain && (attempt.substitution ||
+        ![index - 2, index - 1, index + 1, index + 2].every(i => confirmed.has(i)))) return null;
     const positions = new Map<number, number>();
     for (const [i, t] of tokens.entries()) {
       if (i === at) continue;
@@ -1605,18 +1612,21 @@ export class PassageAligner {
     const hit = joined.timeline[index];
     if (!hit) {
       const [replacement] = joined.committedInsertions;
-      return replacement?.substitutionMatchableIndex === index && replacement.startMsInSegment === spoken.startMs &&
-        replacement.endMsInSegment === spoken.endMs ? joined : null;
-    }
-    if (hit.matchKind !== 'fuzzy' || hit.startMsInSegment !== spoken.startMs ||
+      if (replacement?.substitutionMatchableIndex !== index || replacement.startMsInSegment !== spoken.startMs ||
+          replacement.endMsInSegment !== spoken.endMs) return null;
+      if (!uncertain) return joined;
+    } else if (hit.matchKind !== 'fuzzy' || hit.startMsInSegment !== spoken.startMs ||
         hit.endMsInSegment !== spoken.endMs || joined.committedInsertions.length) return null;
     const recovered = joined.copyForScoring();
-    recovered.timeline[index] = null;
-    recovered.committed[index] = 'skipped';
-    recovered.committedMatched--;
-    recovered.committedInsertions.push({
-      ...attempt, afterMatchableIndex: index - 1, substitution: true, substitutionMatchableIndex: index,
-      firstChoiceReplacement: true, alternatives: hit.alternatives,
+    if (hit) {
+      recovered.timeline[index] = null;
+      recovered.committed[index] = 'skipped';
+      recovered.committedMatched--;
+    }
+    const extra = { ...attempt, afterMatchableIndex: index - 1 };
+    recovered.committedInsertions.push(uncertain ? extra : {
+      ...extra, substitution: true, substitutionMatchableIndex: index,
+      firstChoiceReplacement: true, alternatives: hit?.alternatives,
     });
     return recovered;
   }
