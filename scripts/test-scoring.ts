@@ -6,7 +6,7 @@
 
 import { tokenizePassage } from '@/lib/passage-text';
 import { PassageAligner } from '@/services/alignment';
-import { summarizeWords } from '@/services/coach-stats';
+import { buildSpeechCoachStats, summarizeWords } from '@/services/coach-stats';
 import { focusPhoneme } from '@/types/session';
 import { applyRecognition, type LiveRecognitionHypothesis } from '@/services/live-recognition';
 import {
@@ -607,6 +607,13 @@ section('detailed scoring cross-checks recognition and sound evidence');
   assertEq(focusPhoneme(check('sheep', assessed))?.phoneme, 'ɪ', 'the disputed vowel takes priority over a lower final /p/ score');
   assertEq(focusPhoneme(check('sheep', assessed))?.heard?.[0].phoneme, 'i', 'name only the corroborated alternative');
   assertEq(focusPhoneme(check('ship', assessed)), null, 'a passing word does not receive a specific correction');
+  const coached = result('Say sheep again', [assessed], ship);
+  assertEq(buildSpeechCoachStats(coached).weakSounds, [{ word: 'ship', phoneme: 'ɪ', heard: 'i', score: 67 }],
+    'coaching focuses on the same vowel and preserves its score');
+  assertEq(buildSpeechCoachStats({ ...coached, source: 'live' }).weakSounds, undefined,
+    'basic feedback has no sound claims even if given word details');
+  assertEq(buildSpeechCoachStats(result('Say ship again', [assessed], ship)).weakSounds, undefined,
+    'an accepted word cannot become a sound correction through coaching');
   const unclear = { ...assessed, ErrorType: 'Mispronunciation', AccuracyScore: 35 };
   assertEq(focusPhoneme(check('ship', unclear))?.phoneme, 'p', 'ordinary provider flag with one weak sound');
   assertEq(focusPhoneme(check('ship', { ...unclear, Phonemes: [
@@ -749,6 +756,8 @@ section('detailed scoring cross-checks recognition and sound evidence');
   const reduced = result('Say energy again', [rhotic], energy, 0.98).words[1];
   assertEq(reduced.status, 'good', 'a reduced rhotic vowel in a multisyllabic word');
   assertEq(focusPhoneme(reduced), null, 'retain the raw scores without contradicting the cleared verdict');
+  assertEq(buildSpeechCoachStats({ ...coached, words: [reduced] }).weakSounds, undefined,
+    'a cleared reduction stays clear in the coach request');
   assertEq(reduced.phonemes?.[2].heard?.[0].phoneme, 'ɚ', 'keep the measured vowel');
   assertEq(reduced.score, 40, 'the numeric rating is unchanged');
   assertEq(result('Say energy again', [rhotic], energy, 0.6).words[1].status, 'mispronounced',

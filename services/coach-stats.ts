@@ -1,7 +1,7 @@
 /** Shared by history, coaching requests and the offline voice evaluation. */
 import { normalizeToken } from '@/lib/passage-text';
 import type { SpeechCoachStats } from '@/types/ai-coaching';
-import { PHONEME_WEAK_MAX, type ResultWord, type SessionResult } from '@/types/session';
+import { focusPhoneme, type ResultWord, type SessionResult } from '@/types/session';
 
 const MAX_CHALLENGING_WORDS = 5;
 
@@ -53,7 +53,7 @@ const MAX_TRANSCRIPT_EXCERPT = 1_200;
 const MAX_WEAK_SOUNDS = 6;
 
 /**
- * The worst-scoring sounds across the session, worst first.
+ * Use the same sound as the detail sheet for each flagged word.
  *
  * Grouped by (word, phoneme) so a sound the reader misses repeatedly is reported
  * once, at its lowest score, instead of crowding out every other finding.
@@ -62,20 +62,18 @@ function weakestSounds(words: readonly ResultWord[]): SpeechCoachStats['weakSoun
   const worst = new Map<string, NonNullable<SpeechCoachStats['weakSounds']>[number]>();
 
   for (const word of words) {
-    if (!word.phonemes) continue;
-    for (const phoneme of word.phonemes) {
-      if (phoneme.score == null || phoneme.score >= PHONEME_WEAK_MAX) continue;
-      const heard = phoneme.heard?.[0]?.phoneme;
-      const key = `${word.word.toLowerCase()}|${phoneme.phoneme}`;
-      const existing = worst.get(key);
-      if (existing && existing.score <= phoneme.score) continue;
-      worst.set(key, {
-        word: word.word,
-        phoneme: phoneme.phoneme,
-        ...(heard != null && heard !== phoneme.phoneme ? { heard } : {}),
-        score: Math.round(phoneme.score),
-      });
-    }
+    const phoneme = focusPhoneme(word);
+    if (phoneme?.score == null) continue;
+    const heard = phoneme.heard?.[0]?.phoneme;
+    const key = `${word.word.toLowerCase()}|${phoneme.phoneme}`;
+    const existing = worst.get(key);
+    if (existing && existing.score <= phoneme.score) continue;
+    worst.set(key, {
+      word: word.word,
+      phoneme: phoneme.phoneme,
+      ...(heard != null && heard !== phoneme.phoneme ? { heard } : {}),
+      score: Math.round(phoneme.score),
+    });
   }
 
   if (worst.size === 0) return undefined;
@@ -106,7 +104,7 @@ export function buildSpeechCoachStats(result: SessionResult): SpeechCoachStats {
     mode === 'freestyle' && result.transcript
       ? result.transcript.slice(0, MAX_TRANSCRIPT_EXCERPT)
       : undefined;
-  const weakSounds = weakestSounds(result.words);
+  const weakSounds = result.source === 'azure' ? weakestSounds(result.words) : undefined;
   const prosody = prosodyFlags(result.words);
 
   return {

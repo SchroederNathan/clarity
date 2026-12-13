@@ -246,7 +246,6 @@ function AssessmentReportCard({
       item.data.words.filter(
         (word) =>
           word.status !== 'good' ||
-          (word.phonemes?.some((p) => p.score != null && p.score < PHONEME_WEAK_MAX) ?? false) ||
           word.prosody?.unexpectedBreak ||
           word.prosody?.missingBreak ||
           word.prosody?.monotone,
