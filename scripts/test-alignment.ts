@@ -587,5 +587,29 @@ section('hesitations need evidence of extra speech');
   assertEq(read('Visit the library', 'visit ah the library').fillerCount, 1, 'extra hesitation still counts');
 }
 
+section('minimal pairs preserve the contrast between nearby words');
+{
+  const read = (reference: string, transcript: string, confidence?: number, final = true) => {
+    const a = new PassageAligner(tokenizePassage(reference));
+    a.handleEvent(ev(transcript, final, 2000, transcript.split(' ').map((segment, i) => ({
+      segment, startTimeMillis: i * 300, endTimeMillis: (i + 1) * 300, confidence,
+    }))));
+    return a;
+  };
+  const repeated = read('Coat and goat.', 'coat and coat', 0.95);
+  assertEq(repeated.refWordStatuses(), ['matched', 'matched', 'skipped'], 'repeating the first word');
+  assertEq(repeated.committedInsertions[0]?.substitutionMatchableIndex, 2, 'replacement stays anchored');
+  assert(repeated.isComplete, 'attempted final word advances the read');
+  assertEq(read('Coat or goat.', 'goat or coat', 0.95).matchedCount, 1, 'swapping both words');
+  assertEq(read('Coat and goat.', 'coat and goat', 0.95).matchedCount, 3, 'accurate pair');
+  for (const confidence of [undefined, -1, 0, 0.4]) {
+    assertEq(read('Coat and goat.', 'coat and coat', confidence).matchedCount, 3,
+      'insufficient evidence to override ordinary alignment');
+  }
+  assertEq(read('Coat and goat.', 'goat and goat', 0.95, false).matchedCount, 3, 'wait for a final');
+  assertEq(read('I saw a coat and goat.', 'i saw a coat and coat', 0.95).matchedCount, 6,
+    'the strict contrast rule is limited to standalone pairs');
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

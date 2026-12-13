@@ -23,7 +23,7 @@
 // final-committed insertions only (words that did NOT match the reference —
 // "so" spoken where the passage says "so" is never a filler).
 import { DISCOURSE_MARKERS, FILLER_BIGRAMS, FILLER_UNIGRAMS } from '@/lib/fillers';
-import { normalizeToken, type TokenizedPassage } from '@/lib/passage-text';
+import { normalizeToken, sentenceAt, type TokenizedPassage } from '@/lib/passage-text';
 import { PAUSE_MIN_MS } from '@/lib/score';
 
 /** Kept as a public compatibility constant for the self-tests and callers. */
@@ -313,6 +313,25 @@ function nonExactCost(
   }
 
   return { cost: SUBSTITUTION_COST, kind: null };
+}
+
+// In a standalone "X and Y" exercise the words are deliberately close.
+// Don't let spelling similarity turn a confident "coat and coat" into
+// credit for "coat and goat". Require both sides of the spoken pair and
+// the connector, since the recognizer can also repeat a word in error.
+function heardOtherMember(
+  passage: TokenizedPassage, display: number, spoken: string[], at: number, confidence?: number,
+): boolean {
+  if (confidence == null || !(confidence >= 0.75 && confidence <= 1)) return false;
+  const { start, end } = sentenceAt(passage, display);
+  if (end - start !== 3 || display === start + 1) return false;
+  const connector = passage.norms[start + 1];
+  if (connector !== 'and' && connector !== 'or') return false;
+  const direction = display === start ? 1 : -1;
+  const other = passage.norms[display + direction * 2];
+  const partner = spoken[at + direction * 2];
+  return spoken[at] === other && spoken[at + direction] === connector &&
+    (partner === other || partner === passage.norms[display]);
 }
 
 /**
@@ -614,6 +633,13 @@ export class PassageAligner {
 
     for (const entry of steps) {
       const absoluteRef = this.anchorRef + entry.refIndex;
+      // Preserve the alignment and frontier. Only the credit for this
+      // attempt changes, even at the very end of the recording.
+      if (isFinal && entry.step.kind === 'match' && entry.step.matchKind === 'fuzzy' &&
+          heardOtherMember(this.tokenized, this.refDisplay[absoluteRef], spoken, entry.tokenIndex,
+            pendingTokens[entry.tokenIndex].confidence)) {
+        entry.step = { kind: 'substitute' };
+      }
       switch (entry.step.kind) {
         case 'match': {
           const first = pendingTokens[entry.tokenIndex];

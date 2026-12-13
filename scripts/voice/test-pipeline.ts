@@ -38,9 +38,12 @@ const emma = generateTake(speakers[3], 1337, 1);
 assert.equal(practice(emma, scriptedSpeech(emma)).result.longestPauseMs, 2188);
 
 const james = generateTake(speakers[2], 42, 38);
-const replacements = practice(james, scriptedSpeech(james)).result;
+const { result: replacements, base: paired } = practice(james, scriptedSpeech(james));
 assert.equal(replacements.paceWpm, 124, 'spoken substitutions contribute to pace');
-assert.equal(replacements.spokenWords, 33, 'substitutions do not inflate matched word count');
+assert.deepEqual(paired.insertions.map(i => [i.substitutionMatchableIndex, i.norm]), [
+  [6, 'first'], [9, 'sink'], [12, 'sank'], [15, 'pass'],
+], 'all four substituted words stay anchored, including first for thirst');
+assert.equal(replacements.spokenWords, 32, 'four substitutions in 36 words');
 
 const alex = generateTake(speakers[0], 1337, 1);
 const script = scriptedSpeech(alex);
