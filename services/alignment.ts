@@ -1699,7 +1699,7 @@ export class PassageAligner {
   // the next word arrived later. Require a unique, literal phrase in
   // both readings at the original timestamps. A third word can locate
   // an otherwise ambiguous short pair, as in "before you go".
-  private confirmedWords(tokens: TimedToken[]): Set<number> {
+  private confirmedWords(tokens: TimedToken[], strongPairsOnly = false): Set<number> {
     const confirmed = new Set<number>();
     const heard = tokens.map(spokenToken);
     const literal = (i: number, j: number) => {
@@ -1708,7 +1708,7 @@ export class PassageAligner {
         hit?.matchKind === 'exact' && !hit.alternativeOnly && hit.heardNorm === t.norm &&
         hit.startMsInSegment === t.startMs && hit.endMsInSegment === t.endMs;
     };
-    for (const width of [2, 3]) {
+    for (const width of strongPairsOnly ? [2] : [2, 3]) {
       const written = uniquePhrases(this.refForms, width);
       for (const [key, i] of uniquePhrases(heard, width)) {
         const j = written.get(key);
@@ -1720,6 +1720,7 @@ export class PassageAligner {
             this.refForms[j - 1] === words[0] || this.refForms[j + width] === last ||
             words.some((w, k) => !/^[a-z']+$/.test(w) || !literal(i + k, j + k))) continue;
         const strong = words.map((_, k) => tokens[i + k].confidence! >= 0.75);
+        if (strongPairsOnly && !strong.every(Boolean)) continue;
         if (width === 3 && strong.filter(Boolean).length < 2) continue;
         for (let k = 0; k < width; k++) {
           // Only a short connector can borrow support from both sides.
@@ -1729,6 +1730,30 @@ export class PassageAligner {
       }
     }
     return confirmed;
+  }
+
+  // A missed opening can leave every short final looking like an aside.
+  // With no live anchor, require two disjoint, unique first-choice pairs
+  // in the completed alignment. Leave any fuzzy word between them out.
+  private recoverStart(joined: PassageAligner, tokens: TimedToken[]): PassageAligner {
+    const extras = this.committedInsertions;
+    if (joined.matchedCount < 4 || extras.length !== tokens.length ||
+        extras.some(t => t.substitution || t.filler || t.discourseMarker || t.alternativeOnly) ||
+        tokens.some((t, i) => i && t.startMs - tokens[i - 1].endMs >= PAUSE_MIN_MS)) return this;
+    const confirmed = joined.confirmedWords(tokens, true);
+    if (confirmed.size < 4) return this;
+    const positions = new Map(Array.from(confirmed, i => [joined.timeline[i]!.startMsInSegment, i]));
+    const moves = new Map<CommittedInsertion, number>();
+    let last = -1;
+    for (const extra of extras) {
+      const i = positions.get(extra.startMsInSegment);
+      if (i == null) continue;
+      const word = joined.timeline[i]!;
+      if (i <= last || extra.norm !== word.heardNorm || extra.endMsInSegment !== word.endMsInSegment) return this;
+      moves.set(extra, i);
+      last = i;
+    }
+    return moves.size === confirmed.size ? this.moveWords(moves, last) : this;
   }
 
   /**
@@ -1885,7 +1910,9 @@ export class PassageAligner {
         })) return joined;
     if (requireEnd) return this;
     if ((stranded || boundaryHesitation) && this.recoversPhrase(joined, boundaryHesitation)) return joined;
-    if (stranded && !extra && !contrasts?.size) return this.recoverLiteralPhrases(tokens);
+    if (stranded && !extra && !contrasts?.size) {
+      return this.matchedCount ? this.recoverLiteralPhrases(tokens) : this.recoverStart(joined, tokens);
+    }
     if (contrasts?.size) {
       // Keep every unrelated match and previously localized replacement.
       const prior = new Map(this.committedInsertions.map(i => [i.substitutionMatchableIndex, i.norm]));

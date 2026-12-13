@@ -512,6 +512,51 @@ section('a short ending after a long skip');
   }
 }
 
+section('locate speech when short final updates never reached the first anchor');
+{
+  const passage = 'The small team met just after six. Write down goats before you say goodbye.';
+  function read(options: {
+    reference?: string; speech?: string; weak?: string; pause?: boolean; resume?: boolean;
+    rerank?: boolean; cumulative?: boolean; pending?: boolean;
+  } = {}) {
+    const live = new PassageAligner(tokenizePassage(options.reference ?? passage));
+    let clock = 0;
+    const segments = (options.speech ?? 'write down coats before you say').split(' ').map(segment => {
+      if (options.pause && segment === 'before') clock += 1500;
+      return { segment, startTimeMillis: clock, endTimeMillis: clock += 300,
+        confidence: segment === options.weak ? 0.749 : 0.75 };
+    });
+    for (const [i, part] of segments.entries()) {
+      if (options.resume && i === 3) live.beginSegment(1);
+      const words = options.cumulative ? segments.slice(0, i + 1) : [part];
+      live.handleEvent({
+        ...ev(words.map(w => w.segment).join(' '), true, part.endTimeMillis, words),
+        ...(options.rerank && !i ? { nativeTop: { transcript: 'ride' } } : {}),
+      });
+    }
+    if (options.pending) live.handleEvent(ev('goodbye', false, clock + 300));
+    return live;
+  }
+  for (const cumulative of [false, true]) {
+    const live = read({ cumulative });
+    const scored = live.forScoring();
+    assertEq(live.matchedCount, 0, 'the live cursor never acquired a position');
+    assertEq(scored.timeline.flatMap(t => t ? [[t.matchableIndex, t.startMsInSegment]] : []),
+      [[7, 0], [8, 300], [10, 900], [11, 1200]], 'only two independent timed pairs restore the reading');
+    assertEq(scored.committedInsertions.map(t => [t.norm, t.afterMatchableIndex]), [['coats', 8], ['say', 11]],
+      'keep the disputed word and a lone ending out of the two pairs');
+    assertEq(scored.refWordStatuses().slice(0, 7), Array(7).fill('skipped'), 'no credit for the unread opening');
+    assertEq(scored.refWordStatuses()[9], 'skipped', 'a fuzzy swap between the pairs earns no credit');
+    assertEq(live.committedInsertions.length, 6, 'scoring never rewrites the live events');
+    assertEq(live.forScoring().timeline, scored.timeline, 'the correction can be replayed');
+  }
+  for (const live of [
+    read({ weak: 'you' }), read({ pause: true }), read({ resume: true }),
+    read({ pending: true }), read({ rerank: true }), read({ reference: passage + ' Write down.' }),
+    read({ speech: 'write down coats before' }), read({ speech: 'write down coats before you say um' }),
+  ]) assert(live.forScoring() === live, 'one reliable pair or an interrupted reading cannot establish a position');
+}
+
 section('recover first-choice phrases after a dropout without replacing other final decisions');
 {
   const reference = 'Every morning we walk to the office and meet our friends there.';
