@@ -139,3 +139,40 @@ export function generateTake(speaker: Speaker, seed: number, session: number): T
     ...(id === 'sophia' ? { noiseDb: int(-45, -28) } : {}),
   };
 }
+
+// Vary place, manner, voicing and vowel quality across all ten voices. Use
+// real words with neutral carrier phrases so either half makes sense. These
+// are word substitutions, never ground truth about an individual phoneme.
+const contrasts = [
+  ['ship', 'sheep'], ['back', 'bag'], ['light', 'right'], ['thin', 'sin'],
+  ['coat', 'goat'], ['cap', 'cab'], ['fan', 'van'], ['chest', 'jest'],
+  ['seat', 'sheet'], ['lock', 'rock'], ['bet', 'bat'], ['west', 'vest'],
+  ['sip', 'zip'], ['rice', 'rise'], ['berry', 'very'], ['hill', 'heel'],
+];
+
+export function generateContrast(speaker: Speaker, seed: number, session: number): Take {
+  const { id, voice, locale, rate } = speaker;
+  const random = randomFor('contrast/' + id, seed, Math.ceil(session / 2));
+  const wpm = Math.round(rate[0] + random() * (rate[1] - rate[0]));
+  const pool = [...contrasts];
+  const tokens: Take['tokens'] = [];
+  const words: string[] = [];
+  let clock = 0;
+  for (const text of 'I heard the word *. Next came * and then *. Please write down * before you say * again.'.split(' ')) {
+    let word = text;
+    let spoken = text;
+    if (text.startsWith('*')) {
+      const [pair] = pool.splice(Math.floor(random() * pool.length), 1);
+      const side = random() < 0.5 ? 0 : 1;
+      word = text.replace('*', pair[side]);
+      spoken = session % 2 ? word : text.replace('*', pair[1 - side]);
+    }
+    const startMs = clock;
+    clock += Math.round((60_000 / wpm) * (0.8 + random() * 0.4));
+    tokens.push({ text: spoken, kind: word === spoken ? 'word' : 'substitution',
+      index: words.length, pauseBeforeMs: 0, startMs, endMs: clock });
+    words.push(word);
+  }
+  return { speaker: id, seed, session, voice, locale, wpm, targetWpm: 140,
+    passageId: 'drill-contrast', reference: words.join(' '), tokens, omitted: [] };
+}

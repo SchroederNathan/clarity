@@ -10,7 +10,7 @@ import { loadCorpus, type Recording } from './voice/corpus';
 import { assess, judge, practice, recognitionEdits, scriptedSpeech } from './voice/pipeline';
 import { measureAudio, renderTake } from './voice/render';
 import { historyRecord, summarize, type Finding } from './voice/report';
-import { generateTake, speakers, type Take } from './voice/speakers';
+import { generateContrast, generateTake, speakers, type Take } from './voice/speakers';
 
 const root = 'output/voice-eval';
 const { values } = parseArgs({
@@ -20,6 +20,7 @@ const { values } = parseArgs({
     session: { type: 'string' }, audio: { type: 'boolean' }, azure: { type: 'boolean' },
     corpus: { type: 'string' }, replay: { type: 'string' }, strict: { type: 'boolean' }, help: { type: 'boolean' },
     reassess: { type: 'string' }, 'max-requests': { type: 'string' },
+    contrasts: { type: 'boolean' },
   },
 });
 if (values.help) {
@@ -30,6 +31,7 @@ bun run eval:voice --reassess <synthetic audio directory> --azure --max-requests
 
 Default: fresh seed, five transcript sessions per speaker.
 --audio   Synthesize WAVs and run local macOS recognition.
+--contrasts  Pair each voice's clean read with five similar-sounding word swaps.
 --corpus  Run local recognition on labeled human WAV recordings.
 --azure   Also submit synthesized speech to Azure (billable, requires --audio).
 --reassess  Reuse saved synthetic WAVs, recognition and matching assessments in a new run.
@@ -101,8 +103,9 @@ function loadSaved(path: string, reassess: boolean) {
   if (reassess) {
     const { take } = input;
     const profile = speakers.find(s => s.id === take.speaker);
+    const generate = take.passageId === 'drill-contrast' ? generateContrast : generateTake;
     if (!wav || 'recording' in take || !profile || !Number.isSafeInteger(take.seed) ||
-        !Number.isSafeInteger(take.session) || !isDeepStrictEqual(take, generateTake(profile, take.seed, take.session))) {
+        !Number.isSafeInteger(take.session) || !isDeepStrictEqual(take, generate(profile, take.seed, take.session))) {
       throw new Error('Reassessment requires saved synthetic audio from the current generator');
     }
     input.azure = true;
@@ -123,16 +126,18 @@ function plan() {
   if (values.sessions !== undefined && values.session !== undefined) throw new Error('Use either --session or --sessions');
   const seed = values.seed === undefined ? randomInt(2 ** 32) : number(values.seed, 0, 2 ** 32 - 1);
   const first = number(values.session ?? '1');
-  const count = values.session !== undefined ? 1 : number(values.sessions ?? '5');
+  const count = values.session !== undefined ? 1 : number(values.sessions ?? (values.contrasts ? '2' : '5'));
   const profiles = speakers.filter(s => values.speaker === undefined || s.id === values.speaker);
   if (!profiles.length) throw new Error('Unknown speaker. Use --help to list profiles.');
   const engine = values.azure ? 'azure' : values.audio ? 'apple' : 'scripted';
+  const generator = values.contrasts ? generateContrast : generateTake;
   function* generate() {
     for (const profile of profiles) {
-      for (let i = first; i < first + count; i++) yield { take: generateTake(profile, seed, i) };
+      for (let i = first; i < first + count; i++) yield { take: generator(profile, seed, i) };
     }
   }
-  return { name: engine + '-' + seed, size: profiles.length * count, audio: values.audio, cases: generate() };
+  const name = engine + (values.contrasts ? '-contrasts-' : '-') + seed;
+  return { name, size: profiles.length * count, audio: values.audio, cases: generate() };
 }
 
 async function main() {

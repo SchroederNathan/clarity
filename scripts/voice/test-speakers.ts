@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
 import { tokenizePassage } from '@/lib/passage-text';
-import { generateTake, speakers } from './speakers';
+import { generateContrast, generateTake, speakers } from './speakers';
 
 assert.equal(new Set(speakers.map((speaker) => speaker.id)).size, 10);
 for (const speaker of speakers) {
@@ -65,3 +65,19 @@ for (const speaker of speakers) {
   if (id === 'maya') assert(early > late, 'warming up');
 }
 console.log('Voice profiles passed (10 speakers, 1,000 seeded takes).');
+
+for (const speaker of speakers) {
+  const clean = generateContrast(speaker, 42, 1);
+  const altered = generateContrast(speaker, 42, 2);
+  assert.equal(clean.reference, altered.reference);
+  assert.equal(clean.wpm, altered.wpm);
+  assert.notEqual(generateContrast(speaker, 43, 1).reference, clean.reference);
+  assert.deepEqual(generateContrast(speaker, 42, 2), altered);
+  assert.equal(clean.tokens.map(t => t.text).join(' '), clean.reference);
+  assert.equal(altered.tokens.filter(t => t.kind === 'substitution').length, 5);
+  for (const token of altered.tokens) {
+    const original = clean.tokens[token.index];
+    assert.equal(token.text !== original.text, token.kind === 'substitution');
+    assert.equal(token.startMs, original.startMs);
+  }
+}
