@@ -151,6 +151,11 @@ type Token = {
 
 type TimedToken = Token & { startMs: number; endMs: number; reranked: boolean };
 
+function sameMatch(prior: WordCommit, hit: WordCommit | null) {
+  return hit != null && hit.heardNorm === prior.heardNorm && hit.matchKind === prior.matchKind &&
+    hit.startMsInSegment === prior.startMsInSegment && hit.endMsInSegment === prior.endMsInSegment;
+}
+
 // A recognizer can time only part of a transcript. Never reassemble that
 // subset as a complete reading or mix tokens from overlapping clocks.
 function appendFinal(
@@ -1473,8 +1478,7 @@ export class PassageAligner {
     for (const [i, prior] of this.timeline.entries()) {
       const hit = joined.timeline[i];
       if (prior) {
-        if (hit?.heardNorm !== prior.heardNorm || hit?.matchKind !== prior.matchKind ||
-            hit?.startMsInSegment !== prior.startMsInSegment || hit?.endMsInSegment !== prior.endMsInSegment) return false;
+        if (!sameMatch(prior, hit)) return false;
       } else if (hit) {
         const word = available.get(hit.startMsInSegment);
         if (!word || hit.matchKind !== 'exact' || spokenToken(word) !== this.refForms[i] ||
@@ -1488,6 +1492,45 @@ export class PassageAligner {
       s.norm === t.norm && s.substitutionMatchableIndex === t.substitutionMatchableIndex &&
       s.filler === t.filler && s.startMsInSegment === t.startMsInSegment &&
       (!t.alternativeOnly || (s.alternativeOnly && s.afterMatchableIndex === t.afterMatchableIndex))));
+  }
+
+  // A short final can put “at” inside a skip before we hear the rest
+  // of “time at which”. Look for two independent pairs in the ordinary
+  // whole reading, starting immediately after that gap.
+  private rejoinsAfterGap(joined: PassageAligner, tokens: TimedToken[]): boolean {
+    if (this.cumulativeFinal || joined.matchedCount < this.matchedCount + 2 ||
+        this.fillerCount || this.discourseMarkerCount || joined.fillerCount || joined.discourseMarkerCount ||
+        tokens.some((t, i) => i && t.startMs - tokens[i - 1].endMs >= PAUSE_MIN_MS)) return false;
+    const end = joined.timeline.findIndex((hit, i) => hit && !this.timeline[i]);
+    if (end < 4) return false;
+    let start = end;
+    while (start && !joined.timeline[start - 1]) start--;
+    if (start < 2 || end - start < 2 || end - start > ALIGNMENT_LOOKAHEAD ||
+        !this.timeline.slice(start, end).some(Boolean) ||
+        this.refForms[start - 1] === this.refForms[end - 1] || this.refForms[start] === this.refForms[end]) return false;
+    const before = joined.timeline[start - 1]!;
+    const first = tokens.findIndex(t => t.startMs === joined.timeline[end]!.startMsInSegment);
+    if (before.matchKind !== 'exact' || joined.timeline[start - 2]?.matchKind !== 'exact' ||
+        first < 2 || tokens[first - 1].endMs !== before.endMsInSegment) return false;
+    const anchors = joined.confirmedWords(tokens, true);
+    if (!anchors.has(end) || !anchors.has(end + 1) ||
+        ![...anchors].some(i => i >= end + 2 && anchors.has(i + 1))) return false;
+
+    // Every displaced word must belong to a confirmed pair at its own
+    // time. Require literal new matches and preserve all unrelated ones.
+    for (const [i, prior] of this.timeline.entries()) {
+      const hit = joined.timeline[i];
+      if (prior && i >= start && i < end) {
+        if (!joined.timeline.some((t, j) => j >= end && anchors.has(j) &&
+            t?.startMsInSegment === prior.startMsInSegment && t?.endMsInSegment === prior.endMsInSegment)) return false;
+      } else if (prior) {
+        if (!sameMatch(prior, hit)) return false;
+      } else if (hit && (hit.matchKind !== 'exact' || !tokens.some(t => t.startMs === hit.startMsInSegment &&
+          t.endMs === hit.endMsInSegment && spokenToken(t) === this.refForms[i]))) return false;
+    }
+    return joined.committedInsertions.every(t => this.committedInsertions.some(u =>
+      u.norm === t.norm && u.startMsInSegment === t.startMsInSegment && u.endMsInSegment === t.endMsInSegment &&
+      (u.substitutionMatchableIndex === t.substitutionMatchableIndex || u.afterMatchableIndex >= start - 1)));
   }
 
   // A short final update can match the first word after a skip to an
@@ -1939,6 +1982,7 @@ export class PassageAligner {
     if (requireEnd) return this;
     if ((stranded || boundaryHesitation) && this.recoversPhrase(joined, boundaryHesitation)) return joined;
     if (stranded && !extra && !contrasts?.size) {
+      if (gapStart == null && this.rejoinsAfterGap(joined, tokens)) return joined;
       return this.matchedCount ? this.recoverLiteralPhrases(tokens) : this.recoverStart(joined, tokens);
     }
     if (contrasts?.size) {

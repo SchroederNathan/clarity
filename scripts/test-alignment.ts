@@ -420,6 +420,47 @@ section('the first words after a skip can look like replacements until the next 
   }
 }
 
+section('locate a displaced word after a skip without clearing a separate mistake');
+{
+  function read({
+    start = 'we checked', gap = 'at the end of the day', weak = '', pause = false, resumed = false,
+    rerank = false, replacement = 'fruit', last = 'or medicine was taken',
+  } = {}) {
+    const a = new PassageAligner(tokenizePassage(start + ' ' + gap + ' time at which food or medicine was taken'));
+    let time = 0;
+    for (const [i, text] of [start, 'time at which', replacement, last].entries()) {
+      if (i === 1 && pause) time += 1500;
+      if (i === 1 && resumed) a.beginSegment(1);
+      const segments = text.split(' ').map(segment => ({
+        segment, startTimeMillis: time, endTimeMillis: time += 300, confidence: segment === weak ? 0.749 : 0.75,
+      }));
+      a.handleEvent({ ...ev(text, true, time, segments),
+        ...(rerank && i === 2 ? { nativeTop: { transcript: 'food' } } : {}) });
+    }
+    return a;
+  }
+  const live = read();
+  const result = live.forScoring();
+  assertEq(live.timeline[2]?.startMsInSegment, 900, 'the short callback put at inside the skip');
+  assertEq(result.timeline.map(t => t?.startMsInSegment ?? null),
+    [0, 300, ...Array(6).fill(null), 600, 900, 1200, null, 1800, 2100, 2400, 2700],
+    'restore the literal phrase and keep all six omissions and the changed word');
+  assertEq(result.committedInsertions.map(t => [t.norm, t.substitutionMatchableIndex, t.startMsInSegment]),
+    [['fruit', 11, 1500]], 'keep the separate word attempt in its spoken position');
+  assertEq(live.forScoring().timeline, result.timeline, 'repeatable scoring with no change to the live anchor');
+  for (const options of [
+    { weak: 'time' }, { weak: 'at' }, { pause: true }, { resumed: true }, { rerank: true },
+    { replacement: 'um fruit' }, { start: 'time at our station' }, { gap: 'at the end we checked' },
+    { last: 'or before' },
+  ]) {
+    const a = read(options);
+    const firstAt = a.timeline.findIndex(t => t?.heardNorm === 'at' &&
+      t.startMsInSegment! >= (options.start ?? 'we checked').split(' ').length * 300);
+    assert(firstAt >= 0 && a.forScoring().timeline[firstAt]?.startMsInSegment === a.timeline[firstAt]?.startMsInSegment,
+      'keep the live match without two independent phrases and a single uninterrupted reading');
+  }
+}
+
 section('a short ending after a long skip');
 {
   function read({

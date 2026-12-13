@@ -277,6 +277,15 @@ neighbours must all follow the skip and have first-choice confidence
 of at least 0.75. An extra “um” or a hesitation inferred only from an
 alternative still blocks this correction.
 
+In a reading with a separate mistake, a short callback can also put
+“at” inside the skip before the reader finishes “time at which”. The
+ordinary complete transcript must find two unchanged exact matches before
+the gap and two distinct, confidently timed word pairs after it. The first
+pair must immediately follow the gap. A word can move only into a confirmed
+pair at its original time. Each newly matched word must be literal, and
+other matches keep their positions. Pauses, fillers, discourse markers
+and reranked phrases block this correction.
+
 For three- and four-digit numbers, the aligner checks complete English
 readings such as “four hundred seventeen”, “four hundred seventeenth”
 and “eighteen forty eight”. It accepts “forty-eight” as one display
