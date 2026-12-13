@@ -27,6 +27,7 @@ export type Take = {
   locale: string;
   rotatedVoice?: true;
   pairedOmissions?: true;
+  variedContrasts?: true;
   passageId: string;
   reference: string;
   targetWpm: number;
@@ -194,15 +195,52 @@ const contrasts = [
   ['sip', 'zip'], ['rice', 'rise'], ['berry', 'very'], ['hill', 'heel'],
 ];
 
+// A second vocabulary and different carrier sentences catch rules that
+// only work on the original drill. Each block of four pairs covers every
+// contrast once, with one from each group in each recording.
+const contrastGroups = [
+  [['fit', 'feet'], ['bin', 'bean'], ['pen', 'pan'], ['men', 'man']],
+  [['fine', 'vine'], ['peach', 'beach'], ['tuck', 'duck'], ['came', 'game']],
+  [['pick', 'pig'], ['safe', 'save'], ['rope', 'robe'], ['hat', 'had']],
+  [['sick', 'thick'], ['sell', 'shell'], ['seal', 'zeal'], ['cheer', 'jeer']],
+  [['load', 'road'], ['bent', 'vent'], ['veil', 'wail'], ['grass', 'glass']],
+];
+const sentences = [
+  'The list starts with * and ends with *. Between them I wrote * followed by * and finally * today.',
+  'I circled * near the top. Below * I found * and *. The last word was * again.',
+  'Read * aloud. Now write * beside * on the page. Check * and * before you finish.',
+  'The first card says * and the next says *. I put * before * and * after it.',
+];
+
+export function generateVariedContrast(speaker: Speaker, seed: number, session: number): Take {
+  const pair = Math.floor((session - 1) / 2);
+  const slot = pair % sentences.length;
+  const random = randomFor('varied/' + speaker.id, seed, Math.floor(pair / sentences.length));
+  const template = sentences[(slot + Math.floor(random() * sentences.length)) % sentences.length];
+  const pool = contrastGroups.map(group => {
+    const choices = group.slice();
+    for (let i = choices.length - 1; i > 0; i--) {
+      const j = Math.floor(random() * (i + 1));
+      [choices[i], choices[j]] = [choices[j], choices[i]];
+    }
+    return choices[slot];
+  });
+  return { ...contrastTake(speaker, seed, session, template, pool), variedContrasts: true };
+}
+
 export function generateContrast(speaker: Speaker, seed: number, session: number): Take {
+  const template = 'I heard the word *. Next came * and then *. Please write down * before you say * again.';
+  return contrastTake(speaker, seed, session, template, contrasts.slice());
+}
+
+function contrastTake(speaker: Speaker, seed: number, session: number, template: string, pool: string[][]): Take {
   const { id, voice, locale, rate } = speaker;
   const random = randomFor('contrast/' + id, seed, Math.ceil(session / 2));
   const wpm = Math.round(rate[0] + random() * (rate[1] - rate[0]));
-  const pool = [...contrasts];
   const tokens: Take['tokens'] = [];
   const words: string[] = [];
   let clock = 0;
-  for (const text of 'I heard the word *. Next came * and then *. Please write down * before you say * again.'.split(' ')) {
+  for (const text of template.split(' ')) {
     let word = text;
     let spoken = text;
     if (text.startsWith('*')) {

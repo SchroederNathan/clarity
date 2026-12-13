@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 
-import { tokenizePassage } from '@/lib/passage-text';
-import { generateContrast, generateOmissionPair, generateRotatedTake, generateTake, speakers } from './speakers';
+import { normalizeToken, tokenizePassage } from '@/lib/passage-text';
+import {
+  generateContrast, generateOmissionPair, generateRotatedTake, generateTake, generateVariedContrast, speakers,
+} from './speakers';
 
 assert.equal(new Set(speakers.map((speaker) => speaker.id)).size, 10);
 for (const seed of [0, 42, 2 ** 32 - 1]) {
@@ -92,6 +94,48 @@ for (const speaker of speakers) {
     const original = clean.tokens[token.index];
     assert.equal(token.text !== original.text, token.kind === 'substitution');
     assert.equal(token.startMs, original.startMs);
+  }
+}
+const originalVocabulary = new Set<string>();
+for (const speaker of speakers) {
+  for (let session = 2; session <= 100; session += 2) {
+    const t = generateContrast(speaker, 42, session);
+    const ref = tokenizePassage(t.reference);
+    for (const word of t.tokens.filter(w => w.kind === 'substitution')) {
+      originalVocabulary.add(ref.norms[word.index]);
+      originalVocabulary.add(normalizeToken(word.text));
+    }
+  }
+}
+assert.equal(originalVocabulary.size, 32);
+for (const speaker of speakers) {
+  for (const seed of [0, 42, 2 ** 32 - 1]) {
+    const vocabulary = new Set<string>();
+    const patterns = new Set<string>();
+    for (let session = 2; session <= 8; session += 2) {
+      const clean = generateVariedContrast(speaker, seed, session - 1);
+      const changed = generateVariedContrast(speaker, seed, session);
+      assert.deepEqual(generateVariedContrast(speaker, seed, session), changed);
+      assert.equal(clean.variedContrasts, true);
+      assert.equal(changed.reference, clean.reference);
+      assert.equal(clean.tokens.map(t => t.text).join(' '), clean.reference);
+      assert.equal(changed.tokens.filter(t => t.kind === 'substitution').length, 5);
+      patterns.add(changed.tokens.map(t => t.kind === 'substitution' ? '*' : t.text).join(' '));
+      for (const word of changed.tokens) {
+        const prior = clean.tokens[word.index];
+        assert.equal(prior.startMs, word.startMs);
+        assert.equal(prior.endMs, word.endMs);
+        if (word.kind === 'substitution') {
+          for (const token of [word, prior]) {
+            const norm = normalizeToken(token.text);
+            assert(!originalVocabulary.has(norm));
+            vocabulary.add(norm);
+          }
+        } else assert.deepEqual(word, prior);
+      }
+    }
+    assert.equal(vocabulary.size, 40);
+    assert.equal(patterns.size, 4);
   }
 }
 let perfectReads = 0;
