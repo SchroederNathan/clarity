@@ -1708,7 +1708,7 @@ export class PassageAligner {
       const last = tokens.length - 1;
       const uncertain = (tokens[last].confidence ?? 0) < 0.75;
       const literal = tokens.every((t, i) => !t.reranked && t.confidence != null &&
-        t.confidence > 0 && t.confidence <= 1 && (i === last || t.confidence >= 0.75) &&
+        t.confidence > 0 && t.confidence <= 1 &&
         t.norm === this.refNorms[i + gap] && spokenToken(t) === this.refForms[i + gap] &&
         (!i || t.startMs - tokens[i - 1].endMs < PAUSE_MIN_MS));
       return literal && (!uncertain || last >= 4) && this.clearEnding(tokens, 0, uncertain ? 1 : 0) ? 0 : null;
@@ -2043,30 +2043,51 @@ export class PassageAligner {
     const tokens = this.finalTokens;
     if (!tokens || this.interim) return this;
     const start = this.singleGapStart(tokens);
-    const end = tokens.at(-1);
-    if (start !== 0 || !end || end.confidence == null || end.confidence >= 0.75) {
-      return this.scoreFinal(tokens, start);
-    }
+    const weak = start === 0 ? tokens.flatMap((t, i) => t.confidence! < 0.75 ? [i] : []) : [];
+    if (!weak.length) return this.scoreFinal(tokens, start);
 
-    // The usual replay can already have matched the uncertain last word.
-    // Decide it first so a correction to earlier speech cannot change it.
+    // Decide uncertain words first. A new location for the surrounding
+    // phrase cannot establish what those words sounded like.
     const scored = this.scoreFinal(tokens, null);
     if (scored.fillerCount || scored.discourseMarkerCount || scored.matchedCount === tokens.length) return scored;
+    const last = tokens.length - 1;
+    if (weak.length > 2 || (weak.length === 2 && weak[1] !== last)) return scored;
     const joined = this.alignFinal(tokens, 0, true);
     if (joined === this) return scored;
-    const last = this.totalMatchable - 1;
-    const prior = scored.timeline[last];
-    if (prior) return sameMatch(prior, joined.timeline[last]) ? joined : scored;
-    const extra = scored.committedInsertions.at(-1);
-    if (!extra || extra.substitution || extra.alternativeOnly ||
-        extra.startMsInSegment !== end.startMs || extra.endMsInSegment !== end.endMs) return scored;
+    const gap = this.totalMatchable - tokens.length;
+    if (weak[0] !== last) {
+      // A weak word cannot participate in either strong pair. Its
+      // immediate neighbours must each belong to their own unique pair.
+      const at = gap + weak[0];
+      const pairs = joined.confirmedWords(tokens, 'opening');
+      if (!pairs.has(at - 1) || !pairs.has(at + 1)) return scored;
+      const end = scored.timeline[gap + last];
+      if (weak.length === 1 && (!end || !sameMatch(end, joined.timeline[gap + last]))) return scored;
+    }
+
     const copy = joined.copyForScoring();
-    copy.timeline[last] = null;
-    copy.committed[last] = scored.committed[last];
-    copy.committedMatched--;
-    copy.anchorRef = last;
-    copy.lastCommittedMatch = last - 1;
-    copy.committedInsertions.push({ ...extra, afterMatchableIndex: last - 1 });
+    for (const i of weak) {
+      const index = gap + i;
+      const prior = scored.timeline[index];
+      if (prior) {
+        if (!sameMatch(prior, joined.timeline[index])) return scored;
+        continue;
+      }
+      const t = tokens[i];
+      // Basic progress can credit a short connector between matches.
+      // Do not create those neighbours around a disputed connector.
+      if (i !== last && SHORT_CONNECTORS.has(t.norm)) return scored;
+      const extra = scored.committedInsertions.find(w => w.startMsInSegment === t.startMs);
+      if (!extra || extra.substitution || extra.alternativeOnly || extra.endMsInSegment !== t.endMs) return scored;
+      copy.timeline[index] = null;
+      copy.committed[index] = i === last ? scored.committed[index] : 'skipped';
+      copy.committedMatched--;
+      if (i === last) {
+        copy.anchorRef = index;
+        copy.lastCommittedMatch = index - 1;
+      }
+      copy.committedInsertions.push({ ...extra, afterMatchableIndex: index - 1 });
+    }
     return copy;
   }
 

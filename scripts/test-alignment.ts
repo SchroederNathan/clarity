@@ -901,13 +901,15 @@ section('a skipped opening followed by the complete literal ending');
   const ending = 'Several lamps shone brightly.';
   function read({
     start = opening, tail = ending, weak = false, pause = 0, words = 'several lamps shone brightly',
-    reranked = false, together = false, last = 0.75,
+    reranked = false, together = false, middle = 0.75, last = 0.75,
   } = {}) {
     const live = new PassageAligner(tokenizePassage(start + ' ' + tail));
     let ms = 0;
     const segments = words.split(' ').map((segment, i, all) => {
       if (i === 2) ms += pause;
-      const confidence = i === all.length - 1 ? last : weak && i === 1 ? 0.749 : 0.75;
+      let confidence = weak && i === 1 ? 0.749 : 0.75;
+      if (i === 2) confidence = middle;
+      if (i === all.length - 1) confidence = last;
       return { segment, startTimeMillis: ms, endTimeMillis: ms += 320, confidence };
     });
     if (together) live.handleEvent(ev(words, true, ms + 80, segments));
@@ -956,11 +958,41 @@ section('a skipped opening followed by the complete literal ending');
   assertEq(shifted.forScoring().timeline, recovered.timeline, 'checking the timing again is stable');
   for (const options of [{ weak: true }, { last: 0 }, { last: -1 }, { last: 1.1 }, { pause: 1500 }]) {
     assertEq(read({ ...uncertain, ...options }).forScoring().matchedCount, 1,
-      'a second uncertainty, invalid score or break cannot locate this phrase');
+      'an uncertain opening pair, invalid score or break cannot locate this phrase');
   }
   const present = read({ words: 'several lamps shone brightly tonight', tail: 'Several lamps shone brightly tonight.', last: 0.333 });
   assertEq(present.matchedCount, 0, 'no individual callback located the ending');
   assertEq(present.forScoring().matchedCount, 5, 'preserve a final word the usual replay already recognized');
+
+  const twoPairs = { ...uncertain, middle: 0.5 };
+  const delayed = read(twoPairs);
+  const earlier = JSON.stringify([delayed.timeline, delayed.committedInsertions]);
+  const pairs = delayed.forScoring();
+  assertEq(pairs.timeline.flatMap(t => t ? [[t.matchableIndex, t.startMsInSegment]] : []),
+    [[5, 0], [6, 320], [8, 960], [9, 1280]], 'locate bright lamps and the streets independently');
+  assertEq(pairs.committedInsertions.map(t => [t.norm, t.afterMatchableIndex, t.startMsInSegment, t.endMsInSegment]),
+    [['kept', 6, 640, 960], ['safe', 9, 1600, 1920]], 'keep both uncertain attempts in time order');
+  const progress = liveProgress(pairs, 1920, undefined, delayed.assessmentEvidence());
+  assertEq(progress.statuses, [...Array(5).fill('skipped'), 'matched', 'matched', 'skipped', 'matched', 'matched', 'unspoken'],
+    'pace recovery does not give the uncertain word credit or complete the reading');
+  assertEq(pairs.matchedCount, 4, 'exactly four words restored');
+  assertEq(delayed.forScoring().timeline, pairs.timeline, 'the same pairs are found on replay');
+  assertEq(JSON.stringify([delayed.timeline, delayed.committedInsertions]), earlier, 'leave live timing and cursor intact');
+  assertEq(read({ ...twoPairs, last: 0.75 }).forScoring().timeline.at(-1)?.startMsInSegment,
+    1600, 'preserve an independently confirmed last word');
+  for (const options of [{ middle: 0.499 }, { weak: true }, { pause: 1500 }, { reranked: true }]) {
+    assertEq(read({ ...twoPairs, ...options }).forScoring().matchedCount, 1,
+      'a missing or unreliable anchor cannot place both phrases');
+  }
+  const repeatedPair = read({ ...twoPairs, start: 'The streets were dark.' });
+  assertEq(repeatedPair.forScoring().matchedCount, 2, 'a repeated second pair cannot locate the ending');
+  const connector = read({ ...twoPairs, tail: 'Bright lamps and the streets glowed.', words: 'bright lamps and the streets glowed' });
+  assertEq(liveProgress(connector.forScoring(), 1920, undefined, connector.assessmentEvidence()).statuses[7],
+    'unspoken', 'do not create neighbours that would approve a weak connector');
+  const incomplete = read({ ...twoPairs, last: 0.75, tail: 'Four tiny puppies ran behind the house.',
+    words: 'four tiny puppies ran behind the house' });
+  assertEq(incomplete.forScoring().refWordStatuses().at(-1), 'unspoken',
+    'an uncertain middle word cannot promote an unplaced final word');
 }
 
 section('recover first-choice phrases after a dropout without replacing other final decisions');
