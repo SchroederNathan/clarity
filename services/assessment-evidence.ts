@@ -4,7 +4,7 @@ import type { ResultBuildParams, SentenceChunk } from './scoring';
 
 // Common English spellings of a single consonant or vowel. This only locates
 // a possible contrast. We also require acoustic support at that position.
-function soundSlots(word: string) {
+function soundSlots(word: string): string[] {
   return word.replace(/^wr/, 'r').replace(/ck/g, 'k').replace(/ph/g, 'f')
     .replace(/ch/g, 'tʃ').replace(/sh/g, 'ʃ').replace(/th/g, 'θ')
     .replace(/c(?=[aou])/g, 'k').replace(/j/g, 'dʒ').replace(/r/g, 'ɹ')
