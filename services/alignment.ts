@@ -170,6 +170,30 @@ function lastPhraseEnd(spoken: string[], written: string[]): number {
   return -1;
 }
 
+// Noisy speech can lose every exact bigram in a repeated passage. Look for
+// a longer sequence beyond the last one. Five of six words must agree,
+// including two exact words and a distinctive exact ending. Only allow a
+// single edit on longer words, never a loose phonetic match.
+function lastNoisyPhraseEnd(spoken: string[], written: string[], after: number): number {
+  const width = 6;
+  for (let i = spoken.length - 1; i >= after + width; i--) {
+    if (spoken[i].length < 4) continue;
+    for (let j = width - 1; j < written.length; j++) {
+      if (spoken[i] !== written[j]) continue;
+      let exact = 1;
+      let misses = 0;
+      for (let k = 1; k < width && misses <= 1; k++) {
+        const a = spoken[i - k];
+        const b = written[j - k];
+        if (a === b) exact++;
+        else if (Math.min(a.length, b.length) < 4 || editDistance(a, b) > 1) misses++;
+      }
+      if (misses <= 1 && exact >= 2) return i;
+    }
+  }
+  return -1;
+}
+
 type AlignmentResult = {
   matches: AlignmentMatch[];
   skippedRefs: number[];
@@ -507,7 +531,13 @@ export class PassageAligner {
     const written = this.refForms.slice(this.anchorRef, referenceEnd);
     const joinedWritten = written.slice(0, -1).map((word, j) => word + written[j + 1]);
     const spoken = pendingTokens.map(t => spokenForm(t.raw, t.norm));
-    const phraseEnd = lastPhraseEnd(spoken, written);
+    const exactEnd = lastPhraseEnd(spoken, written);
+    const noisyEnd = isFinal ? lastNoisyPhraseEnd(spoken, written, exactEnd) : -1;
+    const phraseEnd = Math.max(exactEnd, noisyEnd);
+    // In a corroborated span, let a match offset one dropped reference
+    // position. This only chooses a path. Missing words stay skipped and
+    // the extra credit is reversed before comparing native alternatives.
+    const recoveryCredit = (i: number) => i > exactEnd && i <= noisyEnd ? DELETION_COST : 0;
     const insertionCosts = spoken.map((_, i) => i <= phraseEnd ? ANCHORED_INSERTION_COST : INSERTION_COST);
     const rows = pendingTokens.length + 1;
     const columns = references.length + 1;
@@ -549,6 +579,7 @@ export class PassageAligner {
         next.startMs - first.endMs < PAUSE_MIN_MS);
       const contraction = adjacent ? contractedForm(first, next) : null;
       const joined = adjacent ? spoken[i] + spoken[i + 1] : null;
+      const credit = recoveryCredit(i);
       for (let j = 0; j < columns; j++) {
         const cell = dp[i][j];
         if (!Number.isFinite(cell.cost)) continue;
@@ -564,10 +595,10 @@ export class PassageAligner {
         }
         if (i < pendingTokens.length && j < references.length) {
           if (contraction === references[j] || joined === written[j]) {
-            update(i + 2, j + 1, cell.cost, i, j, { kind: 'match', matchKind: 'exact', pair: 'spoken' });
+            update(i + 2, j + 1, cell.cost - credit, i, j, { kind: 'match', matchKind: 'exact', pair: 'spoken' });
           }
           if (spoken[i] === joinedWritten[j]) {
-            update(i + 1, j + 2, cell.cost, i, j, { kind: 'match', matchKind: 'exact', pair: 'written' });
+            update(i + 1, j + 2, cell.cost - credit, i, j, { kind: 'match', matchKind: 'exact', pair: 'written' });
           }
           const comparison = spoken[i] === written[j]
             ? { cost: 0, kind: 'exact' as const }
@@ -575,7 +606,7 @@ export class PassageAligner {
           update(
             i + 1,
             j + 1,
-            cell.cost + comparison.cost,
+            cell.cost + comparison.cost - (comparison.kind ? credit : 0),
             i,
             j,
             comparison.kind
@@ -619,6 +650,7 @@ export class PassageAligner {
     let provisionalRef: number | null = null;
     let partialFraction = 0;
     let exactMatchCount = 0;
+    let cost = dp[pendingTokens.length][endJ].cost;
 
     const addInsertion = (index: number, substitutionMatchableIndex?: number) => {
       if (!currentInsertionRun) {
@@ -644,6 +676,7 @@ export class PassageAligner {
       }
       switch (entry.step.kind) {
         case 'match': {
+          cost += recoveryCredit(entry.tokenIndex);
           const first = pendingTokens[entry.tokenIndex];
           const token = entry.step.pair === 'spoken'
             ? { ...first, endMs: pendingTokens[entry.tokenIndex + 1].endMs }
@@ -706,7 +739,7 @@ export class PassageAligner {
       fullMatchCount: matches.filter((match) => match.kind !== 'prefix').length,
       exactMatchCount,
       partialFraction,
-      cost: dp[pendingTokens.length][endJ].cost,
+      cost,
     };
   }
 

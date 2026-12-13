@@ -169,6 +169,27 @@ section('a repeated phrase after a recognition dropout');
   assertEq(b.committedInsertions.map(i => i.norm), ['sorry', 'we', 'then'], 'the aside remains extra speech');
 }
 
+section('a noisy repeated clause without any late exact bigram');
+{
+  const first = 'Peter Piper picked a peck of pickled peppers. A peck of pickled peppers Peter Piper picked.';
+  const reference = tokenizePassage(first +
+    ' If Peter Piper picked a peck of pickled peppers, where is the peck of pickled peppers Peter Piper picked?');
+  const read = (transcript: string) => {
+    const a = new PassageAligner(reference);
+    a.handleEvent(ev(transcript, true, 14000));
+    return a;
+  };
+  const noisy = read('Peter Piper pickle pickle pickle peppers oh pickle pickle pepper feeder piper cake ' +
+    'and fever piper pickle pickle pickle peppers wears a pack of pickle pepper feeder piper fish');
+  assertEq(noisy.timeline[33]?.heardNorm, 'piper', 'later matched words stay with the final clause');
+  assertEq(noisy.timeline[28]?.matchKind, 'fuzzy', 'pack is approximate evidence for peck');
+  assertEq(noisy.refWordStatuses()[32], 'skipped', 'feeder is still a replacement');
+  assert(!noisy.isComplete, 'the unmatched last word cannot complete the passage');
+  assertEq(read(first).currentWordIndex, 16, 'a real stop leaves the final sentence unread');
+  assertEq(read(first + ' My volume is not working well today.').currentWordIndex, 16,
+    'unrelated speech cannot supply the missing sentence');
+}
+
 section('repeated words');
 {
   const tokenized = tokenizePassage('Peter Piper picked a peck of pickled peppers. A peck of pickled peppers Peter Piper picked.');
