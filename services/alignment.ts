@@ -1577,10 +1577,10 @@ export class PassageAligner {
   }
 
   /**
-   * Snapshot the completed transcript for a possible later assessment.
+   * Snapshot the completed transcript for pace and a possible assessment.
    * A word finalized alone may look like an insertion until the next
-   * phrase supplies its right neighbour. Recheck the wording for Azure
-   * without moving the cursor, reslicing audio or changing basic feedback.
+   * phrase supplies its right neighbour. Recheck the wording without
+   * moving the cursor, reslicing audio or changing basic word judgments.
    */
   assessmentEvidence() {
     const tokens = this.finalTokens;
@@ -1593,7 +1593,7 @@ export class PassageAligner {
     const selected = tokens.slice();
     const native = first?.slice();
     const wordAlternatives = new Map(this.finalAlternatives);
-    // Only pay for another alignment when detailed feedback is requested.
+    // Only align again if pace needs it or detailed feedback is requested.
     // A new take can reset the live aligner before that happens.
     return () => {
       const joined = new PassageAligner(passage);

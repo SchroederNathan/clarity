@@ -166,6 +166,8 @@ wav.set(buildWavHeader({ channels: 1, sampleRate: 16000, bitsPerSample: 16 }, wa
   })), wav);
   assert.deepEqual(split.chunks, whole.chunks);
   assert.equal(split.base.insertions[0].substitution, false);
+  assert.equal(split.result.paceWpm, 60, 'all four words were attempted over four seconds');
+  assert.equal(split.result.paceWpm, whole.result.paceWpm);
   assert.equal(split.result.words.find(w => w.word === 'chest')?.status, 'omitted');
   const basic = structuredClone(split.result);
   const provider = (scores?: number[], missing = false) => async (_: Uint8Array, text: string) => {
@@ -192,6 +194,20 @@ wav.set(buildWavHeader({ channels: 1, sampleRate: 16000, bitsPerSample: 16 }, wa
   assert.deepEqual(incomplete.coverage.missing, [2]);
   assert.equal(incomplete.result.words[2].status, 'omitted', 'uncovered words keep their original live verdict');
   assert.deepEqual(split.result, basic);
+
+  const read = (speech: string, delay = 0) => practiceUpdates(sample, speech.split(' ').map((segment, i) => {
+    const startTimeMillis = i * 300 + (segment === 'again' ? delay : 0);
+    const endTimeMillis = startTimeMillis + 300;
+    return { isFinal: true, atActiveMs: endTimeMillis, hypotheses: [{
+      transcript: segment, confidence: 0.93, segments: [{ segment, startTimeMillis, endTimeMillis }],
+    }] };
+  }), wav).result;
+  for (const words of ['now say again', 'now say say again', 'now say um again', 'now say well again',
+    'now say four five again', 'now say jest jest again']) {
+    assert.equal(read(words).paceWpm, 45, 'no extra attempt for ' + words);
+  }
+  assert.equal(read('now say jest again', 1500).paceWpm, 45, 'a pause separates the possible attempt');
+  assert.equal(read('now say chest chest again').paceWpm, 60, 'a repeat cannot exceed the passage length');
 }
 const take = { ...alex, omitted: [], reference, tokens: reference.split(' ').map((text, index) => ({
   text, index, kind: 'word' as const, startMs: 1000 * index, endMs: 1000 * (index + 1), pauseBeforeMs: 0,

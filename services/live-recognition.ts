@@ -4,6 +4,7 @@ import {
   tokenizeTranscript,
   type AlignerEvent,
   type AlternativeHesitation,
+  type CommittedInsertion,
   type TranscriptSegmentTiming,
 } from '@/services/alignment';
 
@@ -243,13 +244,71 @@ export function applyRecognition(
   return true;
 }
 
+type CompletedSpeech = ReturnType<PassageAligner['assessmentEvidence']>;
+
+/** A word finalized before its right neighbour can look like an extra.
+ * Count that audio once toward pace if the complete reading locates it.
+ * This does not assign a word verdict or change the insertion list. */
+function timedAttempts(aligner: PassageAligner, attempts: number, completed: CompletedSpeech) {
+  const { timeline, committedInsertions } = aligner;
+  if (!completed || attempts >= timeline.length) return attempts;
+  const extras = new Map<number, CommittedInsertion>();
+  const occupied = new Set<number>();
+  for (const t of committedInsertions) {
+    if (t.substitutionMatchableIndex != null) occupied.add(t.substitutionMatchableIndex);
+    if (t.substitution || t.filler || t.discourseMarker || t.alternativeOnly || t.startMsInSegment == null ||
+        t.norm === timeline[t.afterMatchableIndex]?.heardNorm ||
+        t.norm === timeline[t.afterMatchableIndex + 1]?.heardNorm) continue;
+    extras.set(t.startMsInSegment, t);
+  }
+  if (!extras.size) return attempts;
+
+  const { timeline: words, insertions } = completed();
+  const replacements = new Map<number, CommittedInsertion>();
+  const asides = new Set<number>();
+  for (const t of insertions) {
+    if (t.substitutionMatchableIndex != null && !t.filler && !t.discourseMarker) {
+      replacements.set(t.substitutionMatchableIndex, t);
+    } else {
+      asides.add(t.afterMatchableIndex);
+    }
+  }
+  let stable = 0;
+  let recovered = 0;
+  let total = 0;
+  for (const [i, word] of words.entries()) {
+    const replacement = replacements.get(i);
+    const hit = word ?? replacement;
+    if (!hit) continue;
+    total++;
+    const old = timeline[i];
+    if (old?.matchKind === 'exact' && word?.matchKind === 'exact' && old.heardNorm === word.heardNorm &&
+        old.startMsInSegment === word.startMsInSegment && old.endMsInSegment === word.endMsInSegment) stable++;
+    if (old || occupied.has(i) || hit.startMsInSegment == null) continue;
+    const extra = extras.get(hit.startMsInSegment);
+    if (!extra || extra.endMsInSegment !== hit.endMsInSegment ||
+        extra.norm !== (word?.heardNorm ?? replacement?.norm)) continue;
+    const left = words[i - 1], right = words[i + 1];
+    if (extra.norm === left?.heardNorm || extra.norm === right?.heardNorm ||
+        (left?.matchKind !== 'exact' && right?.matchKind !== 'exact')) continue;
+    // Without a literal match, both neighbours must place the attempt.
+    if (word?.matchKind !== 'exact' && (!left || !right)) continue;
+    if (replacement && (asides.has(i - 1) || asides.has(i))) continue;
+    recovered++;
+  }
+  // Never combine incompatible alignments into more words than either heard.
+  return stable >= 2 ? Math.max(attempts, Math.min(total, attempts + recovered)) : attempts;
+}
+
 /** Count a spoken replacement toward pace, without marking the word correct.
  * Extra material (fillers, repeats) and silent skips don't advance the read. */
-export function liveProgress(aligner: PassageAligner, durationMs: number, speechSpanMs?: number) {
+export function liveProgress(
+  aligner: PassageAligner, durationMs: number, speechSpanMs?: number, completed?: CompletedSpeech,
+) {
   const replacements = aligner.committedInsertions.filter(
     i => i.substitution && !i.filler && !i.discourseMarker,
   ).length;
-  const attempted = aligner.matchedCount + replacements;
+  const attempted = timedAttempts(aligner, aligner.matchedCount + replacements, completed);
   const paceMs = attempted >= 2 && speechSpanMs != null && speechSpanMs >= 2000 && speechSpanMs < durationMs
     ? speechSpanMs : durationMs;
   return {

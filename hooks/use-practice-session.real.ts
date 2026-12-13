@@ -580,13 +580,14 @@ export function usePracticeSession(passage: Passage): PracticeSession {
     const pauses = pauseStats(aligner.timeline, m.segmentActiveStartMs, aligner.committedInsertions);
     const recording = segmentBytes.length === 1 && segmentBytes[0] && m.segmentActiveStartMs.length === 1
       ? audioPauses(segmentBytes[0]) : undefined;
-    const { statuses, paceWpm } = liveProgress(aligner, durationMs, recording?.speechSpanMs);
+    const assessmentEvidence = live.assessmentEvidence();
+    const { statuses, paceWpm } = liveProgress(aligner, durationMs, recording?.speechSpanMs, assessmentEvidence);
 
     const base = {
       tokenized,
       statuses,
       timeline: [...aligner.timeline],
-      assessmentEvidence: live.assessmentEvidence(),
+      assessmentEvidence,
       insertions: [...aligner.committedInsertions],
       paceWpm,
       targetWpm: passage.targetWpm,

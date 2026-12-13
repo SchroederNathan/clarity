@@ -52,11 +52,12 @@ export function practiceUpdates(take: Take | Recording, updates: RecognitionUpda
   }
   const aligner = live.forScoring();
   const pauses = wav ? audioPauses(wav) : undefined;
+  const assessmentEvidence = live.assessmentEvidence();
   const base: ResultBuildParams = {
     tokenized, durationMs, targetWpm: take.targetWpm,
     timeline: aligner.timeline,
-    assessmentEvidence: live.assessmentEvidence(),
-    ...liveProgress(aligner, durationMs, pauses?.speechSpanMs),
+    assessmentEvidence,
+    ...liveProgress(aligner, durationMs, pauses?.speechSpanMs, assessmentEvidence),
     ...pauseStats(aligner.timeline, [0], aligner.committedInsertions),
     audioPauses: pauses,
     fillerCount: aligner.fillerCount,

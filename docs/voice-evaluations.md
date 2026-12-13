@@ -146,10 +146,18 @@ For detailed feedback, a word finalized on its own can use the next
 phrase to locate a possible substitution. Practice keeps the selected
 words, the recognizer's original choice and any competing readings.
 It checks them together against assessed words only. This leaves the
-live cursor, basic feedback, audio slices and unassessed words unchanged.
+live cursor, basic word judgments, audio slices and unassessed words unchanged.
 The check requires complete, nonoverlapping word times on one recording
 and at most 256 words. A pending interim, a pause of 1.5 seconds or more,
 or a revision to an earlier final keeps the original live evidence.
+
+Basic pace also counts a timed attempt that initially looked like an
+extra word. The completed reading must preserve at least two exact
+matches at their original times and place that same audio next to an
+exact match. A disputed word needs both neighbours. Fillers, markers,
+echoes of a neighbour and ambiguous replacements inside asides do not
+add attempts. The total cannot exceed the number of attempts in the
+completed reading when this adjustment raises the pace.
 
 File recognition records no interim results or callback arrival times.
 Replay estimates arrival from the last timed word or, for an untimed phrase,
