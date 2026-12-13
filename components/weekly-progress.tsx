@@ -9,7 +9,7 @@ import Animated, {
 import Svg, { Circle } from 'react-native-svg';
 
 import { ThemedText } from '@/components/ui';
-import { spacing } from '@/constants/theme';
+import { spacing, textScale } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
 const RING_SIZE = 36;
@@ -77,6 +77,7 @@ export function WeeklyProgress({ todayProgress, history = DEFAULT_HISTORY }: Wee
     const date = new Date();
     date.setDate(date.getDate() + i - 5);
     return {
+      date,
       letter: DAY_LETTERS[date.getDay()],
       dayOfMonth: date.getDate(),
       isTomorrow: i === 6,
@@ -88,7 +89,14 @@ export function WeeklyProgress({ todayProgress, history = DEFAULT_HISTORY }: Wee
   return (
     <View style={styles.row}>
       {days.map((day, i) => (
-        <View key={i} style={styles.cell}>
+        <View
+          key={i}
+          accessible
+          accessibilityLabel={day.date.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}
+          accessibilityValue={{ text: day.isToday
+            ? `Today, ${Math.round(todayProgress * 100)}% of goal`
+            : day.isTomorrow ? 'Tomorrow' : day.completed ? 'Goal met' : 'Goal not met' }}
+          style={styles.cell}>
           <View style={styles.ring}>
             {!day.isTomorrow && (
               // Rotated so today's arc grows from 12 o'clock; the full rings
@@ -114,12 +122,17 @@ export function WeeklyProgress({ todayProgress, history = DEFAULT_HISTORY }: Wee
             )}
             <ThemedText
               variant="subhead"
+              maxFontSizeMultiplier={textScale.fixedLabel}
               tone={day.isTomorrow ? 'secondary' : 'primary'}
               style={styles.letter}>
               {day.letter}
             </ThemedText>
           </View>
-          <ThemedText variant="callout" weight="medium" tone={day.isTomorrow ? 'secondary' : 'primary'}>
+          <ThemedText
+            variant="callout"
+            weight="medium"
+            maxFontSizeMultiplier={textScale.fixedLabel}
+            tone={day.isTomorrow ? 'secondary' : 'primary'}>
             {day.dayOfMonth}
           </ThemedText>
         </View>
