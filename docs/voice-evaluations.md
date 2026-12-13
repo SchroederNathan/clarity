@@ -130,6 +130,17 @@ then replay the original batch and try a fresh seed.
   or sound score, or valid audio span supplies word-level evidence. A
   response containing only placeholders fails the evaluation. Unanchored
   provider words are counted separately. Basic runs report null coverage.
+- **Assessed targets** separate the app's end-to-end results above, which
+  include live fallbacks, from targets with mapped Azure evidence. In
+  detailed runs, `assessedOnly.omissions` reports detected skips and recall
+  over assessed skips. `assessedOnly.alternates` reports flagged swaps over
+  assessed swaps. Both report the excluded count as `missing`.
+  `assessedOnly.pairedTargets.targets` requires mapped evidence on both
+  recordings. Its `missingCleanOnly`, `missingAlteredOnly` and `missingBoth`
+  count mutually exclusive gaps. A pair with no assessed targets reports
+  zero targets. Without a matching control the pair metric is null.
+  These verdicts still use the app's combined recognition and assessment
+  logic. Basic runs report null for `assessedOnly`.
 
 ## Audio requirements and limits
 

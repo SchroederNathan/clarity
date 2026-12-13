@@ -185,7 +185,8 @@ export function judge(
   const clean = matchableIndices.filter(i => !take.omitted.includes(i) && !substitutions.includes(i));
   const describe = (index: number) => ({ index, word: words[index], verdict: reference[index].status });
   const falseFlags = clean.filter(i => reference[i].status !== 'good').map(describe);
-  const missedOmissions = take.omitted.filter(i => reference[i].status !== 'omitted').map(describe);
+  const omissionVerdicts = take.omitted.map(describe);
+  const missedOmissions = omissionVerdicts.filter(w => w.verdict !== 'omitted');
   // A scripted alternate tests whether detailed assessment flags that word.
   // It is not a verified phoneme label. Basic feedback has no pronunciation signal.
   const alternateVerdicts = substitutions.map(describe);
@@ -214,7 +215,7 @@ export function judge(
   if (result.pauseCount !== expected.pauses) issues.push('pauses');
   if (Math.abs((result.longestPauseMs ?? 0) - expected.longestPauseMs) > 300) issues.push('pause-length');
   if (Math.abs(result.paceWpm - expected.paceWpm) > expected.paceWpm * 0.08) issues.push('pace');
-  return { issues, expected, coach, falseFlags, missedOmissions, alternateVerdicts, missedAlternates, events };
+  return { issues, expected, coach, falseFlags, omissionVerdicts, missedOmissions, alternateVerdicts, missedAlternates, events };
 }
 
 export type Judgment = ReturnType<typeof judge>;

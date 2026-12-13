@@ -34,16 +34,30 @@ export function historyRecord(take: Take | Recording, result: SessionResult, { c
 
 // A flag on both recordings is not evidence of detecting the change. Count
 // both halves, keyed by speaker, seed, pair and reference, even on replay.
-export function pairedTargets(rows: Pick<Finding, 'contrastPair' | 'session' | 'judgment'>[]) {
+export function pairedTargets(
+  rows: Pick<Finding, 'contrastPair' | 'session' | 'judgment' | 'coverage'>[],
+  assessedOnly = false,
+) {
   const controls = new Map(rows.filter(r => r.contrastPair && r.session % 2 === 1)
-    .map(r => [r.contrastPair, r.judgment]));
+    .map(r => [r.contrastPair, r]));
   const counts = { targets: 0, alteredOnly: 0, cleanOnly: 0, both: 0, neither: 0 };
+  const gaps = { missingCleanOnly: 0, missingAlteredOnly: 0, missingBoth: 0 };
   for (const row of rows) {
     if (!row.contrastPair || row.session % 2 !== 0) continue;
     const control = controls.get(row.contrastPair);
     if (!control) continue;
     for (const { index, verdict } of row.judgment.alternateVerdicts) {
-      const clean = control.falseFlags.some(f => f.index === index);
+      if (assessedOnly) {
+        const missingClean = control.coverage?.missing.includes(index) ?? true;
+        const missingAltered = row.coverage?.missing.includes(index) ?? true;
+        if (missingClean || missingAltered) {
+          if (missingClean && missingAltered) gaps.missingBoth++;
+          else if (missingClean) gaps.missingCleanOnly++;
+          else gaps.missingAlteredOnly++;
+          continue;
+        }
+      }
+      const clean = control.judgment.falseFlags.some(f => f.index === index);
       const altered = verdict !== 'good';
       counts.targets++;
       if (clean && altered) counts.both++;
@@ -52,7 +66,43 @@ export function pairedTargets(rows: Pick<Finding, 'contrastPair' | 'session' | '
       else counts.neither++;
     }
   }
+  if (assessedOnly && (counts.targets || gaps.missingCleanOnly || gaps.missingAlteredOnly || gaps.missingBoth)) {
+    return { ...counts, ...gaps };
+  }
   return counts.targets ? counts : null;
+}
+
+// Restrict the denominator as well as the hits. The app may keep a correct
+// live omission even when Azure never returned a verdict for that position.
+function assessedTargets(rows: Finding[]) {
+  const detailed: Finding[] = [];
+  const omissions = { assessed: 0, detected: 0, missing: 0 };
+  const alternates = { assessed: 0, flagged: 0, missing: 0 };
+  for (const row of rows) {
+    const { judgment, coverage } = row;
+    if (!coverage) continue;
+    detailed.push(row);
+    for (const { index, verdict } of judgment.omissionVerdicts) {
+      if (coverage.missing.includes(index)) omissions.missing++;
+      else {
+        omissions.assessed++;
+        if (verdict === 'omitted') omissions.detected++;
+      }
+    }
+    for (const { index, verdict } of judgment.alternateVerdicts) {
+      if (coverage.missing.includes(index)) alternates.missing++;
+      else {
+        alternates.assessed++;
+        if (verdict !== 'good') alternates.flagged++;
+      }
+    }
+  }
+  if (!detailed.length) return null;
+  return {
+    omissions: { ...omissions, recall: omissions.assessed ? omissions.detected / omissions.assessed : null },
+    alternates,
+    pairedTargets: pairedTargets(detailed, true),
+  };
 }
 
 function totals(rows: Finding[]) {
@@ -106,6 +156,7 @@ function totals(rows: Finding[]) {
     injectedAlternates: sum(j => j.expected.alternates),
     flaggedAlternates: sum(flaggedAlternates),
     pairedTargets: pairedTargets(rows),
+    assessedOnly: assessedTargets(rows),
     basicFlaggedAlternates: basic.every(j => j !== undefined)
       ? basic.reduce((n, j) => n + flaggedAlternates(j), 0) : null,
     missedAlternates: rows.every(r => r.record.source === 'azure') ? sum(j => j.missedAlternates!.length) : null,

@@ -117,6 +117,7 @@ assert.deepEqual(eventSummary.totals.markerEvents, { matched: 1, missed: 1, extr
 assert.equal(eventSummary.speakers[0].markerEvents?.recall, null);
 assert.equal(eventSummary.speakers[1].fillerEvents?.precision, null);
 assert.equal(eventSummary.totals.coverage, null, 'basic feedback has no detailed coverage');
+assert.equal(eventSummary.totals.assessedOnly, null);
 
 // Replay a captured provider response through slicing, parsing, anchoring and coaching.
 const reference = 'the deep-sea northern';
@@ -182,4 +183,48 @@ assert.deepEqual(graded.coach.challengingWords, ['northern']);
 assert.equal(graded.coach.weakSounds, undefined, 'a weak word does not imply any particular weak sound');
 assert.equal(detailed.words[0].phonemes?.[0].heard?.[0].phoneme, 's');
 await assert.rejects(assess(run, wav, take.locale, async () => ({})), /Missing word assessment/);
+
+// A live skip can flag a swap or detect an omission even when Azure never
+// assessed the target. Check missing positions independently on both reads.
+async function targetCase(
+  session: number, change: 'word' | 'substitution' | 'skip', error: 'None' | 'Mispronunciation' | 'Omission' | null,
+) {
+  const reference = 'say thin again';
+  const tokens = take.tokens.map(t => ({ ...t, text: reference.split(' ')[t.index] }))
+    .filter(t => t.index !== 1 || change !== 'skip')
+    .map(t => t.index === 1 && change === 'substitution' ? { ...t, text: 'sin', kind: change } : t);
+  const sample = { ...take, session, reference, tokens, omitted: change === 'skip' ? [1] : [] };
+  const reading = practice(sample, scriptedSpeech(sample), wav);
+  const { result, coverage } = await assess(reading, wav, sample.locale, async () => ({
+    RecognitionStatus: 'Success', NBest: [{ AccuracyScore: 95, PronScore: 95, Words: [
+      { Word: 'say', ErrorType: 'None' }, ...(error ? [{ Word: 'thin', ErrorType: error }] : []),
+      { Word: 'again', ErrorType: 'None' },
+    ] }],
+  }));
+  const judgment = judge(sample, result, undefined, reading.base.insertions);
+  return { speaker: sample.speaker, session, path: String(session), judgment, coverage,
+    contrastPair: change === 'skip' ? undefined : String(Math.ceil(session / 2)),
+    record: historyRecord(sample, result, judgment) };
+}
+const pairs = await Promise.all([
+  targetCase(1, 'word', 'None'), targetCase(2, 'substitution', null),
+  targetCase(3, 'word', null), targetCase(4, 'substitution', 'Mispronunciation'),
+  targetCase(5, 'word', null), targetCase(6, 'substitution', null),
+  targetCase(7, 'word', 'None'), targetCase(8, 'substitution', 'Mispronunciation'),
+  targetCase(9, 'word', 'None'), targetCase(10, 'substitution', 'None'),
+  targetCase(11, 'skip', null), targetCase(12, 'skip', 'Omission'), targetCase(13, 'skip', 'None'),
+]);
+const targetMetrics = summarize(pairs).totals;
+assert.deepEqual(targetMetrics.pairedTargets, { targets: 5, alteredOnly: 4, cleanOnly: 0, both: 0, neither: 1 });
+assert.equal(targetMetrics.flaggedAlternates, 4);
+assert.equal(targetMetrics.omissionRecall, 2 / 3);
+assert.deepEqual(targetMetrics.assessedOnly, {
+  omissions: { assessed: 2, detected: 1, missing: 1, recall: 0.5 },
+  alternates: { assessed: 3, flagged: 2, missing: 2 },
+  pairedTargets: { targets: 2, alteredOnly: 1, cleanOnly: 0, both: 0, neither: 1,
+    missingCleanOnly: 1, missingAlteredOnly: 1, missingBoth: 1 },
+});
+assert.equal(summarize(pairs.slice(0, 2)).totals.assessedOnly?.pairedTargets?.targets, 0);
+assert.equal(summarize([pairs[10]]).totals.assessedOnly?.omissions.recall, null);
+assert.equal(summarize([pairs[1]]).totals.assessedOnly?.pairedTargets, null, 'no control recording');
 console.log('Voice regression, recognition errors and detailed feedback replay passed.');
