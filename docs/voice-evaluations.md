@@ -351,8 +351,9 @@ or out-of-order winners provide no reliable sound name.
   `omitted` count includes both genuine skips and recognition mismatches.
   Between two exact, timed matches, a confident first choice can identify
   a different short word. Examples include “light” for “right”, “play”
-  for “pray” and “sit” for “seat”. The attempt still advances the cursor
-  and contributes to pace. It supplies no sound-level judgment.
+  for “pray”, “sit” for “seat”, “sock” for “shock” and “tin” for “thin”.
+  The attempt still advances the cursor and contributes to pace. It supplies
+  no sound-level judgment.
 - **Paired targets** compare each swapped position with the same position in
   the clean read. Odd sessions are controls. The next even session uses the
   same voice, words, requested rate and planned timings with five changes.

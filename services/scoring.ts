@@ -780,9 +780,15 @@ function differentWord(expected: string, heard: string): boolean {
   if (cluster.test(expected) && cluster.test(heard) &&
       expected[0] === heard[0] && expected.slice(2) === heard.slice(2)) return true;
 
+  const [a, b] = expected.length < heard.length ? [expected, heard] : [heard, expected];
+  // Inserting h changes the onset in common words such as sock/shock
+  // and tin/thin. Keep familiar spelling variants and names together.
+  if (/^[st][aeiou][a-z]{1,4}$/.test(a) && a[0] + 'h' + a.slice(1) === b) {
+    return !/^(sinn|sure|tai|teresa|tom|toma|tomas|tomson)$/.test(a);
+  }
+
   // A short i and an ee/ea spelling before the same voiceless ending
   // ("sit" and "seat"). Avoid reductions like "been" and "bin".
-  const [a, b] = expected.length < heard.length ? [expected, heard] : [heard, expected];
   return /^[bcdfghjklmnprstvwz]{1,2}i(?:p|t|ff|ss|st|ft|sh|ch)$/.test(a) &&
     (a.replace('i', 'ee') === b || a.replace('i', 'ea') === b);
 }

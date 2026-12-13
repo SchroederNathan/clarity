@@ -516,7 +516,10 @@ section('basic word matching keeps confident word changes separate from cursor p
   assertEq(take.timeline[1]?.heardNorm, 'right', 'retain the actual attempt for detailed assessment');
   const match = (input: typeof take) => buildLiveFallbackResult(input).words.filter(w => w.status !== 'inserted')[1].status;
   assertEq(match(attempt('could', 'would')), 'omitted', 'the mismatch does not depend on a drill vocabulary');
-  for (const [first, second] of [['pray', 'play'], ['fresh', 'flesh'], ['sit', 'seat'], ['slip', 'sleep']]) {
+  for (const [first, second] of [
+    ['pray', 'play'], ['fresh', 'flesh'], ['sit', 'seat'], ['slip', 'sleep'],
+    ['sock', 'shock'], ['tin', 'thin'],
+  ]) {
     for (const [expected, heard] of [[first, second], [second, first]]) {
       const input = attempt(expected, heard);
       assertEq(input.timeline[1]?.matchKind, 'fuzzy', 'the cursor can follow ' + heard);
@@ -526,6 +529,15 @@ section('basic word matching keeps confident word changes separate from cursor p
       assertEq(match(input), 'good', 'an alternative alone cannot establish ' + heard);
     }
   }
+  for (const [first, second] of [['sure', 'shure'], ['tom', 'thom'], ['thai', 'tai'], ['whey', 'wey']]) {
+    assertEq(match(attempt(first, second)), 'good', 'keep spelling tolerance for ' + second);
+    assertEq(match(attempt(second, first)), 'good', 'keep spelling tolerance for ' + first);
+  }
+  assertEq(match(attempt('tin', 'thin', 0.98, 'then thin')), 'good', 'a neighbouring word can explain thin');
+  const untimed = attempt('sock', 'shock');
+  Object.assign(untimed.timeline[1]!, { endMsInSegment: null });
+  assertEq(match(untimed), 'good', 'the initial consonant needs its own timing');
+  assertEq(match({ ...untimed, timeline: [] }), 'good', 'no spelling decision with only cursor statuses');
   assertEq(match(attempt('been', 'bin')), 'good', 'allow a common vowel reduction');
   assertEq(match(attempt('seat', 'sit', 0.98, 'then sit')), 'good', 'an echo could explain the vowel');
   const separated = attempt('pray', 'play');
