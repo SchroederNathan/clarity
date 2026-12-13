@@ -232,6 +232,34 @@ wav.set(buildWavHeader({ channels: 1, sampleRate: 16000, bitsPerSample: 16 }, wa
   assert.equal(changed.result.words.at(-1)?.status, 'omitted', 'a different last word stays unmatched');
 }
 
+// Four independently timed first choices locate the entire ending.
+// Include the skipped opening in the reference, never in the word count.
+{
+  const sample = { ...alex, reference: 'We passed an empty office near the pier. Several lamps shone brightly.' };
+  const updates = 'several lamps shone brightly'.split(' ').map((segment, i) => ({
+    isFinal: true, atActiveMs: 320 * (i + 1),
+    hypotheses: [{ transcript: segment, confidence: 0.9, segments: [{
+      segment, startTimeMillis: i * 320, endTimeMillis: (i + 1) * 320, confidence: 0.9,
+    }] }],
+  }));
+  const ending = practiceUpdates(sample, updates, wav);
+  const statuses = [...Array(8).fill('omitted'), ...Array(4).fill('good')];
+  assert.deepEqual(ending.result.words.map(w => w.status), statuses);
+  assert.equal(ending.result.spokenWords, 4);
+  assert.equal(ending.result.paceWpm, 60);
+  assert.equal(ending.chunks.length, 1);
+  const response = await assess(ending, wav, sample.locale, async (bytes, text) => {
+    assert.equal(text, sample.reference);
+    assert.equal(wavDurationMs(bytes), 1880, 'include the ending and normal trailing padding');
+    return { RecognitionStatus: 'Success', NBest: [{ PronScore: 67, AccuracyScore: 98, Words: text.split(' ').map((Word, i) => ({
+      Word, ErrorType: i < 8 ? 'Omission' : 'None', AccuracyScore: i < 8 ? 0 : 98,
+    })) }] };
+  });
+  assert.deepEqual(response.coverage, { assessed: 12, missing: [], unanchored: 0 });
+  assert.deepEqual(response.result.words.map(w => w.status), statuses);
+  assert.deepEqual(practiceUpdates(sample, updates.slice(0, -1), wav).chunks, []);
+}
+
 // The live cursor stopped in the first sentence. A later final can
 // establish where the reader continued without approving "stop" for "finish".
 {

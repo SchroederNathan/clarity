@@ -217,7 +217,18 @@ A short connector like “the” in “before the end” can earn credit when
 both neighbours reach 0.75. A repeated edge or an intervening live match
 blocks the correction. This leaves the live cursor unchanged.
 
-If a missed opening left the cursor at the start, Stop requires two
+When a reader skips the first 2 to 12 words, Stop can locate a complete
+ending even if the live cursor never moved. For example, if the reader
+starts with “Several lamps shone brightly” and that is the entire last
+sentence, only those four words can earn credit. The first spoken word
+must be absent from the opening. The remaining text must match at least
+four first-choice words exactly, each with its own time and confidence
+of at least 0.75. A pause, a filler, a discourse marker or an ambiguous
+ending blocks this correction. The recovered times can anchor an
+assessment. Words already in the right positions keep their timing.
+
+With a less complete reading and the cursor still at the start, Stop
+can instead locate the reader using two
 nonoverlapping pairs of unique, literal first-choice words. Each pair
 needs a word of at least four letters and both confidences must reach
 0.75. Each recovered word must keep its original start and end times.
@@ -230,7 +241,8 @@ four confirmed first-choice words. All four need their own times,
 confidence of at least 0.75 and different spellings. At least two must
 have four or more letters. A gap or extra word breaks the run. Overlapping
 runs count once per word toward pace. The opening gets no credit from
-the later phrase, and without a live anchor there is no assessment clip.
+the later phrase. This form of basic credit alone cannot anchor an
+assessment clip.
 
 A short update can place “the” inside a skipped phrase, leaving the
 remaining words unmatched. At Stop, two independent timed phrases can
