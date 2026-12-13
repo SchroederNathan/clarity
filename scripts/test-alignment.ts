@@ -324,6 +324,47 @@ section('a skipped phrase followed by individual final words');
   ]) assert(a.forScoring() === a, 'no new credit for isolated, approximate or interrupted speech');
 }
 
+section('the first words after a skip can look like replacements until the next callback');
+{
+  const passage = 'The morning fog sits low over the valley, softening every edge it touches.';
+  function read(options: {
+    cumulative?: boolean; pause?: boolean; reranked?: boolean; repeated?: boolean; change?: boolean;
+  } = {}) {
+    const a = new PassageAligner(tokenizePassage(options.repeated ? passage.replace('valley', 'sits') : passage));
+    const parts = ['The morning fog sits', 'softening every', options.change ? 'hedge it touches' : 'edge it touches'];
+    let clock = 0;
+    let segments: NonNullable<AlignerEvent['segments']> = [];
+    for (const [i, text] of parts.entries()) {
+      if (options.pause && i === 1) clock += 1500;
+      const fresh = text.split(' ').map(segment => ({
+        segment, startTimeMillis: clock, endTimeMillis: clock += 280, confidence: 0.95,
+      }));
+      segments = options.cumulative ? segments.concat(fresh) : fresh;
+      a.handleEvent({
+        ...ev(segments.map(s => s.segment).join(' '), true, clock, segments),
+        ...(i === 1 && options.reranked ? { nativeTop: { transcript: 'something else' } } : {}),
+      });
+    }
+    return a;
+  }
+  for (const cumulative of [false, true]) {
+    const live = read({ cumulative });
+    const scored = live.forScoring();
+    assertEq(live.committedInsertions.map(t => t.substitutionMatchableIndex), [4],
+      'the two-word update alone looked like a replacement for low');
+    assertEq(scored.committedInsertions, [], 'the complete literal reading has no replacements');
+    assertEq(scored.refWordStatuses(), [
+      'matched', 'matched', 'matched', 'matched', 'skipped', 'skipped', 'skipped', 'skipped',
+      'matched', 'matched', 'matched', 'matched', 'matched',
+    ], 'locate exactly the four skipped words');
+    assertEq(scored.timeline[8]?.startMsInSegment, 1120, 'retain the original clock after the skip');
+    assertEq(live.matchedCount, 8, 'the live state is unchanged');
+  }
+  for (const a of [read({ pause: true }), read({ repeated: true }), read({ reranked: true }), read({ change: true })]) {
+    assert(a.forScoring() === a, 'preserve the prior decision without one unique, uninterrupted first-choice reading');
+  }
+}
+
 section('recover first-choice phrases after a dropout without replacing other final decisions');
 {
   const reference = 'Every morning we walk to the office and meet our friends there.';

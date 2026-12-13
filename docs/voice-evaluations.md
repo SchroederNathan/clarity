@@ -142,8 +142,12 @@ At Stop, scoring can recover two to four consecutive words that an earlier
 recognition gap left out of the passage. The phrase must be unique in the
 passage and in the timed transcript. Both ends need confident first choices.
 A short connector such as “and” can have lower confidence inside a longer
-phrase. Recovery preserves existing matches and the positions of hesitations,
-and leaves the live reading cursor alone.
+phrase. This preserves existing matches and the positions of hesitations.
+
+A short update after a skip can also look like a substitution. Scoring can
+reconsider that call when the complete first-choice transcript fits the
+passage exactly around one unambiguous gap. Each spoken word has to keep
+its original time. Both checks leave the live reading cursor alone.
 
 For a new failure, compare the script to the recognition result and listen to
 the WAV. A discrepancy that reproduces with the intended transcript can be

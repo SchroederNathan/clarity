@@ -1397,6 +1397,26 @@ export class PassageAligner {
       (!t.alternativeOnly || (s.alternativeOnly && s.afterMatchableIndex === t.afterMatchableIndex))));
   }
 
+  // A short final update can match the first word after a skip to an
+  // earlier, similar word. Only undo that decision when the complete
+  // transcript fits literally around one uniquely located gap.
+  private singleGapStart(tokens: TimedToken[]): number | null {
+    const gap = this.totalMatchable - tokens.length;
+    if (gap < 2 || gap > ALIGNMENT_LOOKAHEAD || tokens.length <= this.matchedCount ||
+        this.fillerCount || this.discourseMarkerCount) return null;
+    const start = tokens.findIndex((t, i) => t.norm !== this.refNorms[i]);
+    // The first mismatch fixes the latest possible start. The preceding
+    // word must differ from the last missing word, or an earlier start
+    // would explain the exact same reading.
+    if (start < 2 || tokens.length - start < 3 ||
+        tokens[start - 1].norm === this.refNorms[start + gap - 1]) return null;
+    for (let i = start; i < tokens.length; i++) {
+      if (tokens[i].norm !== this.refNorms[i + gap] ||
+          tokens[i].startMs - tokens[i - 1].endMs >= PAUSE_MIN_MS) return null;
+    }
+    return start;
+  }
+
   // One dropout can strand the rest of the reading as extras. Keep earlier
   // decisions and only restore first choices in an otherwise empty gap.
   private recoverLiteralPhrases(tokens: TimedToken[]): PassageAligner {
@@ -1491,13 +1511,14 @@ export class PassageAligner {
     const stranded = this.matchedCount < this.totalMatchable &&
       this.committedInsertions.some(t => !t.filler && !t.substitution);
     if (tokens.some(t => t.reranked)) return stranded ? this.recoverLiteralPhrases(tokens) : this;
+    const gapStart = this.singleGapStart(tokens);
     const contrasts = tokens.length === this.totalMatchable ? this.splitContrasts(tokens) : null;
     const extra = tokens.length > this.totalMatchable && this.hasSplitExtra(tokens);
     const hesitations = Array.from(this.finalHesitations, ([index, form]) => ({ index, form }))
       .filter(({ index }) => !this.finalBoundaries.includes(index) ||
         tokens[index].startMs - tokens[index - 1].endMs < PAUSE_MIN_MS);
     const boundaryHesitation = hesitations.some(h => this.finalBoundaries.includes(h.index));
-    if (!contrasts?.size && !extra && !stranded && !boundaryHesitation) return this;
+    if (gapStart == null && !contrasts?.size && !extra && !stranded && !boundaryHesitation) return this;
     const joined = new PassageAligner(this.tokenized);
     joined.handleEvent({
       isFinal: true, atActiveMs: tokens.at(-1)!.endMs, transcript: tokens.map(t => t.raw).join(' '),
@@ -1506,6 +1527,11 @@ export class PassageAligner {
         segment: t.raw, startTimeMillis: t.startMs, endTimeMillis: t.endMs, confidence: t.confidence,
       })),
     });
+    if (gapStart != null && !joined.committedInsertions.length && joined.matchedCount === tokens.length &&
+        tokens.every((t, i) => {
+          const hit = joined.timeline[i < gapStart ? i : i + this.totalMatchable - tokens.length];
+          return hit?.matchKind === 'exact' && hit.startMsInSegment === t.startMs && hit.endMsInSegment === t.endMs;
+        })) return joined;
     if ((stranded || boundaryHesitation) && this.recoversPhrase(joined, boundaryHesitation)) return joined;
     if (stranded && !extra && !contrasts?.size) return this.recoverLiteralPhrases(tokens);
     if (contrasts?.size) {
