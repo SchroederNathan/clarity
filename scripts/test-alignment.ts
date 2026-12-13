@@ -68,6 +68,35 @@ section('tokenizeTranscript');
   assertEq(timed.map(t => t.confidence), [undefined, undefined, 0.85], 'keep only per-word confidence');
 }
 
+section('adjacent iOS segment clocks');
+{
+  // The iOS bridge converts start and duration from seconds separately.
+  // 1.71 s + 0.30 s and 2.01 s describe the very same sample boundary.
+  const start = 2.01 * 1000;
+  const end = 1.71 * 1000 + 0.30 * 1000;
+  assert(start < end, 'fixture exercises conversion roundoff');
+  function read(at: number) {
+    const a = new PassageAligner(tokenizePassage('We agree'));
+    a.handleEvent({ ...ev('we', true, 2100, [
+      { segment: 'we', startTimeMillis: 1710, endTimeMillis: end },
+    ]), hesitations: [{ index: 1, form: 'uh' }] });
+    a.handleEvent(ev('agree', true, 2500, [
+      { segment: 'agree', startTimeMillis: at, endTimeMillis: 2410.0625 },
+    ]));
+    return a;
+  }
+  const live = read(start);
+  assert(!!live.assessmentEvidence(), 'roundoff cannot invalidate an entire sequence of final words');
+  assertEq(live.forScoring().fillerCount, 1, 'the two anchors still locate the hesitation');
+  assertEq(live.timeline[1]?.startMsInSegment, 2010, 'both sides resolve to the same boundary');
+  assertEq(live.timeline[1]?.endMsInSegment, 2410.0625, 'preserve a single sample at 16 kHz');
+  for (const at of [2009.999, 2009, 0, NaN]) {
+    const overlapping = read(at);
+    assert(!overlapping.assessmentEvidence(), 'overlapping or invalid clocks still disable joining');
+    assertEq(overlapping.forScoring().fillerCount, 0, 'never infer a filler across overlapping clocks');
+  }
+}
+
 // ---------------------------------------------------------------------------
 section('sequential interim/final progression');
 {

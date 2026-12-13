@@ -607,6 +607,13 @@ function heardOtherMember(
     (partner === other || partner === passage.norms[display]);
 }
 
+// iOS converts the start and duration from seconds separately. Round the
+// native clock to nanoseconds so that touching spans share an endpoint.
+// Keep malformed negative times visible to the clock checks.
+function segmentTime(ms: number): number {
+  return ms < 0 || Number.isInteger(ms) ? ms : Math.round(ms * 1_000_000) / 1_000_000;
+}
+
 /**
  * Split a transcript into normalized tokens. When recognizer segment timings
  * are provided, per-token end times are interpolated across each span.
@@ -625,7 +632,7 @@ export function tokenizeTranscript(
       let tokenEnd: number | null = null;
       if (startMs != null && endMs != null) {
         tokenStart = startMs + ((endMs - startMs) * i) / raws.length;
-        tokenEnd = startMs + ((endMs - startMs) * (i + 1)) / raws.length;
+        tokenEnd = i === raws.length - 1 ? endMs : startMs + ((endMs - startMs) * (i + 1)) / raws.length;
       }
       // A phrase average cannot establish confidence in an individual word.
       out.push({ raw, norm, startMs: tokenStart, endMs: tokenEnd,
@@ -636,7 +643,7 @@ export function tokenizeTranscript(
   const usable = segments?.filter((s) => s.segment.trim().length > 0) ?? [];
   if (usable.length > 0) {
     for (const seg of usable) {
-      pushTokens(seg.segment, seg.startTimeMillis, seg.endTimeMillis, seg.confidence);
+      pushTokens(seg.segment, segmentTime(seg.startTimeMillis), segmentTime(seg.endTimeMillis), seg.confidence);
     }
     if (out.length > 0) return out;
   }
