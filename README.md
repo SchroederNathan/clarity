@@ -114,7 +114,7 @@ EAS. These are the groups that matter during setup:
 | Private packages | `HUGEICONS_TOKEN` | Required when installing dependencies |
 | Native Google sign-in | `EXPO_PUBLIC_CLERK_GOOGLE_WEB_CLIENT_ID`, `EXPO_PUBLIC_CLERK_GOOGLE_IOS_CLIENT_ID`, `EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME` | Required for configured native Google sign-in; iOS values vary by app variant |
 | Generated features | `AI_GATEWAY_API_KEY` | Enables coaching, generated word-practice passages, and model pronunciation audio |
-| Pronunciation assessment | `EXPO_PUBLIC_AZURE_SPEECH_KEY`, `EXPO_PUBLIC_AZURE_SPEECH_REGION` | Optional; local alignment supplies fallback scoring |
+| Pronunciation assessment | `AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION` | Set on Convex for the app. The optional voice evaluation reads them locally. Keep both out of the client bundle. |
 | Purchases | `EXPO_PUBLIC_RC_IOS_API_KEY`, `EXPO_PUBLIC_RC_ANDROID_API_KEY` | Required in release builds; development builds use the RevenueCat Test Store by default |
 | Local QA | `EXPO_PUBLIC_MOCK_PRACTICE`, `EXPO_PUBLIC_DEV_SIGNIN_EMAIL`, `EXPO_PUBLIC_DEV_SIGNIN_PASSWORD` | Optional scripted speech and local test-account sign-in |
 | Build behavior | `APP_VARIANT`, `EXPO_PUBLIC_OBSERVE_IN_DEV` | Selects the app variant and optionally sends debug telemetry |

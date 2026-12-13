@@ -247,8 +247,10 @@ into the run directory. Keep recordings private and delete runs when done.
 
 `bun run eval:voice --audio --azure --seed 1337 --speaker james --session 1`
 sends synthesized chunks directly to Azure Speech and can incur charges.
-Provide `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION` in the developer shell,
-outside the app bundle. Only use a resource authorized for evaluation.
+Provide `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION` in the developer shell
+or an owner-only, ignored `.env.local` in the checkout running Bun.
+Do not use the `EXPO_PUBLIC_` prefix. The app uses the settings on Convex.
+Only use a resource authorized for evaluation.
 The cache is keyed by region, locale, assessment settings, reference and
 WAV bytes. Replay requires no credentials. The offline suite exercises a
 captured provider response. Neither mode requests paid coaching or measures
