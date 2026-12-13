@@ -1,7 +1,8 @@
 import { useClerk, useUser } from '@clerk/expo';
 import { useMutation } from 'convex/react';
-import { CheckmarkCircle02Icon } from '@hugeicons-pro/core-solid-rounded';
-import { AiSparklesIcon, ArrowRight01Icon } from '@hugeicons-pro/core-stroke-rounded';
+import CheckmarkCircle02Icon from '@hugeicons-pro/core-solid-rounded/CheckmarkCircle02Icon';
+import AiSparklesIcon from '@hugeicons-pro/core-stroke-rounded/AiSparklesIcon';
+import ArrowRight01Icon from '@hugeicons-pro/core-stroke-rounded/ArrowRight01Icon';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import * as Haptics from 'expo-haptics';
 import { Observe } from 'expo-observe';

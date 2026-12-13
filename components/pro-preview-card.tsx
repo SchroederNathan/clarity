@@ -1,9 +1,7 @@
-import {
-  AiSparklesIcon,
-  AudioWave01Icon,
-  Target02Icon,
-} from '@hugeicons-pro/core-stroke-rounded';
-import { Mic02Icon } from '@hugeicons-pro/core-solid-rounded';
+import AiSparklesIcon from '@hugeicons-pro/core-stroke-rounded/AiSparklesIcon';
+import AudioWave01Icon from '@hugeicons-pro/core-stroke-rounded/AudioWave01Icon';
+import Target02Icon from '@hugeicons-pro/core-stroke-rounded/Target02Icon';
+import Mic02Icon from '@hugeicons-pro/core-solid-rounded/Mic02Icon';
 import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react-native';
 import { router } from 'expo-router';
 import { useState } from 'react';

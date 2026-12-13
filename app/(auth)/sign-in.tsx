@@ -1,4 +1,4 @@
-import { AppleIcon } from '@hugeicons-pro/core-solid-rounded';
+import AppleIcon from '@hugeicons-pro/core-solid-rounded/AppleIcon';
 import { useClerk, useSignIn } from '@clerk/expo';
 import { useSignInWithApple } from '@clerk/expo/apple';
 import { useSignInWithGoogle } from '@clerk/expo/google';

@@ -1,4 +1,5 @@
-import { PlayIcon, VolumeHighIcon } from '@hugeicons-pro/core-solid-rounded';
+import PlayIcon from '@hugeicons-pro/core-solid-rounded/PlayIcon';
+import VolumeHighIcon from '@hugeicons-pro/core-solid-rounded/VolumeHighIcon';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import * as Haptics from 'expo-haptics';
 import { Fragment } from 'react';

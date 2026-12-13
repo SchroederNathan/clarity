@@ -1,4 +1,6 @@
-import { AudioLinesIcon, Chart02Icon, Home07Icon } from '@hugeicons-pro/core-solid-rounded';
+import AudioLinesIcon from '@hugeicons-pro/core-solid-rounded/AudioLinesIcon';
+import Chart02Icon from '@hugeicons-pro/core-solid-rounded/Chart02Icon';
+import Home07Icon from '@hugeicons-pro/core-solid-rounded/Home07Icon';
 import { useRouter } from 'expo-router';
 import { Tabs, TabList, TabSlot, TabTrigger } from 'expo-router/ui';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';

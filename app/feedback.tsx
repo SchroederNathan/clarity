@@ -1,11 +1,9 @@
-import {
-  AiSparklesIcon,
-  AnalyticsUpIcon,
-  ArrowDown01Icon,
-  ArrowUp01Icon,
-  AudioWave01Icon,
-  BookBookmark02Icon,
-} from '@hugeicons-pro/core-stroke-rounded';
+import AiSparklesIcon from '@hugeicons-pro/core-stroke-rounded/AiSparklesIcon';
+import AnalyticsUpIcon from '@hugeicons-pro/core-stroke-rounded/AnalyticsUpIcon';
+import ArrowDown01Icon from '@hugeicons-pro/core-stroke-rounded/ArrowDown01Icon';
+import ArrowUp01Icon from '@hugeicons-pro/core-stroke-rounded/ArrowUp01Icon';
+import AudioWave01Icon from '@hugeicons-pro/core-stroke-rounded/AudioWave01Icon';
+import BookBookmark02Icon from '@hugeicons-pro/core-stroke-rounded/BookBookmark02Icon';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import * as Haptics from 'expo-haptics';
 import { router, Stack } from 'expo-router';

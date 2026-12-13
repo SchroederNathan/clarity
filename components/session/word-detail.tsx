@@ -1,6 +1,8 @@
 import { usePaywall } from '@/hooks/use-paywall';
 import { isUpgradeError } from '@/services/pro-access';
-import { Cancel01Icon, Mic01Icon, VolumeHighIcon } from '@hugeicons-pro/core-stroke-rounded';
+import Cancel01Icon from '@hugeicons-pro/core-stroke-rounded/Cancel01Icon';
+import Mic01Icon from '@hugeicons-pro/core-stroke-rounded/Mic01Icon';
+import VolumeHighIcon from '@hugeicons-pro/core-stroke-rounded/VolumeHighIcon';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';

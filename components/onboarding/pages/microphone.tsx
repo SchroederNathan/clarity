@@ -1,5 +1,7 @@
-import { Mic01Icon, Shield01Icon, VoiceIcon } from '@hugeicons-pro/core-stroke-rounded';
-import { Tick02Icon } from '@hugeicons-pro/core-stroke-rounded';
+import Mic01Icon from '@hugeicons-pro/core-stroke-rounded/Mic01Icon';
+import Shield01Icon from '@hugeicons-pro/core-stroke-rounded/Shield01Icon';
+import VoiceIcon from '@hugeicons-pro/core-stroke-rounded/VoiceIcon';
+import Tick02Icon from '@hugeicons-pro/core-stroke-rounded/Tick02Icon';
 import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react-native';
 import * as Haptics from 'expo-haptics';
 import { ExpoSpeechRecognitionModule } from 'expo-speech-recognition';

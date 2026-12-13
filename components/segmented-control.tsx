@@ -1,4 +1,4 @@
-import { SquareLock02Icon } from '@hugeicons-pro/core-stroke-rounded';
+import SquareLock02Icon from '@hugeicons-pro/core-stroke-rounded/SquareLock02Icon';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';

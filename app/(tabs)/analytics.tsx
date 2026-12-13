@@ -2,16 +2,14 @@ import { useProAccess } from '@/hooks/use-pro-access';
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { usePaywall } from '@/hooks/use-paywall';
-import {
-  AnalyticsUpIcon,
-  ArrowRight01Icon,
-  BookBookmark02Icon,
-  CheckmarkBadge01Icon,
-  Clock01Icon,
-  FireIcon,
-  Mic01Icon,
-  StarIcon,
-} from '@hugeicons-pro/core-stroke-rounded';
+import AnalyticsUpIcon from '@hugeicons-pro/core-stroke-rounded/AnalyticsUpIcon';
+import ArrowRight01Icon from '@hugeicons-pro/core-stroke-rounded/ArrowRight01Icon';
+import BookBookmark02Icon from '@hugeicons-pro/core-stroke-rounded/BookBookmark02Icon';
+import CheckmarkBadge01Icon from '@hugeicons-pro/core-stroke-rounded/CheckmarkBadge01Icon';
+import Clock01Icon from '@hugeicons-pro/core-stroke-rounded/Clock01Icon';
+import FireIcon from '@hugeicons-pro/core-stroke-rounded/FireIcon';
+import Mic01Icon from '@hugeicons-pro/core-stroke-rounded/Mic01Icon';
+import StarIcon from '@hugeicons-pro/core-stroke-rounded/StarIcon';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import { GlassContainer } from 'expo-glass-effect';
 import { useEffect, useMemo, useState } from 'react';
