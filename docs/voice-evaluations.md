@@ -128,6 +128,12 @@ its relative position in the recording. Word times are never filled in from
 those estimates. This isolates phrase handling and does not reproduce
 microphone conditions, interruptions or mobile recognition latency.
 
+At Stop, scoring can recover a pair of consecutive words that an earlier
+recognition gap left out of the passage. The pair must be unique in the
+passage and in the timed transcript. Both words need confident first
+choices, even if the selector preferred another alternative elsewhere.
+This recovery leaves the live reading cursor alone.
+
 For a new failure, compare the script to the recognition result and listen to
 the WAV. A discrepancy that reproduces with the intended transcript can be
 investigated in alignment or scoring. A discrepancy confined to audio may
@@ -239,6 +245,11 @@ or out-of-order winners provide no reliable sound name.
   result. `basicFlaggedAlternates` shows what the live transcript flagged
   on the same takes, including in detailed runs. Basic alignment accepts some
   similar spellings, so only detailed runs fail for a missed alternate.
+  Basic feedback labels an unrecognized word as **Unmatched**. The internal
+  `omitted` count includes both genuine skips and recognition mismatches.
+  A confident difference in the first consonant of a short word between
+  two exact matches can count as a mismatch while still advancing the
+  cursor and contributing to pace. It supplies no sound-level judgment.
 - **Paired targets** compare each swapped position with the same position in
   the clean read. Odd sessions are controls. The next even session uses the
   same voice, words, requested rate and planned timings with five changes.
@@ -287,8 +298,11 @@ still has to repeat within eight attempts or the test stops before scoring.
 Recognition runs once. Ordinary
 audio batches use the first render unless you include this flag.
 
-The bridge requests the app's English (US) locale and
-vocabulary hints. Apple's file transcriber may ignore hints. The runner saves
+The macOS bridge uses `SpeechTranscriber` for saved files. The iOS app
+uses `SFSpeechRecognizer` through `expo-speech-recognition`. The two
+engines can return different text, timestamps and confidence scores.
+The bridge requests the app's English (US) locale and vocabulary hints.
+Apple's file transcriber may ignore hints. The runner saves
 up to five native alternatives for each final phrase. It uses Practice's
 passage-aware selector on those phrases, then compares the combined result
 with the original top transcript before scoring. Replay of older runs uses
