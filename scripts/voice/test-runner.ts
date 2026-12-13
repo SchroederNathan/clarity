@@ -300,6 +300,19 @@ try {
   assert.equal(labeled.take.reference, 'We — agree now', 'the recognizer never sees the label');
   assert.equal(recordingTranscript(labeled.take), 'We uh — agree now');
   assert.equal(recordingTranscript(several.take), 'uh We — agree uh um now uh');
+  const skipped = { ...entry, reference: 'One — two three four five', omittedMatchableIndices: [0, 2],
+    fillers: [annotation(-1), annotation(1, 'um'), annotation(4)] };
+  writeFileSync(manifest, JSON.stringify([skipped]));
+  const [partial] = loadCorpus(manifest);
+  assert.equal(partial.take.reference, skipped.reference, 'recognition still uses the complete prompt');
+  assert.deepEqual(partial.take.omitted, [0, 3], 'labels map to display positions once');
+  assert.equal(recordingTranscript(partial.take), 'uh — two um four five uh');
+  for (const omittedMatchableIndices of [[-1], [0.5], [3], [0, 0], [1, 0], [0, 1, 2]]) {
+    writeFileSync(manifest, JSON.stringify([{ ...entry, omittedMatchableIndices }]));
+    assert.throws(() => loadCorpus(manifest));
+  }
+  writeFileSync(manifest, JSON.stringify([{ ...skipped, fillers: [annotation(2)] }]));
+  assert.throws(() => loadCorpus(manifest), /spoken word/);
 
   // Validate the wire request without credentials or an external call.
   const settings = { region: 'westus', key: 'test-only', cache: join(dir, 'cache') };
@@ -475,6 +488,22 @@ try {
   assert.match(mixed().stderr, /Expected clean human controls/);
   assert.match(stops().stderr, /Expected clean human controls/);
   assert.match(clockProbe().stderr, /Expected saved Apple phrases/);
+  const delayedStart = { ...entry, reference: 'Please start here we agree now', omittedMatchableIndices: [0, 1, 2] };
+  writeFileSync(manifest, JSON.stringify([delayedStart]));
+  const [late] = loadCorpus(manifest);
+  writeFileSync(join(reader, 'case.json'), JSON.stringify({
+    ...annotated, take: late.take, recognition: { transcript: 'we agree now', confidence: 1 },
+  }));
+  const lateReplay = cli('--replay', reader);
+  assert.equal(lateReplay.status, 0, lateReplay.stderr);
+  const lateReport = JSON.parse(lateReplay.stdout);
+  assert.deepEqual(lateReport.recognition, { words: 3, edits: 0, wordErrorRate: 0 });
+  assert.equal(lateReport.omitted, 3);
+  assert.equal(lateReport.clean, 3);
+  assert.equal(lateReport.unchangedReadings.sessions, 0);
+  assert.deepEqual(lateReport.judgment.omissionVerdicts.map((w: { index: number }) => w.index), [0, 1, 2]);
+  assert.match(gaps().stderr, /Expected clean human controls/);
+  assert.match(cli('--reassess', reader, '--azure', '--max-requests', '0').stderr, /requires saved synthetic audio/);
   const left = timed('we', 701, 1001);
   const right = timed('agree now', 1001, 1150);
   const clocks = JSON.stringify({

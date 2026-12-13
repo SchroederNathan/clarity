@@ -809,8 +809,17 @@ The second recording says “We um agree on the next step.” Keep “um” out
 of the reference. Only evaluation uses the label, including the transcript
 used for word error rate. List labeled “um” and “uh” events in spoken
 order. Count words from zero, skipping punctuation-only tokens. Use -1
-for a hesitation before the first word. Omit `fillers` for verbatim controls.
-Only those controls can be used with the human reference probes.
+for a hesitation before the first word.
+
+If the reader skipped words, keep the entire prompt in `reference`.
+For example, a recording of “agree now” against “We all agree now” has
+`"omittedMatchableIndices": [0, 1]`. Use the same zero-based numbering,
+list each position once in increasing order and leave at least one spoken
+word. Anchor a filler to the last word actually spoken, or use -1 at the
+start. The recognizer gets the full prompt. The word error rate compares
+its transcript with the words that were actually spoken. The omission
+check separately tests whether Clarity identified the skips.
+Use verbatim controls without skips or fillers for the reference probes.
 
 The target defaults to 150. Human recordings stay local and cannot
 be combined with `--azure`. The runner copies audio
