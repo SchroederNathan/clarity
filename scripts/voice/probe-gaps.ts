@@ -9,7 +9,9 @@ function counts() {
     newBefore: 0, newAfter: 0, trialsWithNewAfter: 0, cleared: 0 };
 }
 
-const { seed, recordings, controls, passageGaps } = humanControls('probe-gaps.ts', { allowPassageGaps: true });
+const { seed, recordings, controls, passageGaps, opening } = humanControls('probe-gaps.ts', {
+  allowPassageGaps: true, allowOpening: true,
+});
 const whole = counts(), streamed = counts();
 const trials = [];
 for (const control of controls) {
@@ -17,7 +19,7 @@ for (const control of controls) {
   const passage = tokenizePassage(take.reference);
   const { matchableIndices } = passage;
   const hash = createHash('sha256').update(seed + '/' + wavHash).digest();
-  const candidates = gapChoices(passage, passageGaps ? hash : undefined);
+  const candidates = gapChoices(passage, passageGaps ? hash : undefined, opening ? 'opening' : 'interior');
   if (!candidates.length) continue;
   const { index, phrase } = candidates[hash.readUInt32LE() % candidates.length];
   const omitted = phrase.map((_, i) => index + i);
@@ -54,6 +56,7 @@ for (const control of controls) {
 }
 if (!trials.length) throw new Error('No eligible gaps in the supplied recordings');
 console.log(JSON.stringify({
-  seed, ...(passageGaps && { gapSource: 'passages' }), recordings, ineligible: recordings - trials.length, whole, streamed: streamed.trials ? streamed : null, trials,
+  seed, ...(passageGaps && { gapSource: 'passages' }), ...(opening && { gapPosition: 'opening' }),
+  recordings, ineligible: recordings - trials.length, whole, streamed: streamed.trials ? streamed : null, trials,
 }, null, 2));
 if ([whole, streamed].some(c => c.trials !== c.complete)) process.exitCode = 1;

@@ -55,10 +55,18 @@ const defaults = wordReplacements([
   ['talk', 'walk'], ['look', 'book'], ['get', 'pet'], ['make', 'take'],
 ]);
 
-export function gapChoices({ norms, matchableIndices, sentences }: TokenizedPassage, draw?: Buffer) {
+export function gapChoices(
+  { norms, matchableIndices, sentences }: TokenizedPassage, draw?: Buffer, position: 'opening' | 'interior' = 'interior',
+) {
   // The first eight hash bytes already select the substitution and gap.
   const choices = draw ? (pool ??= passagePhrases()).map((group, i) =>
     group[draw.readUInt32LE(8 + i * 4) % group.length].split(' ')) : phrases;
+  if (position === 'opening') {
+    // Insert ahead of leading punctuation too. The first spoken word
+    // must not also be a plausible match inside the skipped phrase.
+    const first = norms[matchableIndices[0]];
+    return first ? choices.filter(p => !p.includes(first)).map(phrase => ({ index: 0, phrase })) : [];
+  }
   // Keep two words before and three after the gap. Don't split at a
   // sentence boundary, next to punctuation alone or against a repeated word.
   return matchableIndices.slice(2, -2).flatMap(index => {

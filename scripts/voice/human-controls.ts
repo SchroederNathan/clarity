@@ -10,12 +10,15 @@ import { wordReplacements } from './reference-edits';
 import { measureAudio } from './render';
 
 /** The probes edit only the reference text of a saved verbatim read. */
-export function humanControls(script: string, { allowPassageGaps = false, allowWordPairs = false } = {}) {
+export function humanControls(script: string, {
+  allowPassageGaps = false, allowOpening = false, allowWordPairs = false,
+} = {}) {
   const { values, positionals } = parseArgs({
     args: process.argv.slice(2), allowPositionals: true,
     options: {
       seed: { type: 'string' },
       ...(allowPassageGaps && { 'passage-gaps': { type: 'boolean' as const } }),
+      ...(allowOpening && { opening: { type: 'boolean' as const } }),
       ...(allowWordPairs && { 'word-pairs': { type: 'string' as const } }),
     },
   });
@@ -23,7 +26,8 @@ export function humanControls(script: string, { allowPassageGaps = false, allowW
   if (positionals.length !== 1 || !Number.isInteger(seed) || seed < 0 || seed >= 2 ** 32 ||
       (values.seed !== undefined && !/^\d+$/.test(values.seed))) {
     throw new Error(`Usage: bun scripts/voice/${script} <human run or take> [--seed N]` +
-      (allowPassageGaps ? ' [--passage-gaps]' : '') + (allowWordPairs ? ' [--word-pairs FILE]' : ''));
+      (allowPassageGaps ? ' [--passage-gaps]' : '') + (allowOpening ? ' [--opening]' : '') +
+      (allowWordPairs ? ' [--word-pairs FILE]' : ''));
   }
   const pairs = typeof values['word-pairs'] === 'string' ? readFileSync(values['word-pairs']) : undefined;
   const replacements = pairs && wordReplacements(JSON.parse(pairs.toString('utf8')));
@@ -49,7 +53,10 @@ export function humanControls(script: string, { allowPassageGaps = false, allowW
       yield { name: basename(path), take, recognition, recognizer, wavHash, wav, audio: measureAudio(wav) };
     }
   }
-  return { seed, recordings: paths.length, controls: read(), passageGaps: !!values['passage-gaps'], replacements, wordPairsHash };
+  return {
+    seed, recordings: paths.length, controls: read(), passageGaps: !!values['passage-gaps'],
+    opening: !!values.opening, replacements, wordPairsHash,
+  };
 }
 
 /** Score different passages against exactly the same audio and hypotheses.

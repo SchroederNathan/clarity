@@ -609,6 +609,23 @@ try {
   assert.equal(variedGap.stdout, gaps(reader, '42', '--passage-gaps').stdout);
   assert.notEqual(checkPassageGap(variedGap), checkPassageGap(gaps(reader, '43', '--passage-gaps')));
   assert.equal(gapResult.gapSource, undefined, 'the original six-phrase probe keeps its report format');
+  assert.equal(gapResult.gapPosition, undefined);
+  for (const options of [['--opening'], ['--opening', '--passage-gaps']]) {
+    const attempt = gaps(controls, '42', ...options);
+    assert(attempt.stdout, attempt.stderr);
+    assert.equal(attempt.stdout, gaps(reader, '42', ...options).stdout);
+    const report = JSON.parse(attempt.stdout);
+    assert.equal(report.gapPosition, 'opening');
+    assert.equal(report.gapSource, options.length === 2 ? 'passages' : undefined);
+    const { phrase, omitted, streamed } = report.trials[0];
+    assert.deepEqual(omitted, phrase.split(' ').map((_: string, i: number) => i));
+    assert(!phrase.split(' ').includes('red'), 'the first spoken word cannot identify a slot in the gap');
+    assert.equal(report.streamed.detected, omitted.length - streamed.missed.length);
+    assert.deepEqual(streamed.before, []);
+    assert.deepEqual(streamed.after, streamed.editedFlags, 'the original transcript had no errors');
+    assert.equal(gaps().stdout, gapRun.stdout, 'older seeds keep their interior gaps');
+  }
+  assert.match(mixed(controls, '42', '--opening').stderr, /opening/, 'only the gap probe supports an opening');
   assert.equal(readFileSync(join(reader, 'case.json'), 'utf8'), gapInput);
   const stopped = stops();
   assert.equal(stopped.status, 0, stopped.stderr || stopped.stdout);
