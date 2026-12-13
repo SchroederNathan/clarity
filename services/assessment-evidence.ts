@@ -17,7 +17,7 @@ const vowelSymbols: Record<string, readonly string[]> = {
   u: ['ʌ', 'ʊ', 'u'], ee: ['i', 'iː'], ea: ['i', 'iː', 'ɛ'], oa: ['oʊ', 'əʊ'],
 };
 
-function supportsContrast(word: MappedWord, expected: string, heard: string) {
+function supportsContrast(word: MappedWord, expected: string, heard: string, tentative: boolean) {
   if (expected.length < 3 || heard.length < 3 || !/^[a-z]+$/.test(expected + heard)) return false;
   const left = soundSlots(expected);
   const right = soundSlots(heard);
@@ -33,6 +33,8 @@ function supportsContrast(word: MappedWord, expected: string, heard: string) {
     const phone = word.phonemes[slot];
     const top = phone.heard?.[0];
     if (!top || top.score < 80) return false;
+    const original = phone.heard?.find(candidate => candidate.phoneme === phone.phoneme);
+    if (tentative && top.score - (original?.score ?? 0) < 40) return false;
     const symbols = (s: string) => vowelSymbols[s] ?? [s];
     return symbols(from).includes(phone.phoneme) && symbols(to).includes(top.phoneme);
   }
@@ -40,7 +42,7 @@ function supportsContrast(word: MappedWord, expected: string, heard: string) {
   // contrast if the disputed sound itself is weak. Silence, additions and
   // changed spelling alone are not evidence of a pronunciation problem.
   const score = word.soundScores[slot];
-  if (score == null || score >= 80) return false;
+  if (tentative || score == null || score >= 80) return false;
   const families = [
     ['p', 'b'], ['t', 'd'], ['k', 'g'], ['f', 'v'], ['s', 'z', 'ʃ'], ['tʃ', 'dʒ'],
     ['l', 'ɹ'], ['v', 'w'], ['θ', 's', 't', 'f'],
@@ -111,17 +113,21 @@ export function reconcileAssessment(
         live.segmentIndex === chunk.segmentIndex && live.heardNorm === norms[display] &&
         (live.confidence == null || live.confidence === -1 || (live.confidence >= 0.5 && live.confidence <= 1)) &&
         word.score != null && word.score >= 30 && scores && scores.length >= 2 &&
-        scores.some(s => s != null && s >= 60) && !scores.some(s => s == null || s < 15) &&
+        scores.some(s => s != null && s >= 70) && !scores.some(s => s == null || s < 15) &&
         !clearSoundConflict(word)) {
       // Avoid a categorical correction for a marginal rating contradicted
       // by exact recognition. Keep the original score and all sound detail.
       mapped.words.set(display, { ...word, verdict: 'good' });
       continue;
     }
+    // A fuzzy spelling alone is particularly unreliable in continuous
+    // reading. Without a confident live word require a clear named change.
+    const tentative = live?.matchKind === 'fuzzy' &&
+      !(live.confidence != null && live.confidence >= 0.75 && live.confidence <= 1);
     if (word.verdict === 'good' && heard &&
         timeline[m - 1]?.segmentIndex === chunk.segmentIndex && timeline[m + 1]?.segmentIndex === chunk.segmentIndex &&
         timeline[m - 1]?.matchKind === 'exact' && timeline[m + 1]?.matchKind === 'exact' &&
-        supportsContrast(word, norms[display], heard)) {
+        supportsContrast(word, norms[display], heard, tentative)) {
       mapped.words.set(display, { ...word, verdict: 'mispronounced' });
       continue;
     }

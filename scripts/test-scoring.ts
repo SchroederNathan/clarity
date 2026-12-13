@@ -475,7 +475,11 @@ section('detailed scoring cross-checks recognition and sound evidence');
   assertEq(check('ship', assessed).status, 'good', 'a phoneme alternative alone is inconclusive');
   assertEq(check('shop', assessed).status, 'good', 'wrong vowel alternative cannot corroborate the live word');
   const unnamed = { ...assessed, Phonemes: assessed.Phonemes.map(p => ({ AccuracyScore: p.AccuracyScore })) };
-  assertEq(check('sheep', unnamed).status, 'mispronounced', 'weak sound corroborates a localized vowel contrast');
+  assertEq(check('sheep', unnamed).status, 'good', 'a fuzzy match plus unnamed sounds cannot identify the vowel');
+  assertEq(result('Say sheep again', [unnamed], ship, 0.9).words[1].status,
+    'mispronounced', 'a confident alternative and a weak sound agree on a localized vowel contrast');
+  assertEq(result('Say sheep again', [unnamed], ship, 0.2).words[1].status,
+    'good', 'weak live evidence with no named sound cannot create a new flag');
   assertEq(check('sheep', { ...unnamed, Phonemes: [100, 100, 100].map(AccuracyScore => ({ AccuracyScore })) })
     .status, 'good', 'strong sounds without named disagreement stay clear');
   const marginal = { ...unnamed, ErrorType: 'Mispronunciation', AccuracyScore: 55 };
