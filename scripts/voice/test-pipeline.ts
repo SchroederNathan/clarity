@@ -3,6 +3,7 @@ import { audioPauses } from '@/services/audio-pauses';
 import { buildWavHeader, wavDurationMs } from '@/services/wav';
 import response from '../fixtures/azure-phoneme-response.json';
 import { assess, judge, practice, recognitionEdits, scriptedSpeech } from './pipeline';
+import { historyRecord, summarize } from './report';
 import { generateTake, speakers } from './speakers';
 
 // Pin the actual labels as well as the seed. Removing the injections shouldn't
@@ -16,10 +17,12 @@ const expected = [
 for (const [i, speaker] of speakers.entries()) {
   const take = generateTake(speaker, 1337, 1);
   const run = practice(take, scriptedSpeech(take));
-  const { expected: e, issues, missedAlternates, coach } = judge(take, run.result);
+  const { expected: e, issues, missedAlternates, coach, events } = judge(take, run.result, undefined, run.base.insertions);
   assert.equal(coach.mode, speaker.id === 'james' ? 'drill' : 'passage');
   assert.deepEqual([e.omitted, e.fillers, e.markers, e.pauses, e.alternates], expected[i], speaker.id);
   assert.deepEqual(issues, [], speaker.id);
+  assert.equal(events?.fillers.matched.length, e.fillers);
+  assert.equal(events?.markers.matched.length, e.markers);
   assert.equal(missedAlternates, null, 'basic scoring never evaluates pronunciation');
   assert(run.chunks.length && run.chunks.every(c => c.endMs - c.startMs <= 28_000));
   if (speaker.id === 'emma') assert.equal(run.chunks.length, 2);
@@ -51,6 +54,36 @@ const sarah = generateTake(speakers[1], 1337, 1);
 const clean = { transcript: sarah.reference, confidence: 1 };
 assert(judge(sarah, practice(sarah, clean).result).issues.includes('fillers'));
 assert.deepEqual(recognitionEdits('Testing, one two.', 'testing two too'), { words: 3, edits: 2 });
+
+// One duplicate near the start and one missing hesitation near the end.
+// Counts alone would clear this case. A one-word boundary shift is fine.
+const shifted = scriptedSpeech(sarah).transcript
+  .replace('some you know butter,', 'some butter, you know')
+  .replace('she uh said', 'she uhh uh said')
+  .replace('batter uh better', 'batter better');
+const shiftedRun = practice(sarah, { transcript: shifted, confidence: 1 });
+const shiftedGrade = judge(sarah, shiftedRun.result, undefined, shiftedRun.base.insertions);
+assert.deepEqual(shiftedGrade.issues, ['filler-events']);
+assert.equal(shiftedGrade.events?.fillers.matched.length, 2, 'a bigram counts once and uhh matches uh');
+assert.deepEqual(shiftedGrade.events?.fillers.extra, [{ text: 'uh', afterMatchableIndex: 6 }]);
+assert.deepEqual(shiftedGrade.events?.fillers.missed, [{ text: 'uh', afterMatchableIndex: 34 }]);
+const liam = generateTake(speakers[9], 1337, 1);
+const markerRun = practice(liam, {
+  transcript: scriptedSpeech(liam).transcript.replace('well', 'so'), confidence: 1,
+});
+const markerGrade = judge(liam, markerRun.result, undefined, markerRun.base.insertions);
+assert.deepEqual(markerGrade.issues, ['marker-events'], 'the wrong marker at the correct position is a miss');
+const eventSummary = summarize([
+  { speaker: sarah.speaker, session: 1, judgment: shiftedGrade, path: 'sarah',
+    record: historyRecord(sarah, shiftedRun.result, shiftedGrade) },
+  { speaker: liam.speaker, session: 1, judgment: markerGrade, path: 'liam',
+    record: historyRecord(liam, markerRun.result, markerGrade) },
+]);
+assert.deepEqual(eventSummary.totals.fillerEvents, { matched: 2, missed: 1, extra: 1, precision: 2 / 3, recall: 2 / 3 });
+assert.deepEqual(eventSummary.totals.markerEvents, { matched: 1, missed: 1, extra: 1, precision: 0.5, recall: 0.5 });
+assert.equal(eventSummary.speakers[0].markerEvents?.recall, null);
+assert.equal(eventSummary.speakers[1].fillerEvents?.precision, null);
+assert.equal(eventSummary.totals.coverage, null, 'basic feedback has no detailed coverage');
 
 // Replay a captured provider response through slicing, parsing, anchoring and coaching.
 const reference = 'the deep-sea northern';
@@ -87,10 +120,21 @@ pcm.fill(0, 0, 16_000);
 assert.equal(audioPauses(wav)?.pauseCount, 0, 'leading silence is not a pause');
 const partial = structuredClone(response);
 partial.NBest[0].Words.pop();
-assert.deepEqual((await assess(run, wav, take.locale, async () => partial)).coverage.missing, [2]);
+const incomplete = await assess(run, wav, take.locale, async () => partial);
+assert.deepEqual(incomplete.coverage.missing, [2]);
 partial.NBest[0].Words = [{ ...partial.NBest[0].Words[0], Word: 'unrelated' }];
 await assert.rejects(assess(run, wav, take.locale, async () => partial), /No assessed words matched/);
-const graded = judge(take, detailed);
+const graded = judge(take, detailed, undefined, run.base.insertions);
+const azureSummary = summarize([{ result: detailed, coverage }, incomplete].map((item, i) => {
+  const judgment = judge(take, item.result, undefined, run.base.insertions);
+  return { speaker: take.speaker, session: i + 1, path: 'fixture-' + i, judgment, coverage: item.coverage,
+    basic: judge(take, run.result, undefined, run.base.insertions), record: historyRecord(take, item.result, judgment) };
+}));
+assert.deepEqual(azureSummary.totals.coverage,
+  { sessions: 2, assessed: 5, reference: 6, missing: 1, unanchored: 0, rate: 5 / 6 });
+assert.equal(azureSummary.totals.falseMispronunciations, 1);
+assert.equal(azureSummary.totals.falseOmissions, 0);
+assert.equal(azureSummary.totals.basicFlaggedAlternates, 0);
 assert.deepEqual(graded.falseFlags, [{ index: 2, word: 'northern', verdict: 'mispronounced' }]);
 assert.deepEqual(graded.coach.challengingWords, ['northern']);
 assert.equal(graded.coach.weakSounds, undefined, 'a weak word does not imply any particular weak sound');

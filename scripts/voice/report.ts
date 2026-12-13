@@ -2,7 +2,7 @@ import { recommend } from '@/lib/recommendations';
 import { skillProfile } from '@/lib/stats';
 import { RECORD_SCHEMA_VERSION, type SessionRecord } from '@/types/history';
 import type { SessionResult } from '@/types/session';
-import type { Judgment } from './pipeline';
+import type { assess, Judgment } from './pipeline';
 import type { Recording } from './corpus';
 import type { Take } from './speakers';
 
@@ -11,6 +11,8 @@ export type Finding = {
   session: number;
   path: string;
   judgment: Judgment;
+  basic?: Judgment;
+  coverage?: Awaited<ReturnType<typeof assess>>['coverage'];
   recognition?: { words: number; edits: number };
   record: SessionRecord;
 };
@@ -37,7 +39,25 @@ function totals(rows: Finding[]) {
   const missed = sum(j => j.missedOmissions.length);
   const found = omitted - missed;
   const falseOmissions = sum(j => j.falseFlags.filter(w => w.verdict === 'omitted').length);
+  const falseMispronunciations = sum(j => j.falseFlags.filter(w => w.verdict === 'mispronounced').length);
   const predicted = found + falseOmissions;
+  const flaggedAlternates = (j: Judgment) => j.alternateVerdicts.filter(w => w.verdict !== 'good').length;
+  const basic = rows.map(r => r.record.source === 'azure' ? r.basic : r.judgment);
+  const assessments = rows.flatMap(row => row.coverage ? [row.coverage] : []);
+  const assessed = assessments.reduce((n, c) => n + c.assessed, 0);
+  const missing = assessments.reduce((n, c) => n + c.missing.length, 0);
+  const unanchored = assessments.reduce((n, c) => n + c.unanchored, 0);
+  const eventTotals = (kind: 'fillers' | 'markers') => {
+    if (rows.some(row => !row.judgment.events)) return null;
+    const matched = sum(j => j.events![kind].matched.length);
+    const missed = sum(j => j.events![kind].missed.length);
+    const extra = sum(j => j.events![kind].extra.length);
+    return {
+      matched, missed, extra,
+      precision: matched + extra ? matched / (matched + extra) : null,
+      recall: matched + missed ? matched / (matched + missed) : null,
+    };
+  };
   const words = rows.reduce((n, row) => n + (row.recognition?.words ?? 0), 0);
   const edits = rows.reduce((n, row) => n + (row.recognition?.edits ?? 0), 0);
   const issues: Record<string, number> = {};
@@ -47,14 +67,23 @@ function totals(rows: Finding[]) {
   return {
     sessions: rows.length, flagged: rows.filter(row => row.judgment.issues.length).length, issues,
     recognition: words ? { words, edits, wordErrorRate: edits / words } : null,
-    clean, falseFlags, falseFlagRate: clean ? falseFlags / clean : null,
+    clean, falseFlags, falseOmissions, falseMispronunciations, falseFlagRate: clean ? falseFlags / clean : null,
+    coverage: assessments.length ? {
+      sessions: assessments.length, assessed, missing, unanchored, reference: assessed + missing,
+      rate: assessed + missing ? assessed / (assessed + missing) : null,
+    } : null,
     // Exclude substitutions, whose exact verdict needs pronunciation labels.
     omitted, missed, omissionRecall: omitted ? found / omitted : null,
     omissionPrecision: predicted ? found / predicted : null,
     omissionF1: predicted + omitted ? 2 * found / (predicted + omitted) : null,
     injectedFillers: sum(j => j.expected.fillers), countedFillers: sum(j => j.coach.fillerCount),
+    injectedMarkers: sum(j => j.expected.markers), countedMarkers: sum(j => j.coach.discourseMarkerCount ?? 0),
+    fillerEvents: eventTotals('fillers'), markerEvents: eventTotals('markers'),
     injectedAlternates: sum(j => j.expected.alternates),
-    missedAlternates: rows[0].record.source === 'azure' ? sum(j => j.missedAlternates!.length) : null,
+    flaggedAlternates: sum(flaggedAlternates),
+    basicFlaggedAlternates: basic.every(j => j !== undefined)
+      ? basic.reduce((n, j) => n + flaggedAlternates(j), 0) : null,
+    missedAlternates: rows.every(r => r.record.source === 'azure') ? sum(j => j.missedAlternates!.length) : null,
   };
 }
 

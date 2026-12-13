@@ -1,6 +1,7 @@
 import { requestSchema } from '@/convex/coachPrompt';
+import { FILLER_BIGRAMS } from '@/lib/fillers';
 import { normalizeToken, tokenizePassage } from '@/lib/passage-text';
-import { PassageAligner } from '@/services/alignment';
+import { PassageAligner, type CommittedInsertion } from '@/services/alignment';
 import { audioPauses } from '@/services/audio-pauses';
 import { mapAssessedWords } from '@/services/assessment-mapping';
 import { parseAssessmentResponse } from '@/services/azure-assessment';
@@ -105,14 +106,81 @@ export function recognitionEdits(script: string, transcript: string) {
 
 type AudioMeasures = { pauseCount: number; longestPauseMs: number; spanMs: number };
 
+type SpeechEvent = { text: string; afterMatchableIndex: number };
+
+function eventForm(text: string) {
+  const norm = text.split(/\s+/).map(normalizeToken).join(' ');
+  switch (norm) {
+    case 'umm':
+    case 'uhm': return 'um';
+    case 'uhh': return 'uh';
+    case 'you no': return 'you know';
+    case 'ok': return 'okay';
+    default: return norm;
+  }
+}
+
+// Basic and detailed results both use the live aligner's counts. Its
+// insertion flags retain locations even when Azure's word list omits them.
+function observedEvents(insertions: readonly CommittedInsertion[]) {
+  const fillers: SpeechEvent[] = [];
+  const markers: SpeechEvent[] = [];
+  for (let i = 0; i < insertions.length; i++) {
+    const { norm, afterMatchableIndex, segmentIndex, filler, discourseMarker } = insertions[i];
+    if (discourseMarker) markers.push({ text: norm, afterMatchableIndex });
+    if (!filler) continue;
+    const next = insertions[i + 1];
+    let text = norm;
+    if (next?.filler && next.segmentIndex === segmentIndex &&
+        next.afterMatchableIndex === afterMatchableIndex &&
+        FILLER_BIGRAMS.has(eventForm(norm + ' ' + next.norm))) {
+      text += ' ' + next.norm;
+      i++;
+    }
+    fillers.push({ text, afterMatchableIndex });
+  }
+  return { fillers, markers };
+}
+
+// Both lists are in passage order. Consume the earliest compatible event
+// once so repeated hesitations cannot all claim a single detection.
+function matchEvents(labels: SpeechEvent[], observed: SpeechEvent[]) {
+  const matched: { expected: SpeechEvent; observed: SpeechEvent }[] = [];
+  const missed: SpeechEvent[] = [];
+  const extra = observed.slice();
+  for (const expected of labels) {
+    const form = eventForm(expected.text);
+    const index = extra.findIndex(e => eventForm(e.text) === form &&
+      Math.abs(e.afterMatchableIndex - expected.afterMatchableIndex) <= 1);
+    if (index < 0) missed.push(expected);
+    else matched.push({ expected, observed: extra.splice(index, 1)[0] });
+  }
+  return { matched, missed, extra };
+}
+
 /** Compare to injected labels, never to what the recognizer decided was spoken. */
-export function judge(take: Take | Recording, result: SessionResult, audio?: AudioMeasures) {
+export function judge(
+  take: Take | Recording, result: SessionResult, audio?: AudioMeasures,
+  insertions?: readonly CommittedInsertion[],
+) {
   const { words, matchableIndices } = tokenizePassage(take.reference);
   const reference = result.words.filter(w => w.status !== 'inserted');
   if (reference.length !== words.length || reference.some((w, i) => w.word !== words[i])) {
     throw new Error('Result lost or reordered reference words');
   }
   const tokens = 'recording' in take ? [] : take.tokens;
+  const labels = (kind: 'filler' | 'marker') => tokens.filter(t => t.kind === kind).map(t => {
+    // Labels use the display index of the following word. Punctuation-only
+    // display tokens have no place in the aligner's matchable indices.
+    const position = matchableIndices.indexOf(t.index);
+    if (position < 0) throw new Error('Invalid ' + kind + ' anchor at ' + t.index);
+    return { text: t.text, afterMatchableIndex: position - 1 };
+  });
+  const observed = insertions && observedEvents(insertions);
+  const events = observed ? {
+    fillers: matchEvents(labels('filler'), observed.fillers),
+    markers: matchEvents(labels('marker'), observed.markers),
+  } : null;
   const substitutions = tokens.filter(t => t.kind === 'substitution').map(t => t.index);
   const clean = matchableIndices.filter(i => !take.omitted.includes(i) && !substitutions.includes(i));
   const describe = (index: number) => ({ index, word: words[index], verdict: reference[index].status });
@@ -141,10 +209,12 @@ export function judge(take: Take | Recording, result: SessionResult, audio?: Aud
   if (missedAlternates?.length) issues.push('missed-alternate');
   if (result.fillerCount !== expected.fillers) issues.push('fillers');
   if ((result.discourseMarkerCount ?? 0) !== expected.markers) issues.push('markers');
+  if (events?.fillers.missed.length || events?.fillers.extra.length) issues.push('filler-events');
+  if (events?.markers.missed.length || events?.markers.extra.length) issues.push('marker-events');
   if (result.pauseCount !== expected.pauses) issues.push('pauses');
   if (Math.abs((result.longestPauseMs ?? 0) - expected.longestPauseMs) > 300) issues.push('pause-length');
   if (Math.abs(result.paceWpm - expected.paceWpm) > expected.paceWpm * 0.08) issues.push('pace');
-  return { issues, expected, coach, falseFlags, missedOmissions, alternateVerdicts, missedAlternates };
+  return { issues, expected, coach, falseFlags, missedOmissions, alternateVerdicts, missedAlternates, events };
 }
 
 export type Judgment = ReturnType<typeof judge>;

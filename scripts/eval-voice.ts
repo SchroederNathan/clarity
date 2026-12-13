@@ -80,22 +80,24 @@ async function evaluate(input: Input, path: string, wav?: Uint8Array, replay = f
       ))
     : null;
   const result = detailed?.result ?? run.result;
-  const judgment = judge(take, result, audio);
+  const judgment = judge(take, result, audio, run.base.insertions);
   if (detailed && (detailed.coverage.missing.length || detailed.coverage.unanchored)) {
     judgment.issues.push('assessment-coverage');
   }
+  const intended = recognition && script ? practice(take, script) : undefined;
   const details = {
     judgment, result, audio, edits, coverage: detailed?.coverage,
     selected: input.recognizer?.phrases && {
       transcript: speech.transcript, edits: recognitionEdits(script?.transcript ?? take.reference, speech.transcript),
     },
     insertions: run.base.insertions, chunks: run.chunks,
-    scripted: recognition && script ? judge(take, practice(take, script).result) : undefined,
-    basic: input.azure ? judge(take, run.result, audio) : undefined,
+    scripted: intended ? judge(take, intended.result, undefined, intended.base.insertions) : undefined,
+    basic: input.azure ? judge(take, run.result, audio, run.base.insertions) : undefined,
   };
   if (!replay) save(join(path, 'report.json'), details);
   const row: Finding = {
     speaker: take.speaker, session: take.session, judgment, recognition: edits, path,
+    basic: details.basic, coverage: details.coverage,
     record: historyRecord(take, result, judgment),
   };
   return { row, details };

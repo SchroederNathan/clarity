@@ -82,11 +82,21 @@ then replay the original batch and try a fresh seed.
   and most punctuation. A recognizer can expand a contraction and still
   produce the right Clarity judgment.
 - **False flags** count reference positions labeled clean that Clarity marks
-  omitted or mispronounced. Omission precision, recall and F1 exclude
+  omitted or mispronounced. The summary separates `falseOmissions` and
+  `falseMispronunciations`. Omission precision, recall and F1 exclude
   controlled substitutions. Undefined rates are reported as null.
-- **Fillers and markers** are compared per take. “You know” counts once.
-  A discourse marker is reported separately. Session totals alone can hide
-  a miss in one take and an extra detection in another.
+- **Fillers and discourse markers** have separate counts and event metrics.
+  Both assessment modes use the live aligner's insertion evidence. Within
+  each take, a detection can match one injection of the same form within
+  one matchable passage word of its expected position. This allows for a
+  nearby recognition error. “You know” counts once, including “you no”
+  when the aligner marked both words as a filler. Spelling variants such
+  as “uhh” match “uh”. “Um” and “uh” remain distinct.
+  `judgment.events` lists the pairs, misses and extras. Strict runs flag
+  event errors even when the totals agree. In `fillerEvents` and
+  `markerEvents`, precision divides matched events by all detections,
+  and recall divides matched events by all injections. Each speaker and
+  the batch use pooled event counts.
 - **Pace** measures spoken reference positions per minute, including
   substitutions and excluding extra words. Audio expectations use the
   measured speech span. A difference over 8% is flagged.
@@ -95,7 +105,14 @@ then replay the original batch and try a fresh seed.
   gap error over 300 ms is flagged. Noise can affect these estimates.
 - **Pronunciation** is available only through detailed assessment. A scripted
   alternate tests whether the word is flagged. It supplies no verified phoneme
-  label. Missing or unanchored assessment coverage is reported separately.
+  label. `flaggedAlternates` counts flagged substitutions in the reported
+  result. `basicFlaggedAlternates` shows what the live transcript flagged
+  on the same takes, including in detailed runs. Basic alignment accepts some
+  similar spellings, so only detailed runs fail for a missed alternate.
+- **Assessment coverage** reports the fraction of reference positions
+  mapped to Azure word results. Positions that kept live fallback judgments
+  count as missing. Unanchored provider words are counted separately.
+  Basic runs report null coverage.
 
 ## Audio requirements and limits
 
