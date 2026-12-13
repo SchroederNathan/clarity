@@ -137,8 +137,10 @@ export function DailyGoalCard({ percent, onStartPractice }: DailyGoalCardProps) 
             text={`${clamped}%`}
             value={clamped}
             color={colors.foreground}
-            fontSize={PERCENT_SIZE}
-            maxFontSizeMultiplier={textScale.fixedLabel}
+            // Fabric scales an explicit line height past maxFontSizeMultiplier
+            // on Android. Size both together so 100% still fits the hollow.
+            fontSize={largeText ? PERCENT_SIZE * textScale.fixedLabel : PERCENT_SIZE}
+            allowFontScaling={false}
             font={fonts.bold}
             weight="bold"
             duration={0.6}
