@@ -270,6 +270,13 @@ Every word after the gap needs confidence of at least 0.5, with two at
 for every spoken word at its original time and preserve the entire gap.
 These checks leave the live reading cursor alone.
 
+The same check can resolve an apparent aside inside that ending.
+For example, “like” in “swim like a fish” belongs to the passage.
+Each word initially counted as an aside or filler and its immediate
+neighbours must all follow the skip and have first-choice confidence
+of at least 0.75. An extra “um” or a hesitation inferred only from an
+alternative still blocks this correction.
+
 For three- and four-digit numbers, the aligner checks complete English
 readings such as “four hundred seventeen”, “four hundred seventeenth”
 and “eighteen forty eight”. It accepts “forty-eight” as one display

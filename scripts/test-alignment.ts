@@ -462,6 +462,28 @@ section('a short ending after a long skip');
     assertEq(read({ ending, scores: [0.9, 0.9, 0.9] }).forScoring().matchedCount, 5,
       'short and repeated words require strong support throughout the ending');
   }
+  const strong = [0.75, 0.75, 0.75, 0.75];
+  for (const ending of ['swim like a fish', 'do you know better']) {
+    const live = read({ ending, scores: strong });
+    const counts = [live.fillerCount, live.discourseMarkerCount];
+    assertEq(counts, ending.includes('like') ? [0, 1] : [1, 0], 'the live aside blocks the ending');
+    const result = live.forScoring();
+    assertEq(result.timeline.slice(2).map(t => t?.startMsInSegment ?? null),
+      [...Array(8).fill(null), 600, 900, 1200, 1500], 'keep the skip and place the entire literal ending');
+    assertEq([result.fillerCount, result.discourseMarkerCount, result.committedInsertions.length],
+      [0, 0, 0], 'the written phrase is neither a hesitation nor an aside');
+    assertEq([live.fillerCount, live.discourseMarkerCount], counts, 'only Stop can revise the count');
+  }
+  for (const options of [
+    { ending: 'like another story' }, { ending: 'take my word well' },
+    { scores: [0.749, 1, 1, 1] }, { scores: [1, 0.749, 1, 1] }, { scores: [1, 1, 0.749, 1] },
+    { spoken: 'swim um like a fish' }, { pause: 1500 }, { reranked: true },
+  ]) {
+    const live = read({ ending: 'swim like a fish', scores: strong, ...options });
+    assert(live.forScoring() === live, 'keep genuine extras and require strong first choices around a marker');
+  }
+  assertEq(read({ ending: 'swim like a fish', scores: strong, split: true }).forScoring().matchedCount, 6,
+    'the surrounding words can arrive in different callbacks');
   for (const split of [false, true]) {
     for (const [written, heard] of [['nineteenth', '19th'], ['19th', 'nineteenth'], ['second', '2nd']]) {
       const live = read({ ending: 'the ' + written + ' century', spoken: 'the ' + heard + ' century', split });

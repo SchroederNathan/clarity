@@ -1495,8 +1495,7 @@ export class PassageAligner {
   // transcript fits literally around one uniquely located gap.
   private singleGapStart(tokens: TimedToken[]): number | null {
     const gap = this.totalMatchable - tokens.length;
-    if (gap < 2 || gap > ALIGNMENT_LOOKAHEAD || tokens.length < this.matchedCount ||
-        this.fillerCount || this.discourseMarkerCount) return null;
+    if (gap < 2 || gap > ALIGNMENT_LOOKAHEAD || tokens.length < this.matchedCount) return null;
     const start = tokens.findIndex((t, i) => spokenToken(t) !== this.refForms[i]);
     // The first mismatch fixes the latest possible start. The preceding
     // word must differ from the last missing word, or an earlier start
@@ -1506,6 +1505,19 @@ export class PassageAligner {
     for (let i = start; i < tokens.length; i++) {
       if (spokenToken(tokens[i]) !== this.refForms[i + gap] ||
           tokens[i].startMs - tokens[i - 1].endMs >= PAUSE_MIN_MS) return null;
+    }
+    // “Like” in “swim like a fish” can look like an aside until the
+    // ending is complete. Require the actual words and both neighbours
+    // to be strong first choices entirely beyond the skip.
+    if (this.fillerCount || this.discourseMarkerCount) {
+      if (tokens.some(t => t.reranked) || !this.clearEnding(tokens, start)) return null;
+      for (const extra of this.committedInsertions) {
+        if (!extra.filler && !extra.discourseMarker) continue;
+        const i = tokens.findIndex(t => t.startMs === extra.startMsInSegment);
+        if (extra.alternativeOnly || i <= start || i + 1 >= tokens.length ||
+            tokens[i].norm !== extra.norm || tokens[i].endMs !== extra.endMsInSegment ||
+            tokens.slice(i - 1, i + 2).some(t => t.confidence! < 0.75)) return null;
+      }
     }
     // The number of matches can be right while the first word after
     // the skip was matched to a similar word at its start. Move only
