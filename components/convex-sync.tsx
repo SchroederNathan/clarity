@@ -1,6 +1,5 @@
 import { acknowledgeAssessment, applySavedAssessment, getPendingAssessments, subscribeAssessments } from '@/services/assessments';
 import { applyProStatus, saveFeedback } from '@/services/pro-access';
-import { useAuth } from '@clerk/expo';
 import { useConvexAuth, useMutation, useQuery } from 'convex/react';
 import { useEffect, useRef, useState } from 'react';
 
@@ -37,7 +36,6 @@ import {
   getSessionsPulledAt,
   getSessionsPushedSeq,
   isSyncSuspended,
-  markSettingsResolved,
   resumeSync,
   setSessionsPulledAt,
   setSessionsPushedSeq,
@@ -60,12 +58,8 @@ const SESSION_PUSH_BATCH = 50;
  * 25 pages the same history in more, safely sized round trips.
  */
 const SESSION_PULL_PAGE = 25;
-/**
- * How long a fresh install waits for the account's settings before falling
- * through to onboarding. Offline, the query never answers; the user must still
- * be able to start. A later sync reconciles the answers on their stamps.
- */
-const GATE_TIMEOUT_MS = 3000;
+
+type SyncProps = { onSettingsReady: () => void };
 
 /**
  * Renders nothing. Keeps the local stores and Convex in step, in both
@@ -79,11 +73,10 @@ const GATE_TIMEOUT_MS = 3000;
  * Push and pull both run in effects, never in render, and a failure leaves the
  * durable cursor where it was so the next change retries.
  */
-export function ConvexSync() {
+export function ConvexSync(props: SyncProps) {
   const { isAuthenticated } = useConvexAuth();
-  useGateResolution();
   if (!isAuthenticated) return null;
-  return <AuthenticatedSync />;
+  return <AuthenticatedSync {...props} />;
 }
 
 /**
@@ -99,7 +92,7 @@ export function ConvexSync() {
  * In render, not an effect: child effects run before a parent's, so an effect
  * here would leave the children's first push looking at a stale latch.
  */
-function AuthenticatedSync() {
+function AuthenticatedSync(props: SyncProps) {
   const mounted = useRef(false);
   if (!mounted.current) {
     mounted.current = true;
@@ -110,24 +103,9 @@ function AuthenticatedSync() {
       <SessionSync />
       <PremiumSync />
       <PassageSync />
-      <SettingsSync />
+      <SettingsSync {...props} />
     </>
   );
-}
-
-/**
- * Lifts the splash hold. Resolved by whichever comes first: the settings query
- * answering (in `SettingsSync`), Clerk reporting signed-out, or the timeout.
- */
-function useGateResolution() {
-  const { isLoaded, isSignedIn } = useAuth();
-  useEffect(() => {
-    if (isLoaded && !isSignedIn) markSettingsResolved();
-  }, [isLoaded, isSignedIn]);
-  useEffect(() => {
-    const timer = setTimeout(markSettingsResolved, GATE_TIMEOUT_MS);
-    return () => clearTimeout(timer);
-  }, []);
 }
 
 // --- sessions ----------------------------------------------------------------
@@ -312,16 +290,11 @@ function readLocalStamps(): SettingsStamps {
   };
 }
 
-function SettingsSync() {
+function SettingsSync({ onSettingsReady }: SyncProps) {
   const push = useMutation(api.settings.push);
   const remote = useQuery(api.settings.get, {});
   const remoteRef = useRef(remote);
   remoteRef.current = remote;
-
-  // The account's answer is in, whether or not it has a document yet.
-  useEffect(() => {
-    if (remote !== undefined) markSettingsResolved();
-  }, [remote]);
 
   useEffect(() => {
     let cancelled = false;
@@ -335,6 +308,9 @@ function SettingsSync() {
         const local: Settings = getSettings();
         const plan = planSettings(local, readLocalStamps(), doc);
         if (plan.apply) applyRemoteSettings(plan.apply.patch, plan.apply.stamps);
+        // A null document is a real answer. For a returning user the router
+        // must see the restored completion before it can start setup.
+        onSettingsReady();
         if (plan.push && !cancelled) await push(plan.push);
       } catch (error) {
         console.warn('[sync] settings sync failed; will retry on the next change', error);
@@ -349,7 +325,7 @@ function SettingsSync() {
       cancelled = true;
       unsubscribe();
     };
-  }, [push, remote]);
+  }, [push, remote, onSettingsReady]);
 
   return null;
 }

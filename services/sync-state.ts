@@ -86,7 +86,6 @@ export function notePassageDelete(id: string) {
   if (current.includes(id)) return;
   const next = [...current, id];
   writePendingPassageDeletes(next.slice(-MAX_PENDING_DELETES));
-  emit();
 }
 
 export function settlePassageDeletes(ids: readonly string[]) {
@@ -103,7 +102,6 @@ export function clearSyncState() {
   } catch (error) {
     console.warn('[sync-state] could not clear', error);
   }
-  emit();
 }
 
 /**
@@ -166,32 +164,4 @@ export function suspendSync() {
  */
 export function resumeSync() {
   suspended = false;
-}
-
-// --- gate resolution (in-memory) ---------------------------------------------
-
-/**
- * Whether the app knows the account's `onboardingCompletedAt`. False only on a
- * fresh install with a signed-in user, until the settings query answers, Clerk
- * reports signed-out, or a bounded wait expires. The root layout holds the
- * splash on this so a returning user is not shown onboarding for a beat.
- */
-let settingsResolved = false;
-const listeners = new Set<() => void>();
-
-function emit() {
-  for (const listener of listeners) listener();
-}
-
-export const getSettingsResolved = () => settingsResolved;
-
-export function markSettingsResolved() {
-  if (settingsResolved) return;
-  settingsResolved = true;
-  emit();
-}
-
-export function subscribeSyncState(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => void listeners.delete(listener);
 }
