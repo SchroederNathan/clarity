@@ -250,4 +250,26 @@ assert.deepEqual(targetMetrics.assessedOnly, {
 assert.equal(summarize(pairs.slice(0, 2)).totals.assessedOnly?.pairedTargets?.targets, 0);
 assert.equal(summarize([pairs[10]]).totals.assessedOnly?.omissions.recall, null);
 assert.equal(summarize([pairs[1]]).totals.assessedOnly?.pairedTargets, null, 'no control recording');
+
+const skips = (await Promise.all([
+  targetCase(1, 'word', 'None'), targetCase(2, 'skip', 'Omission'),
+  targetCase(3, 'word', 'None'), targetCase(4, 'skip', 'Mispronunciation'),
+  targetCase(5, 'word', 'Mispronunciation'), targetCase(6, 'skip', 'Omission'),
+  targetCase(7, 'word', 'Mispronunciation'), targetCase(8, 'skip', 'None'),
+  targetCase(9, 'word', null), targetCase(10, 'skip', 'Omission'),
+  targetCase(11, 'word', 'None'), targetCase(12, 'skip', null),
+  targetCase(13, 'word', null), targetCase(14, 'skip', null),
+])).map(row => ({ ...row, contrastPair: undefined, omissionPair: String(Math.ceil(row.session / 2)) }));
+const skipMetrics = summarize(skips).totals;
+assert.equal(skipMetrics.pairedTargets, null);
+assert.deepEqual(skipMetrics.pairedOmissions, {
+  targets: 7, alteredOnly: 4, cleanOnly: 1, both: 1, neither: 1,
+}, 'flagging a skipped word as mispronounced does not identify the omission');
+assert.deepEqual(skipMetrics.assessedOnly?.pairedOmissions, {
+  targets: 4, alteredOnly: 1, cleanOnly: 1, both: 1, neither: 1,
+  missingCleanOnly: 1, missingAlteredOnly: 1, missingBoth: 1,
+});
+assert.equal(summarize([skips[0], skips[3]]).totals.pairedOmissions, null, 'separate pairs never match');
+assert.equal(summarize([skips[1]]).totals.assessedOnly?.pairedOmissions, null);
+assert.equal(summarize(skips.slice(-2)).totals.assessedOnly?.pairedOmissions?.targets, 0);
 console.log('Voice regression, recognition errors and detailed feedback replay passed.');

@@ -12,6 +12,7 @@ export type Finding = {
   voice?: string;
   session: number;
   contrastPair?: string;
+  omissionPair?: string;
   path: string;
   judgment: Judgment;
   basic?: Judgment;
@@ -37,18 +38,20 @@ export function historyRecord(take: Take | Recording, result: SessionResult, { c
 // A flag on both recordings is not evidence of detecting the change. Count
 // both halves, keyed by speaker, seed, pair and reference, even on replay.
 export function pairedTargets(
-  rows: Pick<Finding, 'contrastPair' | 'session' | 'judgment' | 'coverage'>[],
+  rows: Pick<Finding, 'contrastPair' | 'omissionPair' | 'session' | 'judgment' | 'coverage'>[],
   assessedOnly = false,
+  key: 'contrastPair' | 'omissionPair' = 'contrastPair',
 ) {
-  const controls = new Map(rows.filter(r => r.contrastPair && r.session % 2 === 1)
-    .map(r => [r.contrastPair, r]));
+  const controls = new Map(rows.filter(r => r[key] && r.session % 2 === 1)
+    .map(r => [r[key], r]));
   const counts = { targets: 0, alteredOnly: 0, cleanOnly: 0, both: 0, neither: 0 };
   const gaps = { missingCleanOnly: 0, missingAlteredOnly: 0, missingBoth: 0 };
   for (const row of rows) {
-    if (!row.contrastPair || row.session % 2 !== 0) continue;
-    const control = controls.get(row.contrastPair);
+    if (!row[key] || row.session % 2 !== 0) continue;
+    const control = controls.get(row[key]);
     if (!control) continue;
-    for (const { index, verdict } of row.judgment.alternateVerdicts) {
+    const skips = key === 'omissionPair';
+    for (const { index, verdict } of skips ? row.judgment.omissionVerdicts : row.judgment.alternateVerdicts) {
       if (assessedOnly) {
         const missingClean = control.coverage?.missing.includes(index) ?? true;
         const missingAltered = row.coverage?.missing.includes(index) ?? true;
@@ -60,7 +63,8 @@ export function pairedTargets(
         }
       }
       const clean = control.judgment.falseFlags.some(f => f.index === index);
-      const altered = verdict !== 'good';
+      // A skip has an exact label. A changed word only establishes a difference.
+      const altered = skips ? verdict === 'omitted' : verdict !== 'good';
       counts.targets++;
       if (clean && altered) counts.both++;
       else if (clean) counts.cleanOnly++;
@@ -72,6 +76,14 @@ export function pairedTargets(
     return { ...counts, ...gaps };
   }
   return counts.targets ? counts : null;
+}
+
+function pairMetrics(rows: Finding[], assessedOnly = false) {
+  return {
+    pairedTargets: pairedTargets(rows, assessedOnly),
+    ...(rows.some(row => row.omissionPair)
+      ? { pairedOmissions: pairedTargets(rows, assessedOnly, 'omissionPair') } : {}),
+  };
 }
 
 // Restrict the denominator as well as the hits. The app may keep a correct
@@ -103,7 +115,7 @@ function assessedTargets(rows: Finding[]) {
   return {
     omissions: { ...omissions, recall: omissions.assessed ? omissions.detected / omissions.assessed : null },
     alternates,
-    pairedTargets: pairedTargets(detailed, true),
+    ...pairMetrics(detailed, true),
   };
 }
 
@@ -180,7 +192,7 @@ function totals(rows: Finding[]) {
     fillerForms: eventForms(rows, 'fillers'), markerForms: eventForms(rows, 'markers'),
     injectedAlternates: sum(j => j.expected.alternates),
     flaggedAlternates: sum(flaggedAlternates),
-    pairedTargets: pairedTargets(rows),
+    ...pairMetrics(rows),
     assessedOnly: assessedTargets(rows),
     basicFlaggedAlternates: basic.every(j => j !== undefined)
       ? basic.reduce((n, j) => n + flaggedAlternates(j), 0) : null,
