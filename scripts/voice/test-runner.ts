@@ -280,6 +280,9 @@ try {
   const probe = (seed = '42') => spawnSync(process.execPath,
     [resolve('scripts/voice/probe-omissions.ts'), controls, '--seed', seed],
     { cwd: dir, encoding: 'utf8', timeout: 10_000 });
+  const paceProbe = (path = controls, seed = '42') => spawnSync(process.execPath,
+    [resolve('scripts/voice/probe-pace.ts'), path, '--seed=' + seed],
+    { cwd: dir, encoding: 'utf8', timeout: 10_000 });
   const fixture = (transcript: string) => writeFileSync(join(reader, 'case.json'), JSON.stringify({
     take: { ...entry, reference: 'red fox', passageId: 'corpus-1', targetWpm: 150,
       locale: 'en-US', session: 1, recording: true, omitted: [] },
@@ -306,8 +309,36 @@ try {
   assert(JSON.parse(missed.stdout).errors.some((e: { word: string }) => e.word === 'the'));
   writeFileSync(join(reader, 'recording.wav'), wav.slice(0, -2));
   assert.match(probe().stderr, /Changed recording/);
+  assert.match(paceProbe().stderr, /Changed recording/);
   writeFileSync(join(reader, 'case.json'), JSON.stringify(input));
   assert.match(probe().stderr, /Expected clean human controls/);
+
+  // Even a saved detailed case can be stress-tested locally without
+  // any provider responses. Padding never rewrites the original files.
+  const basicAudio = new Uint8Array(44 + 32 * 5000);
+  basicAudio.set(buildWavHeader({ channels: 1, sampleRate: 16000, bitsPerSample: 16 }, basicAudio.length - 44));
+  new Int16Array(basicAudio.buffer, 44).fill(2000, 16_000, 64_000);
+  const savePaceInput = () => {
+    writeFileSync(join(reader, 'recording.wav'), basicAudio);
+    writeFileSync(join(reader, 'case.json'), JSON.stringify({
+      ...input, wavHash: createHash('sha256').update(basicAudio).digest('hex'),
+    }));
+  };
+  savePaceInput();
+  const stable = paceProbe();
+  assert.equal(stable.status, 0, stable.stderr);
+  assert.deepEqual(JSON.parse(stable.stdout), {
+    seed: 42, recordings: 1, unstable: 0, pauseChanges: 0, unavailable: 0, errors: [],
+  });
+  assert.equal(paceProbe(reader).stdout, stable.stdout);
+  assert.match(paceProbe(reader, '-1').stderr, /Usage/);
+  assert.deepEqual(new Uint8Array(readFileSync(join(reader, 'recording.wav'))), basicAudio);
+  new Int16Array(basicAudio.buffer, 44).fill(0).fill(2000, 16_000, 32_000);
+  savePaceInput();
+  const unstable = paceProbe();
+  assert.equal(unstable.status, 1);
+  assert.equal(JSON.parse(unstable.stdout).unstable, 1, 'report a short reading that kept the full clock');
+  assert.equal(paceProbe(reader).stdout, unstable.stdout, 'a seed reproduces the exact edge delays');
 
   writeFileSync(file, JSON.stringify(input));
   writeFileSync(join(first, 'recording.wav'), wav);

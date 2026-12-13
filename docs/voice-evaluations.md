@@ -23,6 +23,7 @@ Run from the repository root after `bun install --frozen-lockfile`.
 | `bun run eval:voice --retranscribe <directory>` | Run Apple recognition again on the identical saved audio. |
 | `bun run eval:voice:human` | Fetch and verify ten LibriSpeech controls on first use, then run Apple recognition locally. |
 | `bun scripts/voice/probe-omissions.ts <human run directory> [--seed N]` | Test skipped words locally using the saved human hypotheses. |
+| `bun scripts/voice/probe-pace.ts <audio run or take> [--seed N]` | Add randomized quiet time to a saved reading and check basic pace and pauses offline. |
 
 A speaker's identity, voice and habits persist across runs. A seed, speaker ID
 and one-based session number select the passage, rate, difficulty and events.
@@ -281,6 +282,16 @@ alternatives, then runs the app's selector and scoring again. It exits
 with status 1 for a missed skip or any newly flagged clean position.
 The baseline flag count stays visible. Ten trials per recording test
 alignment on that recording. The speaker and cadence stay the same.
+
+The pace probe adds 0.5 to 3 seconds of silence or low background noise
+before a reading, after it or both. The original samples, selected words
+and their relative timing stay fixed. The probe compares basic feedback
+on the two versions, even when the original run included Azure. It checks
+for word and event changes, pace drift over 8%, missing pace, a change in
+pause count or a longest pause change over 300 ms. Any discrepancy exits
+with status 1. The printed seed reproduces the same delays for each WAV.
+This measures stability under recording delays. It cannot tell whether
+the original words per minute estimate was correct.
 
 To use your own recordings, run `bun run eval:voice --corpus manifest.json`
 with a JSON array like this one. Paths are relative to the manifest.
