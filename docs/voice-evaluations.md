@@ -192,8 +192,10 @@ system `say` voices and FFmpeg for tempo correction. All files are mono
 It requires a newly synthesized WAV to match another render of the same
 take. The last 32 hashes per take survive across runs in
 `output/voice-eval/render-hashes/`. Each case records the current hashes
-and whether the match came from a previous batch. The test fails before
-scoring if eight renders find no match. Recognition runs once. Ordinary
+and whether the match came from a previous batch. A render with an empty
+phrase counts as one attempt and is recorded as `null`. Empty attempts
+cannot match. The test fails before scoring if eight renders find no
+match. Recognition runs once. Ordinary
 audio batches use the first render unless you include this flag.
 
 The bridge requests the app's English (US) locale and

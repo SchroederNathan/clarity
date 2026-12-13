@@ -12,6 +12,10 @@ const samplesPerMs = format.sampleRate / 1_000;
 const say = '/usr/bin/say';
 let voices: string[] | undefined;
 
+// A transient empty synthesis can be retried within the verification
+// budget. Configuration, execution and format errors must still surface.
+export class EmptySpeechError extends Error {}
+
 function pcm(wav: Uint8Array): Int16Array {
   const header = parseWavHeader(wav);
   if (header.audioFormat !== 1 || header.channels !== 1 ||
@@ -47,7 +51,7 @@ function calibrate(samples: Int16Array, tempo: number) {
     '-v', 'error', '-f', 's16le', '-ar', String(format.sampleRate), '-ac', '1', '-i', 'pipe:0',
     '-af', filter, '-f', 's16le', 'pipe:1',
   ], { input: samples, maxBuffer: 8_000_000, timeout: 30_000 });
-  if (!data.length) throw new Error('No speech after tempo correction');
+  if (!data.length) throw new EmptySpeechError('No speech after tempo correction');
   return new Int16Array(data.buffer, data.byteOffset, data.byteLength / 2);
 }
 
@@ -79,7 +83,7 @@ export function renderTake(take: Take): Uint8Array {
       // Exclude TTS padding from the pace calculation. Keep quiet consonants
       // by cutting at a low peak threshold (about -60 dBFS).
       const start = samples.findIndex(s => Math.abs(s) > 32);
-      if (start < 0) throw new Error(`No speech from ${take.voice} at token ${first}`);
+      if (start < 0) throw new EmptySpeechError(`No speech from ${take.voice} at token ${first}`);
       let end = samples.length;
       while (Math.abs(samples[end - 1]) <= 32) end--;
       phrases.push({ pauseBeforeMs: take.tokens[first].pauseBeforeMs, speech: samples.subarray(start, end) });
@@ -119,19 +123,29 @@ export function verifyRender(take: Take, directory: string, render = renderTake)
   const key = createHash('sha256').update(JSON.stringify(take)).digest('hex');
   const file = join(directory, key + '.json');
   const prior: string[] = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
-  const renderHashes: string[] = [];
+  const renderHashes: (string | null)[] = [];
+  const history = prior.slice();
   const limit = 8;
   while (renderHashes.length < limit) {
-    const wav = render(take);
+    let wav: Uint8Array;
+    try {
+      wav = render(take);
+    } catch (error) {
+      if (!(error instanceof EmptySpeechError)) throw error;
+      renderHashes.push(null);
+      continue;
+    }
     const hash = createHash('sha256').update(wav).digest('hex');
     const seenBefore = prior.includes(hash);
     const repeated = seenBefore || renderHashes.includes(hash);
     renderHashes.push(hash);
     // Retain a bounded history even if an entire batch is inconsistent.
-    writeFileSync(file, JSON.stringify([...prior, ...renderHashes].slice(-32)));
+    history.push(hash);
+    writeFileSync(file, JSON.stringify(history.slice(-32)));
     if (repeated) return { wav, renderHashes, seenBefore };
   }
-  throw new Error(`Inconsistent render for ${take.speaker} ${take.session} after ${limit} attempts: ${renderHashes.join(', ')}`);
+  const attempts = renderHashes.map(hash => hash ?? 'no speech');
+  throw new Error(`Inconsistent render for ${take.speaker} ${take.session} after ${limit} attempts: ${attempts.join(', ')}`);
 }
 
 /** Independent acoustic check on the rendered PCM. Count gaps between active

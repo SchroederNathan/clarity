@@ -59,7 +59,7 @@ type Input = {
   recognition?: LiveRecognitionHypothesis;
   recognizer?: AppleRecognizer;
   wavHash?: string;
-  renderHashes?: string[];
+  renderHashes?: (string | null)[];
   matchedPreviousRender?: boolean;
   azure?: boolean;
 };

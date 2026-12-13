@@ -10,7 +10,7 @@ import { selectAppleRecognition } from './apple';
 import { azureAssessor, requestBudget } from './azure';
 import { loadCorpus } from './corpus';
 import { practice, scriptedSpeech } from './pipeline';
-import { verifyRender } from './render';
+import { EmptySpeechError, verifyRender } from './render';
 import { generateRotatedTake, generateTake, speakers } from './speakers';
 
 // Apple reported "UMU" and a lower-confidence, timed "UM you" over the
@@ -142,6 +142,20 @@ try {
   let renders = 0;
   assert.throws(() => verifyRender(take, hashes, () => Uint8Array.of(++renders)), /Inconsistent render/);
   assert.equal(renders, 8, 'never keep retrying inconsistent synthesis');
+  let attempts = 0;
+  const recovered = verifyRender({ ...take, session: 100 }, hashes, () => {
+    if (++attempts <= 2) throw new EmptySpeechError('empty phrase');
+    return wav;
+  });
+  assert.deepEqual(recovered.renderHashes, [null, null, input.wavHash, input.wavHash],
+    'two empty attempts cannot count as a repeated waveform');
+  attempts = 0;
+  assert.throws(() => verifyRender(take, hashes, () => {
+    attempts++;
+    throw new EmptySpeechError('no samples');
+  }), /after 8 attempts: no speech/);
+  assert.equal(attempts, 8);
+  assert.throws(() => verifyRender(take, hashes, () => { throw new Error('missing voice'); }), /missing voice/);
 
   // Exercise the human-control probe with a local PCM fixture and a
   // known transcript. Inserting "the" has only one possible location.
