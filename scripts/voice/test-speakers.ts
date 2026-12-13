@@ -64,8 +64,6 @@ for (const speaker of speakers) {
   if (id === 'daniel') assert(late > early, 'fatigue');
   if (id === 'maya') assert(early > late, 'warming up');
 }
-console.log('Voice profiles passed (10 speakers, 1,000 seeded takes).');
-
 for (const speaker of speakers) {
   const clean = generateContrast(speaker, 42, 1);
   const altered = generateContrast(speaker, 42, 2);
@@ -81,3 +79,4 @@ for (const speaker of speakers) {
     assert.equal(token.startMs, original.startMs);
   }
 }
+console.log('Voice profiles passed (10 speakers, 1,000 seeded takes and 10 contrast pairs).');

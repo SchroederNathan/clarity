@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import response from '../fixtures/azure-phoneme-response.json';
@@ -121,6 +121,35 @@ try {
   wav.set(buildWavHeader({ channels: 1, sampleRate: 16000, bitsPerSample: 16 }, wav.length - 44));
   new Int16Array(wav.buffer, 44).fill(2000, 8_000);
   const input = { take, recognition, wavHash: createHash('sha256').update(wav).digest('hex'), azure: true };
+
+  // Exercise the human-control probe with a local PCM fixture and a
+  // known transcript. Inserting "the" has only one possible location.
+  const controls = join(dir, 'controls');
+  const reader = join(controls, 'reader-00001');
+  mkdirSync(reader, { recursive: true });
+  const probe = (seed = '42') => spawnSync(process.execPath,
+    [resolve('scripts/voice/probe-omissions.ts'), controls, '--seed', seed],
+    { cwd: dir, encoding: 'utf8', timeout: 10_000 });
+  const fixture = (transcript: string) => writeFileSync(join(reader, 'case.json'), JSON.stringify({
+    take: { ...entry, reference: 'red fox', passageId: 'corpus-1', targetWpm: 150,
+      locale: 'en-US', session: 1, recording: true, omitted: [] },
+    recognition: { transcript, confidence: 1 }, wavHash: input.wavHash,
+  }));
+  writeFileSync(join(reader, 'recording.wav'), wav);
+  fixture('red fox');
+  assert.deepEqual(JSON.parse(probe().stdout), {
+    seed: 42, recordings: 1, trials: 10, skipsFound: 10, newFalseFlags: 0, baselineFalseFlags: 0, errors: [],
+  });
+  assert.match(probe('4294967296').stderr, /Usage/);
+  fixture('red the fox');
+  const missed = probe();
+  assert.equal(missed.status, 1);
+  assert(JSON.parse(missed.stdout).errors.some((e: { word: string }) => e.word === 'the'));
+  writeFileSync(join(reader, 'recording.wav'), wav.slice(0, -2));
+  assert.match(probe().stderr, /Changed recording/);
+  writeFileSync(join(reader, 'case.json'), JSON.stringify(input));
+  assert.match(probe().stderr, /Expected clean human controls/);
+
   writeFileSync(file, JSON.stringify(input));
   writeFileSync(join(first, 'recording.wav'), wav);
   const retry = () => cli('--reassess', first, '--azure', '--max-requests', '0');
