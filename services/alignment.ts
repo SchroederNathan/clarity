@@ -95,6 +95,8 @@ export type CommittedInsertion = {
   afterMatchableIndex: number;
   /** The token replaced a reference word instead of adding an extra word. */
   substitution?: boolean;
+  /** Exact replaced position, even across successive skips or replacements. */
+  substitutionMatchableIndex?: number;
   /** Whether the scored filler lexicon matched this insertion (bigrams flag both tokens). */
   filler: boolean;
   /** An ambiguous discourse marker (`like`, `so`, `well`). Reported to the AI
@@ -116,6 +118,7 @@ type AlignmentInsertion = {
   token: Token;
   afterRef: number;
   substitution: boolean;
+  substitutionMatchableIndex?: number;
   cost: number;
 };
 
@@ -562,13 +565,15 @@ export class PassageAligner {
     let partialFraction = 0;
     let exactMatchCount = 0;
 
-    const addInsertion = (index: number, substitution = false) => {
+    const addInsertion = (index: number, substitutionMatchableIndex?: number) => {
       if (!currentInsertionRun) {
         currentInsertionRun = [];
         insertionRuns.push(currentInsertionRun);
       }
+      const substitution = substitutionMatchableIndex != null;
       currentInsertionRun.push({
-        token: pendingTokens[index], afterRef: lastMatch ?? this.lastCommittedMatch, substitution,
+        token: pendingTokens[index], afterRef: lastMatch ?? this.lastCommittedMatch,
+        substitution, substitutionMatchableIndex,
         cost: substitution ? SUBSTITUTION_COST : insertionCosts[index],
       });
     };
@@ -612,7 +617,7 @@ export class PassageAligner {
           skippedRefs.push(absoluteRef);
           provisionalRef = absoluteRef;
           partialFraction = 0.58;
-          addInsertion(entry.tokenIndex, true);
+          addInsertion(entry.tokenIndex, absoluteRef);
           break;
         }
         case 'insert':
@@ -749,6 +754,7 @@ export class PassageAligner {
             atActiveMs: event.atActiveMs,
             afterMatchableIndex: entry.afterRef,
             substitution: entry.substitution,
+            substitutionMatchableIndex: entry.substitutionMatchableIndex,
             filler: fillerAt[j],
             discourseMarker,
           });

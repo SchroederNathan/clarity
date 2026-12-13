@@ -118,6 +118,17 @@ section('skipped words within tolerance');
 }
 
 // ---------------------------------------------------------------------------
+section('successive replacements retain separate passage positions');
+{
+  const a = new PassageAligner(tokenizePassage('We begin. Red — green blue lights.'));
+  a.handleEvent(ev('we begin', true, 1000));
+  a.beginSegment(1);
+  a.handleEvent(ev('pink gold blue lights um', true, 4000));
+  assertEq(a.committedInsertions.map(i => [i.norm, i.afterMatchableIndex, i.substitutionMatchableIndex]),
+    [['pink', 1, 2], ['gold', 1, 3], ['um', 5, undefined]],
+    'absolute matchable indices count neither punctuation nor inserted words');
+}
+
 section('beyond skip tolerance -> insertion');
 {
   const tokenized = tokenizePassage('alpha beta gamma delta epsilon zeta eta theta');
