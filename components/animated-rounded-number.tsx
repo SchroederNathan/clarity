@@ -7,6 +7,8 @@ export type AnimatedRoundedNumberProps = {
   value: number;
   color: string;
   fontSize: number;
+  /** A chart that sizes the digits itself must also control their line height. */
+  allowFontScaling?: boolean;
   /** The face to render with on Android and web; iOS uses `weight` instead. */
   font: FontFace;
   /** Subset of SwiftUI's Font.Weight the app actually uses. */
@@ -30,10 +32,12 @@ export function AnimatedRoundedNumber({
   text,
   color,
   fontSize,
+  allowFontScaling,
   font,
 }: AnimatedRoundedNumberProps) {
   return (
     <Text
+      allowFontScaling={allowFontScaling}
       style={[
         font,
         {

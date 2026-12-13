@@ -25,7 +25,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { TabListProps, TabTriggerSlotProps } from 'expo-router/ui';
 
-import { colors, fonts, radius, springs } from '@/constants/theme';
+import { colors, fonts, radius, springs, textScale } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useVerticalBarEdge, type VerticalBarEdge } from '@/hooks/use-vertical-bar';
 
@@ -622,6 +622,7 @@ export function GlassTabButton({
           {/* Fades out and is clipped by the shrinking box — no layout anim. */}
           <Animated.Text
             numberOfLines={1}
+            maxFontSizeMultiplier={textScale.fixedLabel}
             style={[styles.label, labelStyle]}>
             {item.label}
           </Animated.Text>

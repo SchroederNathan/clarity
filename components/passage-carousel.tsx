@@ -22,7 +22,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { ThemedText } from '@/components/ui';
-import { colors as themeColors, radius, spacing } from '@/constants/theme';
+import { colors as themeColors, radius, spacing, textScale } from '@/constants/theme';
 import { useScreenInsets } from '@/hooks/use-screen-insets';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -79,12 +79,15 @@ const AnimatedBlurView = Animated.createAnimatedComponent(BlurView);
 export function PassageCarousel({
   items,
   onStart,
-  horizontalPadding = 20,
+  horizontalPadding = spacing.xl,
 }: PassageCarouselProps) {
-  const { width: screenWidth } = useWindowDimensions();
+  const { width: screenWidth, fontScale } = useWindowDimensions();
   const insets = useScreenInsets();
   const safeWidth = Math.max(screenWidth - insets.left - insets.right, 240);
-  const itemWidth = Math.min((safeWidth - horizontalPadding * 2) / VISIBLE_RATIO, MAX_CARD_WIDTH);
+  const columnWidth = safeWidth - horizontalPadding * 2;
+  const baseWidth = Math.min(columnWidth / VISIBLE_RATIO, MAX_CARD_WIDTH);
+  // As text grows, show fewer cards at once. Keep the next card peeking in.
+  const itemWidth = Math.min(columnWidth, baseWidth * Math.max(1, fontScale));
   // Inset by the item gap so the first/last cards' VISUAL edges (inside their
   // gap padding) line up with the consuming screen's safe content column while
   // scrolling cards overflow smoothly under both safe areas (and Duo's rail).
@@ -124,6 +127,7 @@ export function PassageCarousel({
           index={index}
           scrollX={scrollX}
           itemWidth={itemWidth}
+          wrapTitle={fontScale >= textScale.accessibility}
           viewportCenter={viewportCenter}
           sharpRadius={sharpRadius}
           leftEdgePadding={leftEdgePadding}
@@ -139,6 +143,7 @@ type PassageCardProps = {
   index: number;
   scrollX: SharedValue<number>;
   itemWidth: number;
+  wrapTitle: boolean;
   viewportCenter: number;
   sharpRadius: number;
   leftEdgePadding: number;
@@ -150,6 +155,7 @@ const PassageCard = memo(function PassageCard({
   index,
   scrollX,
   itemWidth,
+  wrapTitle,
   viewportCenter,
   sharpRadius,
   leftEdgePadding,
@@ -249,7 +255,7 @@ const PassageCard = memo(function PassageCard({
         />
       </View>
       <View style={styles.content}>
-        <ThemedText variant="headline" weight="bold" style={styles.title} numberOfLines={2}>
+        <ThemedText variant="headline" weight="bold" style={styles.title} numberOfLines={wrapTitle ? undefined : 2}>
           {item.title}
         </ThemedText>
         <ThemedText variant="footnote" style={styles.duration}>
@@ -267,11 +273,11 @@ const PassageCard = memo(function PassageCard({
   );
 
   return (
-    <Animated.View style={[{ width: itemWidth }, styles.item, rCardStyle]}>
+    <Animated.View style={[{ width: itemWidth, minHeight: itemWidth / CARD_ASPECT }, styles.item, rCardStyle]}>
       {/* The whole card is the button; the native interactive glass supplies
           the press feedback, so no pressed-opacity (dropping opacity can
           also disable the glass effect entirely). */}
-      <Pressable onPress={handleStart} style={styles.clip}>
+      <Pressable accessibilityRole="button" onPress={handleStart} style={styles.clip}>
         {hasGlass ? (
           <GlassView
             glassEffectStyle="regular"
@@ -303,13 +309,12 @@ const PassageCard = memo(function PassageCard({
 
 const styles = StyleSheet.create({
   item: {
-    aspectRatio: CARD_ASPECT,
     padding: ITEM_GAP,
   },
   // Deliberately NO overflow:'hidden' here — the interactive glass response
   // grows past the card bounds and must stay visible.
   clip: {
-    flex: 1,
+    flexGrow: 1,
   },
   cardShape: {
     borderRadius: CARD_RADIUS,
@@ -326,10 +331,10 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   cardFill: {
-    flex: 1,
+    flexGrow: 1,
   },
   content: {
-    flex: 1,
+    flexGrow: 1,
     padding: spacing.lg,
     justifyContent: 'flex-end',
   },
@@ -342,7 +347,8 @@ const styles = StyleSheet.create({
     marginBottom: spacing.md,
   },
   button: {
-    height: BUTTON_HEIGHT,
+    minHeight: BUTTON_HEIGHT,
+    paddingVertical: spacing.sm,
     borderRadius: radius.full,
     flexDirection: 'row',
     alignItems: 'center',

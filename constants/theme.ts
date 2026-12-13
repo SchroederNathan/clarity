@@ -31,4 +31,4 @@ export {
   TAB_BAR_SCROLL_INSET,
   VERTICAL_RAIL_CLEARANCE,
 } from './spacing';
-export { type, type TypeVariant } from './typography';
+export { textScale, type, type TypeVariant } from './typography';

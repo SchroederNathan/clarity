@@ -2,7 +2,7 @@ import { usePaywall } from '@/hooks/use-paywall';
 import { isUpgradeError } from '@/services/pro-access';
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
-import { Alert, StyleSheet, View } from 'react-native';
+import { Alert, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
 import { AnalyticsUpIcon } from '@hugeicons-pro/core-stroke-rounded';
@@ -19,7 +19,7 @@ import { WeeklyProgress } from '@/components/weekly-progress';
 import { SectionHeader, ThemedText } from '@/components/ui';
 import { WordsToMaster } from '@/components/words-to-master';
 import { PASSAGES } from '@/constants/passages';
-import { spacing } from '@/constants/theme';
+import { spacing, textScale } from '@/constants/theme';
 import { useMarkInteractive } from '@/hooks/use-mark-interactive';
 import { useScreenInsets } from '@/hooks/use-screen-insets';
 import { useSessionRecords, useDerivedStats, useWords } from '@/hooks/use-session-history';
@@ -51,6 +51,8 @@ export default function HomeScreen() {
   const onScroll = useMinimizeOnScroll();
   const { requirePro } = usePaywall();
   const insets = useScreenInsets();
+  const { fontScale } = useWindowDimensions();
+  const stackHeader = fontScale >= textScale.fixedLabel;
 
   const now = useNow();
   const stats = useDerivedStats();
@@ -126,6 +128,8 @@ export default function HomeScreen() {
 
   return (
     <Animated.ScrollView
+      // Fabric can otherwise reuse pre-resize line heights after scrolling.
+      key={fontScale}
       onScroll={onScroll}
       scrollEventThrottle={16}
       showsVerticalScrollIndicator={false}
@@ -140,16 +144,17 @@ export default function HomeScreen() {
           the content cascades top-to-bottom. Anything holding a GlassView
           animates transform-only (fade: false) — glass breaks under animated
           opacity — and gets its fade-in from the splash overlay instead. */}
-      <View style={styles.header}>
-        {/* flexShrink: the header row also holds the actions, so the title
-            yields width to them and wraps onto a second line rather than
-            pushing them off screen or truncating to "Good Afternoo…". */}
+      <View style={[styles.header, stackHeader && styles.stackedHeader]}>
         <IntroReveal order={0} style={styles.greeting}>
-          <ThemedText variant="largeTitle" numberOfLines={2}>
+          <ThemedText
+            variant={fontScale >= textScale.accessibility ? 'title' : 'largeTitle'}
+            accessibilityRole="header"
+            numberOfLines={2}
+            adjustsFontSizeToFit>
             {greeting(now)}
           </ThemedText>
         </IntroReveal>
-        <IntroReveal order={0} fade={false}>
+        <IntroReveal order={0} fade={false} style={stackHeader && styles.stackedActions}>
           <HeaderActions streak={stats.streak} />
         </IntroReveal>
       </View>
@@ -216,6 +221,13 @@ const styles = StyleSheet.create({
   },
   greeting: {
     flexShrink: 1,
+  },
+  stackedHeader: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+  },
+  stackedActions: {
+    alignSelf: 'flex-end',
   },
   // Breathing room between a section's title/description block and its card.
   sectionCard: {

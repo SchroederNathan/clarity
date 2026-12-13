@@ -20,6 +20,13 @@ import type { TextStyle } from 'react-native';
 
 import { fonts } from './fonts';
 
+export const textScale = {
+  /** Compact labels inside fixed geometry such as rings and tab items. */
+  fixedLabel: 1.3,
+  /** Reflow controls at the start of accessibility text sizes. */
+  accessibility: 1.6,
+} as const;
+
 export const type = {
   /** The opening welcome screen's two-line promise. */
   welcomeDisplay: { fontSize: 48, ...fonts.bold, letterSpacing: -1.5, lineHeight: 52 },
