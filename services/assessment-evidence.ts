@@ -1,6 +1,62 @@
 import { normalizeToken } from '@/lib/passage-text';
-import type { MappedAssessment } from './assessment-mapping';
+import type { MappedAssessment, MappedWord } from './assessment-mapping';
 import type { ResultBuildParams, SentenceChunk } from './scoring';
+
+// Common English spellings of a single consonant or vowel. This only locates
+// a possible contrast. We also require acoustic support at that position.
+function soundSlots(word: string) {
+  return word.replace(/^wr/, 'r').replace(/ck/g, 'k').replace(/ph/g, 'f')
+    .replace(/ch/g, 'tʃ').replace(/sh/g, 'ʃ').replace(/th/g, 'θ')
+    .replace(/c(?=[aou])/g, 'k').replace(/j/g, 'dʒ').replace(/r/g, 'ɹ')
+    .replace(/([^aeiou])\1/g, '$1').replace(/([^aeiou])e$/, '$1')
+    .match(/dʒ|tʃ|[aeiou]+|./g) ?? [];
+}
+
+const vowelSymbols: Record<string, readonly string[]> = {
+  a: ['æ', 'ɑ', 'eɪ'], e: ['ɛ', 'e'], i: ['ɪ', 'aɪ'], o: ['ɑ', 'ɒ', 'oʊ'],
+  u: ['ʌ', 'ʊ', 'u'], ee: ['i', 'iː'], ea: ['i', 'iː', 'ɛ'], oa: ['oʊ', 'əʊ'],
+};
+
+function supportsContrast(word: MappedWord, expected: string, heard: string) {
+  if (expected.length < 3 || heard.length < 3 || !/^[a-z]+$/.test(expected + heard)) return false;
+  const left = soundSlots(expected);
+  const right = soundSlots(heard);
+  if (left.length !== right.length || left.length !== word.soundScores?.length) return false;
+  const slot = left.findIndex((s, i) => s !== right[i]);
+  if (slot < 0 || left.some((s, i) => i !== slot && s !== right[i])) return false;
+  const from = left[slot];
+  const to = right[slot];
+  // Named N-best candidates can confirm a change even when Azure gives
+  // the scripted word a high score. Top candidates alone are noisy.
+  if (word.phonemes) {
+    if (word.phonemes.length !== left.length) return false;
+    const phone = word.phonemes[slot];
+    const top = phone.heard?.[0];
+    if (!top || top.score < 80) return false;
+    const symbols = (s: string) => vowelSymbols[s] ?? [s];
+    return symbols(from).includes(phone.phoneme) && symbols(to).includes(top.phoneme);
+  }
+  // Some accents have numeric scores without IPA. Only consider a common
+  // contrast if the disputed sound itself is weak. Silence, additions and
+  // changed spelling alone are not evidence of a pronunciation problem.
+  const score = word.soundScores[slot];
+  if (score == null || score >= 80) return false;
+  const families = [
+    ['p', 'b'], ['t', 'd'], ['k', 'g'], ['f', 'v'], ['s', 'z', 'ʃ'], ['tʃ', 'dʒ'],
+    ['l', 'ɹ'], ['v', 'w'], ['θ', 's', 't', 'f'],
+  ];
+  return families.some(group => group.includes(from) && group.includes(to)) ||
+    (!!vowelSymbols[from] && !!vowelSymbols[to] &&
+      !vowelSymbols[from].some(s => vowelSymbols[to].includes(s)));
+}
+
+function clearSoundConflict(word: MappedWord) {
+  return word.phonemes?.some(p => {
+    const best = p.heard?.[0];
+    const expected = p.heard?.find(c => c.phoneme === p.phoneme);
+    return best && best.score >= 80 && best.score - (expected?.score ?? 0) >= 40;
+  });
+}
 
 /**
  * Cross-check Azure's reference-constrained decoding against the final live
@@ -20,17 +76,17 @@ export function reconcileAssessment(
     if (!word) continue;
     const live = timeline[m];
     const preceding = m === chunk.matchableStart ? -1 : matchableIndices[m - 1];
+    const substitute = !live && statuses[m] === 'skipped'
+      ? insertions.find(i => i.segmentIndex === chunk.segmentIndex &&
+          i.substitutionMatchableIndex === m && !i.filler && !i.discourseMarker)
+      : undefined;
+    const heard = live?.matchKind === 'fuzzy' && live.segmentIndex === chunk.segmentIndex
+      ? live.heardNorm : substitute?.norm;
 
     if (word.verdict === 'omitted') {
       // Some responses encode a spoken replacement as two events, e.g.
       // omitted "thin" + inserted "sin". Require both engines to have
       // independently heard the same other word at this exact position.
-      const substitute = !live && statuses[m] === 'skipped'
-        ? insertions.find(i => i.segmentIndex === chunk.segmentIndex &&
-            i.afterMatchableIndex === m - 1 && i.substitution && !i.filler && !i.discourseMarker)
-        : undefined;
-      const heard = live?.matchKind === 'fuzzy' && live.segmentIndex === chunk.segmentIndex
-        ? live.heardNorm : substitute?.norm;
       if (!heard || heard === norms[display]) continue;
       const candidates = mapped.insertions.filter(i =>
         (i.afterDisplay === preceding || i.afterDisplay === display) && normalizeToken(i.word) === heard);
@@ -50,11 +106,29 @@ export function reconcileAssessment(
       continue;
     }
 
+    const scores = word.soundScores;
+    if (word.verdict === 'mispronounced' && live?.matchKind === 'exact' &&
+        live.segmentIndex === chunk.segmentIndex && live.heardNorm === norms[display] &&
+        word.score != null && word.score >= 30 && scores && scores.length >= 2 &&
+        scores.some(s => s != null && s >= 60) && !scores.some(s => s == null || s < 15) &&
+        !clearSoundConflict(word)) {
+      // Avoid a categorical correction for a marginal rating contradicted
+      // by exact recognition. Keep the original score and all sound detail.
+      mapped.words.set(display, { ...word, verdict: 'good' });
+      continue;
+    }
+    if (word.verdict === 'good' && heard &&
+        timeline[m - 1]?.segmentIndex === chunk.segmentIndex && timeline[m + 1]?.segmentIndex === chunk.segmentIndex &&
+        timeline[m - 1]?.matchKind === 'exact' && timeline[m + 1]?.matchKind === 'exact' &&
+        supportsContrast(word, norms[display], heard)) {
+      mapped.words.set(display, { ...word, verdict: 'mispronounced' });
+      continue;
+    }
+
     // A decoder can fit a skipped word into the release of its neighbour.
     // Require an isolated live skip between two matches, no extra speech,
     // a very short alignment and uniformly poor acoustic support. A fast
     // or reduced word alone is insufficient evidence of an omission.
-    const scores = word.soundScores;
     if (word.verdict === 'good' && !live && statuses[m] === 'skipped' &&
         timeline[m - 1]?.segmentIndex === chunk.segmentIndex &&
         timeline[m + 1]?.segmentIndex === chunk.segmentIndex &&

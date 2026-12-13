@@ -417,7 +417,8 @@ section('parser: a real en-US phoneme response');
 section('detailed scoring cross-checks recognition and sound evidence');
 {
   const tokenized = tokenizePassage('Say thin again.');
-  function result(transcript: string, middle: object[]) {
+  function result(transcript: string, middle: object[], reference = tokenized) {
+    const tokenized = reference;
     const aligner = new PassageAligner(tokenized);
     aligner.beginSegment(0);
     aligner.handleEvent({ transcript, isFinal: true, atActiveMs: 3000 });
@@ -460,6 +461,27 @@ section('detailed scoring cross-checks recognition and sound evidence');
   assertEq(result('Say again', [{ ...brief, Phonemes: [{ AccuracyScore: 90 }, ...brief.Phonemes] }])
     .words[1].status, 'good', 'one strong sound contradicts the skip');
   assertEq(result('Say again', [{ ...brief, Phonemes: [] }]).words[1].status, 'good', 'absent evidence');
+
+  const ship = tokenizePassage('Say ship again.');
+  const vowel = { Phoneme: 'ɪ', AccuracyScore: 67,
+    NBestPhonemes: [{ Phoneme: 'i', Score: 100 }, { Phoneme: 'ɪ', Score: 23 }] };
+  const assessed = { Word: 'ship', ErrorType: 'None', AccuracyScore: 94, Offset: 6000000, Duration: 4000000,
+    Phonemes: [{ Phoneme: 'ʃ', AccuracyScore: 100 }, vowel, { Phoneme: 'p', AccuracyScore: 53 }] };
+  const check = (spoken: string, data: object) => result('Say ' + spoken + ' again', [data], ship).words[1];
+  assertEq(check('sheep', assessed).status, 'mispronounced', 'live and acoustic vowel change despite a high word score');
+  assertEq(check('ship', assessed).status, 'good', 'a phoneme alternative alone is inconclusive');
+  assertEq(check('shop', assessed).status, 'good', 'wrong vowel alternative cannot corroborate the live word');
+  const unnamed = { ...assessed, Phonemes: assessed.Phonemes.map(p => ({ AccuracyScore: p.AccuracyScore })) };
+  assertEq(check('sheep', unnamed).status, 'mispronounced', 'weak sound corroborates a localized vowel contrast');
+  assertEq(check('sheep', { ...unnamed, Phonemes: [100, 100, 100].map(AccuracyScore => ({ AccuracyScore })) })
+    .status, 'good', 'strong sounds without named disagreement stay clear');
+  const marginal = { ...unnamed, ErrorType: 'Mispronunciation', AccuracyScore: 55 };
+  assertEq(check('ship', marginal).status, 'good', 'exact recognition with support resolves a borderline flag');
+  assertEq(check('ship', marginal).score, 55, 'retain the measured word score');
+  assertEq(check('sheep', marginal).status, 'mispronounced', 'fuzzy matches cannot clear flags');
+  assertEq(check('ship', { ...marginal, Phonemes: assessed.Phonemes }).status, 'mispronounced', 'clear acoustic conflict remains');
+  assertEq(check('ship', { ...marginal, AccuracyScore: 18 }).status, 'mispronounced', 'severe score remains');
+  assertEq(check('ship', { ...marginal, Phonemes: [] }).status, 'mispronounced', 'no guessing when detail is absent');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
