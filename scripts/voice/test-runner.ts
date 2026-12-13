@@ -327,6 +327,9 @@ try {
   const paceProbe = (path = controls, seed = '42') => spawnSync(process.execPath,
     [resolve('scripts/voice/probe-pace.ts'), path, '--seed=' + seed],
     { cwd: dir, encoding: 'utf8', timeout: 10_000 });
+  const clockProbe = (path = controls) => spawnSync(process.execPath,
+    [resolve('scripts/voice/probe-clock.ts'), path],
+    { cwd: dir, encoding: 'utf8', timeout: 10_000 });
   const fixture = (transcript: string) => writeFileSync(join(reader, 'case.json'), JSON.stringify({
     take: { ...entry, reference: 'red fox', passageId: 'corpus-1', targetWpm: 150,
       locale: 'en-US', session: 1, recording: true, omitted: [] },
@@ -344,6 +347,22 @@ try {
   assert.match(probe().stderr, /Expected clean human controls/);
   assert.match(swaps().stderr, /Expected clean human controls/);
   assert.match(gaps().stderr, /Expected clean human controls/);
+  assert.match(clockProbe().stderr, /Expected saved Apple phrases/);
+  const left = timed('we', 701, 1001);
+  const right = timed('agree now', 1001, 1150);
+  const clocks = JSON.stringify({
+    ...annotated, recognition: { transcript: 'we agree now', confidence: 0.9,
+      segments: [...left.segments, ...right.segments] },
+    recognizer: { phrases: [[left, { transcript: 'we uh', confidence: 0.35 }], [right]] },
+  });
+  writeFileSync(join(reader, 'case.json'), clocks);
+  const adjacent = clockProbe();
+  assert.equal(adjacent.status, 0, adjacent.stderr || adjacent.stdout);
+  assert.deepEqual(JSON.parse(adjacent.stdout), {
+    recordings: 1, callbacks: 2, untimed: 0, segments: 2, roundoff: 1, unavailable: [], changes: [],
+  }, 'replay the same hesitation across the iOS seconds conversion');
+  assert.equal(clockProbe(reader).stdout, adjacent.stdout);
+  assert.equal(readFileSync(join(reader, 'case.json'), 'utf8'), clocks);
   const firstPart = timed('we', 0, 300);
   const secondPart = timed('agree now', 450, 1150);
   const captured = {
@@ -366,6 +385,9 @@ try {
   assert.match(cli('--replay', reader, '--phrases').stderr, /do not match/);
   const empty = { ...annotated, recognition: { transcript: '', confidence: 0, segments: [] }, recognizer: { phrases: [] } };
   writeFileSync(join(reader, 'case.json'), JSON.stringify(empty));
+  const noClock = clockProbe();
+  assert.equal(noClock.status, 1);
+  assert.deepEqual(JSON.parse(noClock.stdout).unavailable, ['reader-00001']);
   const silent = cli('--replay', reader, '--phrases', '--strict');
   assert.equal(silent.status, 1);
   assert.equal(JSON.parse(silent.stdout).empty, 1, 'an empty transcription stays in the denominator');

@@ -28,6 +28,7 @@ Run from the repository root after `bun install --frozen-lockfile`.
 | `bun scripts/voice/probe-gaps.ts <human run or take> [--seed N]` | Add a short phrase to the reference and check whether basic feedback resumes at the right word. |
 | `bun scripts/voice/probe-substitutions.ts <human run or take> [--seed N]` | Change one reference word per eligible human control and compare basic judgments on the same audio. |
 | `bun scripts/voice/probe-stream.ts <scripted run or take> [--seed N]` | Split a saved script into timed recognition updates and check the final feedback offline. |
+| `bun scripts/voice/probe-clock.ts <audio run or take>` | Check whether the iOS timestamp conversion affects scoring on saved Apple phrases. |
 | `bun scripts/voice/probe-pace.ts <audio run or take> [--seed N]` | Add randomized quiet time to a saved reading and check basic pace and pauses offline. |
 
 A speaker's identity, voice and habits persist across runs. A seed, speaker ID
@@ -164,6 +165,15 @@ Replay estimates arrival from the last timed word or, for an untimed phrase,
 its relative position in the recording. Word times are never filled in from
 those estimates. This isolates phrase handling and does not reproduce
 microphone conditions, interruptions or mobile recognition latency.
+
+`probe-clock.ts` converts each saved start time and duration to seconds
+and back separately, matching the arithmetic in the iOS speech module.
+It holds the audio, transcripts and callback arrival times fixed.
+`roundoff` counts segments whose raw timestamps changed, across all
+alternatives. A difference in scoring, timing, insertions, clip selection
+or evidence for detailed assessment fails the probe. A recording with
+no timed segments appears under `unavailable` and also fails. The probe
+runs offline and does not invoke the device recognizer.
 
 At Stop, scoring can recover words that a recognition gap left out of the
 passage. Two to four consecutive first choices must form a unique phrase in
