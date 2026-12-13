@@ -10,7 +10,7 @@ import { DarkTheme, DefaultTheme, ThemeProvider } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { StatusBar } from "expo-status-bar";
 import * as SystemUI from "expo-system-ui";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
@@ -307,10 +307,12 @@ function AccountScreens({ intro, fontsReady }: {
   const { isLoaded, isSignedIn } = useAuth();
   const signedIn = isLoaded ? isSignedIn === true : getLastSignedInUserId() !== null;
   const { onboardingCompletedAt } = useSettings();
-  const [settingsReady, setSettingsReady] = useState(false);
-  const onSettingsReady = useCallback(() => setSettingsReady(true), []);
+  // Undefined means no answer yet. Null means setup is needed or the user
+  // explicitly chose offline setup. AccountBoundary resets this on a switch.
+  const [restoredCompletion, setRestoredCompletion] = useState<number | null>();
+  const completedAt = onboardingCompletedAt ?? restoredCompletion;
   const [slow, setSlow] = useState(false);
-  const pending = !settingsReady && onboardingCompletedAt == null && (signedIn || !isLoaded);
+  const pending = completedAt === undefined && (signedIn || !isLoaded);
 
   useEffect(() => {
     if (!pending) return;
@@ -326,21 +328,21 @@ function AccountScreens({ intro, fontsReady }: {
     onboardingCompletedAt === onboardingAtLaunch;
   const destination: Destination = !signedIn
     ? "sign-in"
-    : onboardingCompletedAt == null || replayOnboarding
+    : completedAt == null || replayOnboarding
       ? "onboarding"
       : "home";
   const hold = !splashDone && pending && !slow;
 
   return (
     <>
-      <ConvexSync onSettingsReady={onSettingsReady} />
+      <ConvexSync onSettingsReady={setRestoredCompletion} />
       <SubscriptionProvider>
         <AppReadyProvider value={splashDone}>
           <IntroRevealProvider value={revealed}>
             <NavThemeProvider>
               {fontsReady && !hold ? (
                 signedIn && pending ? (
-                  <AccountLoading onSetupOffline={slow ? onSettingsReady : undefined} />
+                  <AccountLoading onSetupOffline={slow ? () => setRestoredCompletion(null) : undefined} />
                 ) : (
                   <RootNavigator scheme={scheme} destination={destination} />
                 )

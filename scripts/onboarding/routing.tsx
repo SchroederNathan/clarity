@@ -90,6 +90,11 @@ const splash = () => renderer.root.findByType(SplashOverlay);
 const loading = () => renderer.root.findByType(AccountLoading);
 
 test('route every login using that account’s restored settings, even after the splash', async () => {
+  loaded = true;
+  authenticated = false;
+  userId = null;
+  settings = undefined;
+  groups.length = 0;
   const timers = spyOn(globalThis, 'setTimeout');
   async function expireWait() {
     const timer = timers.mock.calls.findLast(([, delay]) => delay === 3000);
@@ -172,4 +177,42 @@ test('route every login using that account’s restored settings, even after the
   assert.equal(groups.at(-1), '(tabs)', 'A late completion still restores Home');
   await act(async () => renderer.unmount());
   timers.mockRestore();
+});
+
+test('a completed account still opens Home if the device cannot cache the completion', async () => {
+  loaded = authenticated = true;
+  userId = 'storage-full';
+  settings = completed;
+  groups.length = 0;
+  const write = kv.set;
+  const storage = spyOn(kv, 'set').mockImplementation((key, value) => {
+    if (key === 'set/onboardingCompletedAt') throw new Error('Storage full');
+    write(key, value);
+  });
+  try {
+    await act(async () => { renderer = create(createElement(Root)); });
+    assert.equal(getSettings().onboardingCompletedAt, null, 'The completion was not persisted');
+    assert.equal(getSettings().displayName, 'Avery', 'Other fields can still be restored');
+    assert.deepEqual([...new Set(groups)], ['(tabs)'], 'Setup must never render for this account');
+    groups.length = 0;
+    userId = 'another-account';
+    settings = null;
+    await render();
+    assert.deepEqual([...new Set(groups)], ['(onboarding)'], 'The decision stays with its account');
+  } finally {
+    storage.mockRestore();
+    await act(async () => renderer.unmount());
+  }
+});
+
+test('an invalid restored completion cannot skip setup', async () => {
+  loaded = authenticated = true;
+  for (const timestamp of [0, -1, NaN, Infinity]) {
+    userId = `invalid-${timestamp}`;
+    settings = { ...completed, onboardingCompletedAt: timestamp };
+    groups.length = 0;
+    await act(async () => { renderer = create(createElement(Root)); });
+    assert.deepEqual([...new Set(groups)], ['(onboarding)'], `Invalid completion: ${timestamp}`);
+    await act(async () => renderer.unmount());
+  }
 });

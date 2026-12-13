@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '@/convex/_generated/api';
 import { PASSAGE_PUSH_BATCH, PASSAGE_REMOVE_BATCH } from '@/convex/limits';
 import { EXPORT_KIND, EXPORT_VERSION, type HistoryExport } from '@/lib/history-schema';
+import { parseOnboardingCompletion } from '@/lib/settings-store';
 import {
   expandWordDeltas,
   fromRemoteSession,
@@ -59,7 +60,7 @@ const SESSION_PUSH_BATCH = 50;
  */
 const SESSION_PULL_PAGE = 25;
 
-type SyncProps = { onSettingsReady: () => void };
+type SyncProps = { onSettingsReady: (completedAt: number | null) => void };
 
 /**
  * Renders nothing. Keeps the local stores and Convex in step, in both
@@ -68,7 +69,8 @@ type SyncProps = { onSettingsReady: () => void };
  * This is the ONLY place `useConvexAuth`, `useQuery`, and `useMutation` touch
  * app data. Screens keep reading MMKV through the stores, synchronously, so the
  * first frame renders offline exactly as it did before accounts existed. Convex
- * changes what is IN the stores, never how the gate reads them.
+ * also reports the resolved setup status for the current login, even if
+ * the device cannot persist the restored completion.
  *
  * Push and pull both run in effects, never in render, and a failure leaves the
  * durable cursor where it was so the next change retries.
@@ -308,9 +310,12 @@ function SettingsSync({ onSettingsReady }: SyncProps) {
         const local: Settings = getSettings();
         const plan = planSettings(local, readLocalStamps(), doc);
         if (plan.apply) applyRemoteSettings(plan.apply.patch, plan.apply.stamps);
-        // A null document is a real answer. For a returning user the router
-        // must see the restored completion before it can start setup.
-        onSettingsReady();
+        // A null document is a real answer. If the server won but writing its
+        // completion to disk failed, the current login still knows it finished.
+        onSettingsReady(
+          getSettings().onboardingCompletedAt ??
+            parseOnboardingCompletion(plan.apply?.patch.onboardingCompletedAt),
+        );
         if (plan.push && !cancelled) await push(plan.push);
       } catch (error) {
         console.warn('[sync] settings sync failed; will retry on the next change', error);

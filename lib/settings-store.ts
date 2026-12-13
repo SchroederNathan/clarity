@@ -73,7 +73,7 @@ function parseSkill(raw: string | undefined): SkillKey | null {
 }
 
 /** Positive epoch ms, or null. A zero or negative stamp is not a completion. */
-function parseTimestamp(raw: number | undefined): number | null {
+export function parseOnboardingCompletion(raw: number | null | undefined): number | null {
   return typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : null;
 }
 
@@ -121,7 +121,7 @@ export function createSettingsStore(kv: KvBackend, deps: SettingsStoreDeps = {})
       const goal = kv.getNumber(SETTINGS_KEY.goalMinutes);
       if (isGoalMinutes(goal)) next.goalMinutes = goal;
       next.prioritySkill = parseSkill(kv.getString(SETTINGS_KEY.prioritySkill));
-      next.onboardingCompletedAt = parseTimestamp(kv.getNumber(SETTINGS_KEY.onboardingCompletedAt));
+      next.onboardingCompletedAt = parseOnboardingCompletion(kv.getNumber(SETTINGS_KEY.onboardingCompletedAt));
     } catch {
       // A backend that cannot be read yields the defaults, which is a working
       // app rather than a failed launch.
@@ -150,7 +150,7 @@ export function createSettingsStore(kv: KvBackend, deps: SettingsStoreDeps = {})
       case 'prioritySkill':
         return parseSkill(kv.getString(SETTINGS_KEY.prioritySkill)) as Settings[K];
       case 'onboardingCompletedAt':
-        return parseTimestamp(kv.getNumber(SETTINGS_KEY.onboardingCompletedAt)) as Settings[K];
+        return parseOnboardingCompletion(kv.getNumber(SETTINGS_KEY.onboardingCompletedAt)) as Settings[K];
     }
   };
 
