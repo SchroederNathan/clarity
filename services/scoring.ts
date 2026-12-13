@@ -62,6 +62,26 @@ export type SentenceChunk = {
 
 type TimedInsertion = CommittedInsertion & { startMsInSegment: number; endMsInSegment: number };
 
+/** In a closing "X and Y" the unstressed connector can sound like a
+ * final n. Require both complete stems and the same ending sound
+ * (as in "stay and grey" transcribed as "stain gray"). This only
+ * extends the audio submitted for assessment, never live credit. */
+function supportsJoinedPair(
+  expected: string[], previous: string[], heard: TimedInsertion[], duration: number,
+) {
+  if (expected.length !== 3 || expected[1] !== 'and' || heard.length !== 2) return false;
+  const [first, last] = heard;
+  if (first.substitution || last.substitution || /[.!?]$/.test(first.raw) ||
+      first.endMsInSegment <= first.startMsInSegment || last.endMsInSegment <= last.startMsInSegment ||
+      last.endMsInSegment - first.startMsInSegment < 450 ||
+      last.endMsInSegment > duration || duration - last.endMsInSegment > CHUNK_TAIL_MS) return false;
+  if (expected[0].length < 4 || expected[2].length < 4 || previous.includes(expected[2]) ||
+      previous.includes(last.norm) || !/n$/.test(first.norm)) return false;
+  const stem = first.norm.slice(0, -1).replace(/ai$/, 'ay');
+  const ending = (word: string) => word.replace(/ey$/, 'ay');
+  return ending(stem) === ending(expected[0]) && ending(last.norm) === ending(expected[2]);
+}
+
 /** After a recognition dropout a whole final sentence can be left over.
  * Require two separate clause boundaries at nearly the expected positions.
  * A distinctive stem must survive at the first, and part of the preceding
@@ -238,11 +258,12 @@ export function buildChunks(
           expected = following;
         }
       }
-      const finalClauses = !unfinished && sentenceIndex + 2 === tokenized.sentences.length &&
+      const finalSentence = !unfinished && sentenceIndex + 2 === tokenized.sentences.length &&
         last.matchKind === 'exact' && !last.alternativeOnly && prior?.matchKind === 'exact' &&
         !prior.alternativeOnly && prior.segmentIndex === last.segmentIndex &&
-        supportsFinalClauses(tokenized, index + 1, previous, trailing);
-      if (supports(expected) || finalClauses) {
+        (supportsFinalClauses(tokenized, index + 1, previous, trailing) ||
+         supportsJoinedPair(expected, previous, trailing, duration));
+      if (supports(expected) || finalSentence) {
         last.endMs = boundary;
         index += expected.length;
         anchors.push({

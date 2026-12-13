@@ -490,6 +490,48 @@ section('scoring: a compressed last phrase can support a bounded assessment');
   }
 }
 
+section('scoring: a joined connector can support a closing pair without awarding credit');
+{
+  const read = (ending: string, words: string, gap = 0, extra = 0) => {
+    const tokenized = tokenizePassage('Fly and fry. ' + ending);
+    const transcript = 'Fly and fry ' + words;
+    const a = new PassageAligner(tokenized);
+    const segments = transcript.split(' ').map((segment, i) => {
+      const startTimeMillis = i * 400 + (i < 3 ? 0 : gap);
+      return { segment, startTimeMillis, endTimeMillis: startTimeMillis + 400 };
+    });
+    const duration = segments.at(-1)!.endTimeMillis + extra;
+    a.handleEvent({ transcript, segments, isFinal: true, atActiveMs: duration });
+    const chunks = (tail = a.committedInsertions, timeline = a.timeline) =>
+      buildChunks(tokenized, timeline, [duration], [0], tail)[0];
+    return { a, chunks };
+  };
+  const { a, chunks } = read('Play and pray.', 'Plain prey.');
+  const before = JSON.stringify([a.timeline, a.committedInsertions, a.refWordStatuses()]);
+  assertEq(chunks().referenceText, 'Fly and fry. Play and pray.', 'both stems, nasal and closing vowel agree');
+  assertEq(chunks().endMs, 2000, 'include the entire final word');
+  assertEq(a.matchedCount, 3, 'live alignment gives no extra credit');
+  assertEq(JSON.stringify([a.timeline, a.committedInsertions, a.refWordStatuses()]), before, 'live evidence unchanged');
+  assertEq(read('Stay and grey.', 'Stain gray.').chunks().matchableEnd, 6, 'another pair with reversed spelling');
+  for (const attempt of [
+    read('Play and pray.', 'Plain'), read('Play and pray.', 'Plum prey.'),
+    read('Play and pray.', 'Plain grey.'), read('Play and pray.', 'Plain. Prey.'),
+    read('Play and pray.', 'Plain prey.', 2000), read('Play and pray.', 'Plain prey.', 0, 2000),
+    read('Play and pray. More words.', 'Plain prey.'), read('Play or pray.', 'Plain prey.'),
+  ]) {
+    assertEq(attempt.chunks().referenceText, 'Fly and fry.', 'incomplete or unrelated speech stays outside the clip');
+  }
+  const [first, last] = a.committedInsertions;
+  for (const change of [
+    { segmentIndex: 1 }, { endMsInSegment: null }, { startMsInSegment: last.endMsInSegment },
+    { endMsInSegment: 2100 }, { filler: true }, { substitution: true },
+  ]) {
+    assertEq(chunks([first, { ...last, ...change }]).matchableEnd, 3, 'require two independent in-range spans');
+  }
+  const uncertain = a.timeline.map((t, i) => t && i === 1 ? { ...t, alternativeOnly: true as const } : t);
+  assertEq(chunks(undefined, uncertain).matchableEnd, 3, 'both preceding words need independent support');
+}
+
 section('scoring: a replacement can precede a compressed closing sentence');
 {
   const tokenized = tokenizePassage('Ready for school. Bridge and stone. Keep walking.');
