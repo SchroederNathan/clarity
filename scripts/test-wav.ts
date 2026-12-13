@@ -582,7 +582,7 @@ section('scoring: azure aggregation + word mapping');
     ],
   };
 
-  const result = buildAzureResult({
+  const params = {
     tokenized,
     statuses: a.refWordStatuses(),
     insertions: a.committedInsertions,
@@ -594,7 +594,21 @@ section('scoring: azure aggregation + word mapping');
     waveform: Array.from({ length: 30 }, () => 0.5),
     chunks,
     assessments: [assessment],
+  };
+  const result = buildAzureResult(params);
+  const stray = { ...assessment, accuracyScore: 0, words: [assessment.words[3]] };
+  assertEq(buildAzureResult({ ...params, assessments: [stray] }), null,
+    'an insertion alone cannot turn a basic result into a detailed assessment');
+  const partial = buildAzureResult({
+    ...params,
+    chunks: [
+      { ...chunks[0], displayEnd: 3, matchableEnd: 3, matchableCount: 3, referenceText: 'Alpha beta gamma.' },
+      { ...chunks[0], displayStart: 3, matchableStart: 3, matchableCount: 3, referenceText: 'Delta epsilon zeta.' },
+    ],
+    assessments: [{ ...assessment, words: assessment.words.slice(0, 3) }, stray],
   });
+  assertEq(partial?.accuracy, 90, 'scores from a chunk with no assessed reference positions stay out');
+  assertEq(partial?.words.length, 6, 'unusable chunks keep their live words without stray insertions');
 
   assert(result !== null, 'azure result built');
   if (result) {

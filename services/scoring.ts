@@ -480,10 +480,7 @@ export function buildAzureResult(
 ): SessionResult | null {
   const { tokenized, chunks, assessments, statuses, segments } = params;
 
-  const succeeded = chunks
-    .map((chunk, i) => ({ chunk, assessment: assessments[i] }))
-    .filter((c): c is { chunk: SentenceChunk; assessment: ChunkAssessment } => c.assessment != null);
-  if (succeeded.length === 0) return null;
+  const succeeded: { chunk: SentenceChunk; assessment: ChunkAssessment }[] = [];
 
   const verdicts = baseVerdicts(tokenized, statuses);
   const azureInsertions = new Map<number, ResultWord[]>();
@@ -491,7 +488,9 @@ export function buildAzureResult(
   const timings: WordTiming[] = [];
   let unanchored = 0;
 
-  for (const { chunk, assessment } of succeeded) {
+  for (const [i, chunk] of chunks.entries()) {
+    const assessment = assessments[i];
+    if (!assessment) continue;
     // Reference tokens this chunk covers, punctuation-only tokens excluded.
     const refDisplayIndices: number[] = [];
     const refNorms: string[] = [];
@@ -505,8 +504,12 @@ export function buildAzureResult(
     // positional walk silently shifted every verdict after the first
     // disagreement onto the wrong word.
     const mapped = mapAssessedWords(refDisplayIndices, refNorms, assessment.words);
-    reconcileAssessment(mapped, chunk, params);
     unanchored += mapped.unanchored;
+    // An insertion-only response or an unrelated transcript can still
+    // carry aggregate scores. Neither graded a single passage word.
+    if (!mapped.words.size) continue;
+    succeeded.push({ chunk, assessment });
+    reconcileAssessment(mapped, chunk, params);
 
     // A word's chunk-relative offset, placed on the two timelines that matter.
     const activeBase = (segments?.activeStartMs[chunk.segmentIndex] ?? 0) + chunk.startMs;
@@ -544,6 +547,8 @@ export function buildAzureResult(
         'Their detail is dropped; surrounding verdicts are unaffected.',
     );
   }
+
+  if (!succeeded.length) return null;
 
   // Re-run punctuation inheritance now that Azure adjusted verdicts.
   let previous: WordVerdict = 'good';
