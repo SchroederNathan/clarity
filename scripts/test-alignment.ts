@@ -1927,6 +1927,35 @@ section('a later final word can locate an earlier attempt for detailed assessmen
   }
 }
 
+section('detailed assessment can undo a locally preferred word fusion');
+{
+  function read(reference: string, native: string, chosen: string, end: string) {
+    const live = new PassageAligner(tokenizePassage(reference));
+    const timed = (text: string, start: number, width = 300) => ev(text, true,
+      start + text.split(' ').length * width, text.split(' ').map(segment => ({
+        segment, startTimeMillis: start, endTimeMillis: start += width, confidence: 0.91,
+      })));
+    live.handleEvent(timed('try now', 0));
+    live.handleEvent({ ...timed(chosen, 600, 600), nativeTop: timed(native, 600),
+      wordAlternatives: new Map([[0, ['old']]]) });
+    live.handleEvent({ ...timed(end, 1200), wordAlternatives: new Map([[1, ['vest']]]) });
+    return live;
+  }
+  const live = read('Try now then sip please west again.', 'zen zip', 'zenzip', 'please best again');
+  const settled = live.assessmentEvidence()!;
+  const before = JSON.stringify([live.timeline, live.committedInsertions]);
+  const detailed = settled();
+  assertEq(detailed.timeline[3]?.heardNorm, 'zip', 'restore a first-choice word with better complete alignment');
+  assertEq(detailed.timeline[3]?.startMsInSegment, 900, 'use the independent timing of the restored word');
+  assertEq(detailed.timeline[3]?.matchKind, 'fuzzy', 'do not approve the swap as an exact match');
+  assertEq(detailed.timeline[3]?.alternatives, undefined, 'the joined spelling supplies no evidence for the split');
+  assertEq(detailed.timeline[5]?.alternatives, ['vest'], 'move later alternatives with their timed words');
+  assertEq(settled({ checkPhrases: true }).timeline[3], null, 'basic credit still uses the live wording');
+  assertEq(JSON.stringify([live.timeline, live.committedInsertions]), before, 'leave the cursor and events untouched');
+  const tie = read('Try now along here.', 'a long', 'along', 'here');
+  assertEq(tie.assessmentEvidence()!().timeline[2]?.heardNorm, 'along', 'keep a valid compound on a tie');
+}
+
 section('hesitations need evidence of extra speech');
 {
   const read = (reference: string, transcript: string) => {

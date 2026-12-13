@@ -1777,10 +1777,26 @@ export class PassageAligner {
     // A new take can reset the live aligner before that happens.
     return ({ checkPhrases = false } = {}) => {
       const joined = new PassageAligner(passage);
-      joined.handleEvent({
-        isFinal: true, atActiveMs: selected.at(-1)!.endMs, ...timedTranscript(selected),
-        nativeTop: native && timedTranscript(native), wordAlternatives,
-      });
+      const atActiveMs = selected.at(-1)!.endMs;
+      const event = { isFinal: true, atActiveMs, ...timedTranscript(selected) };
+      const top = native && { isFinal: true, atActiveMs, ...timedTranscript(native) };
+      // A short callback can favour a fused spelling that hides a word.
+      // Only revisit detailed evidence if the first choice wins even
+      // with the full confidence bonus assigned to the live selection.
+      if (!checkPhrases && native && top && joined.scoreEvent(top) > joined.scoreEvent(event, 1)) {
+        const readings = new Map<number, string[]>();
+        for (const [i, alternatives] of wordAlternatives) {
+          const t = selected[i];
+          if (!t || t.reranked) continue;
+          // Inserting a word changes later offsets. Keep alternatives
+          // only for the same first-choice token at the same time.
+          const j = native.findIndex(w => w.startMs === t.startMs && w.endMs === t.endMs && w.norm === t.norm);
+          if (j >= 0) readings.set(j, alternatives);
+        }
+        joined.handleEvent({ ...top, wordAlternatives: readings });
+      } else {
+        joined.handleEvent({ ...event, nativeTop: top, wordAlternatives });
+      }
       return {
         timeline: joined.timeline, statuses: joined.refWordStatuses(), insertions: joined.committedInsertions,
         confirmed: checkPhrases ? joined.confirmedWords(selected) : undefined,
