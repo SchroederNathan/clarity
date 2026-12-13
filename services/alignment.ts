@@ -895,13 +895,17 @@ export class PassageAligner {
     for (const { index, form } of event.hesitations ?? []) {
       const left = tokens[index - 1];
       const right = tokens[index];
-      if (!left || !right || left.norm === right.norm) continue;
+      if (!left || !right) continue;
       const at = matches.findIndex(m => m.token === left && m.kind === 'exact');
       const next = matches[at + 1];
       if (at < 0 || next?.token !== right || next.kind !== 'exact') continue;
       const j = matches[at].refIdx;
-      if (next.refIdx !== j + 1 || this.refNorms[j] !== left.norm || this.refNorms[j + 1] !== right.norm) continue;
-      if (this.refNorms.some((norm, i) => i !== j && norm === left.norm && this.refNorms[i + 1] === right.norm)) continue;
+      // A recognizer may format “three” as “3”. Check uniqueness in
+      // the same spoken forms that established the two exact matches.
+      const before = this.refForms[j];
+      const after = this.refForms[j + 1];
+      if (next.refIdx !== j + 1 || before === after) continue;
+      if (this.refForms.some((word, i) => i !== j && word === before && this.refForms[i + 1] === after)) continue;
       if (this.committedInsertions.some(i => i.afterMatchableIndex === j ||
           (i.filler && Math.abs(i.afterMatchableIndex - j) <= 1))) continue;
 

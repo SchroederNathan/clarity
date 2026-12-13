@@ -723,6 +723,12 @@ section('an otherwise identical alternative can locate one extra hesitation');
     assertEq(read('we agree', 'we agree', ...variants).fillerCount, 0, 'ambiguous or unsupported evidence');
   }
   assertEq(read('we agree we agree', 'we agree', 'we um agree').fillerCount, 0, 'repeated reference pair');
+  assertEq(read('we have three choices', 'we have 3 choices', 'we have um 3 choices').fillerCount, 1,
+    'a formatted numeral is still an exact anchor');
+  assertEq(read('we have three and have 3', 'we have 3', 'we have um 3').fillerCount, 0,
+    'other numeric spellings of the same reference pair still make the slot ambiguous');
+  assertEq(read('we have three choices', 'we have 4 choices', 'we have um 4 choices').fillerCount, 0,
+    'a different number cannot anchor a hesitation');
   assertEq(read('we agree', 'we agreed', 'we uh agreed').fillerCount, 0, 'fuzzy second anchor');
   assertEq(read('we both agree', 'we agree', 'we um agree').fillerCount, 0, 'do not fill a skipped word');
   assertEq(read('we agree now', 'we um agree now', 'we um agree uh now').fillerCount, 1,
