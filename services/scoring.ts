@@ -60,6 +60,43 @@ export type SentenceChunk = {
   matchableCount: number;
 };
 
+type TimedInsertion = CommittedInsertion & { startMsInSegment: number; endMsInSegment: number };
+
+/** After a recognition dropout a whole final sentence can be left over.
+ * Require two separate clause boundaries at nearly the expected positions.
+ * A distinctive stem must survive at the first, and part of the preceding
+ * word plus a confident exact word at the second. Used only to decide
+ * which audio to assess, never to mark individual words correct. */
+function supportsFinalClauses(
+  tokenized: TokenizedPassage, start: number, previous: string[], heard: TimedInsertion[],
+) {
+  const count = tokenized.matchableIndices.length - start;
+  if (count < 8 || Math.abs(count - heard.length) > 1 ||
+      heard.at(-1)!.endMsInSegment - heard[0].startMsInSegment < count * 150 ||
+      heard.some((w, i) => w.endMsInSegment <= w.startMsInSegment ||
+        (i > 0 && w.startMsInSegment < heard[i - 1].endMsInSegment) ||
+        (i < heard.length - 1 && /[.!?]$/.test(w.raw)))) return false;
+  let first = -1;
+  for (let i = 1; i < count; i++) {
+    const before = tokenized.matchableIndices[start + i - 1];
+    if (!/[,;:]$/.test(tokenized.words[before])) continue;
+    const expected = tokenized.norms[tokenized.matchableIndices[start + i]];
+    for (let j = Math.max(1, i - 1); j <= Math.min(i + 1, heard.length - 1); j++) {
+      if (!/[,;:]$/.test(heard[j - 1].raw)) continue;
+      const { norm, confidence } = heard[j];
+      if (first < 0 && expected.length >= 6 && !previous.includes(expected) &&
+          norm.startsWith(expected) && /^(s|ed|ing)?$/.test(norm.slice(expected.length))) {
+        first = j;
+      } else if (first >= 0 && j - first >= 3 && expected.length >= 3 && norm === expected &&
+          confidence != null && confidence >= 0.8 && confidence <= 1 &&
+          tokenized.norms[before].length >= 3 && heard[j - 1].norm.endsWith(tokenized.norms[before].slice(-2))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * Build <=28s assessment chunks by greedy-packing read sentences, using the
  * aligner's commit timestamps. Split a sentence at a recording boundary or
@@ -137,7 +174,7 @@ export function buildChunks(
   const lastSentence = tokenized.sentences[sentenceIndex];
   const nextDisplay = tokenized.matchableIndices[last.matchableIndex + 1];
   if (lastSentence && nextDisplay != null) {
-    const trailing: (CommittedInsertion & { startMsInSegment: number; endMsInSegment: number })[] = [];
+    const trailing: TimedInsertion[] = [];
     let spokenUntil = last.endMs;
     for (const word of insertions) {
       if (word.segmentIndex !== last.segmentIndex || word.afterMatchableIndex !== last.matchableIndex) continue;
@@ -194,7 +231,12 @@ export function buildChunks(
           expected = following;
         }
       }
-      if (supports(expected)) {
+      const prior = timeline[last.matchableIndex - 1];
+      const finalClauses = !unfinished && sentenceIndex + 2 === tokenized.sentences.length &&
+        last.matchKind === 'exact' && !last.alternativeOnly && prior?.matchKind === 'exact' &&
+        !prior.alternativeOnly && prior.segmentIndex === last.segmentIndex &&
+        supportsFinalClauses(tokenized, index + 1, previous, trailing);
+      if (supports(expected) || finalClauses) {
         last.endMs = boundary;
         index += expected.length;
         anchors.push({

@@ -6,7 +6,7 @@
 
 import { PREVIEW_MS, wavDuration } from '@/convex/proPolicy';
 import { tokenizePassage } from '@/lib/passage-text';
-import { PassageAligner } from '@/services/alignment';
+import { PassageAligner, type CommittedInsertion } from '@/services/alignment';
 import { previewChunks } from '@/services/preview-chunks';
 import type { ChunkAssessment } from '@/services/azure-assessment';
 import { speakingScore } from '@/lib/score';
@@ -532,6 +532,39 @@ section('scoring: a replacement can precede a compressed closing sentence');
     'a clip splits at the replacement boundary');
   assertEq(split[0].endMs, 27_500, 'first clip ends after the replacement and padding');
   assertEq(split.at(-1)?.startMs, 26_500, 'next clip retains lead-in');
+}
+
+section('scoring: noisy final clauses need separate, timed evidence');
+{
+  const target = 'On Monday morning, gather the bright blue shells, then return home.';
+  const heard = 'By early evening, gathering a few shiny bells, then travel south.';
+  const read = (text: string, options: { extra?: string; gap?: number; step?: number; weak?: boolean } = {}) => {
+    const tokenized = tokenizePassage('All set. ' + target + (options.extra ?? ''));
+    const a = new PassageAligner(tokenized);
+    a.handleEvent({ transcript: 'all set', isFinal: true, atActiveMs: 1000,
+      segments: [{ segment: 'all set', startTimeMillis: 0, endTimeMillis: 1000 }] });
+    // Supply a continuous unmatched run, as after a recognition dropout.
+    const step = options.step ?? 400;
+    const tail: CommittedInsertion[] = text.split(' ').map((raw, i) => ({
+      raw, norm: raw.replace(/[,.]/g, '').toLowerCase(), confidence: options.weak ? 0.2 : 0.9,
+      afterMatchableIndex: 1, segmentIndex: 0, filler: false, discourseMarker: false,
+      startMsInSegment: 1200 + i * step + (options.gap ?? 0),
+      endMsInSegment: 1200 + (i + 1) * step + (options.gap ?? 0), atActiveMs: 8000,
+    }));
+    const [chunk] = buildChunks(tokenized, a.timeline, [8000], [0], tail);
+    return chunk;
+  };
+  assertEq(read(heard).referenceText, 'All set. ' + target, 'two distinct clauses support assessment');
+  assertEq(read(heard).endMs, 6200, 'use the end of the recorded phrase');
+  for (const attempt of [
+    read(heard.replace('gathering', 'painting')), read(heard.replace('then', 'you')),
+    read(heard.replace('bells', 'rocks')), read(heard.replace('evening,', 'evening')),
+    read(heard.replace('shiny bells,', 'shiny bells.')), read(heard.replace('south.', 'south for the winter.')),
+    read(heard, { extra: ' More to read.' }), read(heard, { gap: 2000 }),
+    read(heard, { step: 50 }), read(heard, { weak: true }),
+  ]) {
+    assertEq(attempt.referenceText, 'All set.', 'insufficient evidence for an entire final sentence');
+  }
 }
 
 section('scoring: a long ambiguous word needs independent evidence of the next phrase');
