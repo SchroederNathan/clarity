@@ -150,13 +150,20 @@ export function buildChunks(
         trailing.push({ ...word, startMsInSegment: start, endMsInSegment: end });
       }
     }
-    const first = trailing[0];
+    // If just the last word was misheard, one timed replacement can
+    // finish this sentence. The rest must support the next one on its own.
+    const unfinished = nextDisplay < lastSentence.end;
+    const reserved = unfinished ? 1 : 0;
+    const first = trailing[reserved];
     const final = trailing[trailing.length - 1];
-    if (final && nextDisplay < lastSentence.end) {
-      last.endMs = Math.max(last.endMs, final.endMsInSegment);
-    } else if (trailing.length >= 2 && last.endMsInSegment != null &&
-        first.startMsInSegment >= last.endMs && final.endMsInSegment > last.endMs &&
-        fits(last.endMs, final.endMsInSegment)) {
+    const duration = segmentDurationsMs[last.segmentIndex] ?? 0;
+    const boundary = unfinished && trailing.length ? trailing[0].endMsInSegment : last.endMs;
+    const canFinish = !unfinished || (tokenized.matchableIndices[last.matchableIndex + 2] >= lastSentence.end &&
+      trailing.length >= 3 && trailing[0].startMsInSegment >= last.endMs && boundary > trailing[0].startMsInSegment);
+    if (canFinish && trailing.length - reserved >= 2 && last.endMsInSegment != null &&
+        first.startMsInSegment >= boundary && final.startMsInSegment >= first.endMsInSegment &&
+        final.endMsInSegment > first.startMsInSegment &&
+        (duration <= 0 || final.startMsInSegment < duration) && fits(boundary, final.endMsInSegment)) {
       const sentenceWords = (offset: number) => {
         const s = tokenized.sentences[sentenceIndex + offset];
         return s ? tokenized.norms.slice(s.start, s.end).filter(Boolean) : [];
@@ -164,12 +171,12 @@ export function buildChunks(
       // A recognizer can fuse the start of a short phrase into one token.
       const previous = sentenceWords(0);
       const supports = (expected: string[]) => expected.length >= 2 &&
-        Math.abs(expected.length - trailing.length) <= 1 &&
+        Math.abs(expected.length - (trailing.length - reserved)) <= 1 &&
         expected[0].length >= 3 && first.norm.startsWith(expected[0].slice(0, 2)) &&
         final.norm.length >= 4 && final.norm === expected.at(-1) && !previous.includes(final.norm);
       let expected = sentenceWords(1);
-      let index = last.matchableIndex;
-      if (!supports(expected) && last.matchKind === 'fuzzy' && last.heardNorm &&
+      let index = last.matchableIndex + reserved;
+      if (!unfinished && !supports(expected) && last.matchKind === 'fuzzy' && last.heardNorm &&
           last.heardNorm.length >= 4 && last.heardNorm === expected.at(-1) &&
           !previous.includes(last.heardNorm) && !expected.includes(final.norm) &&
           expected.length >= 2 && expected.length <= 4 &&
@@ -188,12 +195,16 @@ export function buildChunks(
         }
       }
       if (supports(expected)) {
+        last.endMs = boundary;
         index += expected.length;
         anchors.push({
           ...final, matchableIndex: index, displayIndex: tokenized.matchableIndices[index],
           startMsInSegment: first.startMsInSegment, endMs: final.endMsInSegment,
         });
       }
+    }
+    if (unfinished && final && anchors.at(-1) === last) {
+      last.endMs = Math.max(last.endMs, final.endMsInSegment);
     }
   }
 

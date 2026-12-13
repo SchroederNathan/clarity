@@ -490,6 +490,50 @@ section('scoring: a compressed last phrase can support a bounded assessment');
   }
 }
 
+section('scoring: a replacement can precede a compressed closing sentence');
+{
+  const tokenized = tokenizePassage('Ready for school. Bridge and stone. Keep walking.');
+  const a = new PassageAligner(tokenized);
+  a.handleEvent({
+    transcript: 'ready for bike bristol stone', isFinal: true, atActiveMs: 4000,
+    segments: [
+      { segment: 'ready for', startTimeMillis: 0, endTimeMillis: 1400 },
+      { segment: 'bike', startTimeMillis: 1400, endTimeMillis: 1900 },
+      { segment: 'bristol stone', startTimeMillis: 1900, endTimeMillis: 3900 },
+    ],
+  });
+  const before = JSON.stringify([a.timeline, a.committedInsertions, a.refWordStatuses()]);
+  const tail = a.committedInsertions;
+  const read = (words = tail, passage = tokenized, duration = 4000) =>
+    buildChunks(passage, a.timeline, [duration], [0], words);
+  const [chunk] = read();
+  assertEq(chunk.referenceText, 'Ready for school. Bridge and stone.', 'reserve one trailing replacement');
+  assertEq(chunk.matchableEnd, 6, 'replacement counts toward the reference range');
+  assertEq(chunk.endMs, 4000, 'the final phrase retains its audio');
+  assertEq(JSON.stringify([a.timeline, a.committedInsertions, a.refWordStatuses()]), before,
+    'assessment does not change live judgments');
+  for (const change of [
+    { norm: 'unrelated' }, { startMsInSegment: null }, { segmentIndex: 1 },
+    { startMsInSegment: 1500 }, { startMsInSegment: 3500, endMsInSegment: 3600 },
+  ]) {
+    const [stopped] = read([tail[0], { ...tail[1], ...change }, tail[2]]);
+    assertEq(stopped.referenceText, 'Ready for school.', 'require a continuous, separately timed phrase');
+  }
+  assertEq(read(tail.slice(1))[0].displayEnd, 3, 'two words alone cannot fill both sentences');
+  assertEq(read(tail, tokenizePassage('Ready for school today. Bridge and stone.'))[0].displayEnd, 4,
+    'do not jump across multiple uncertain words');
+  assertEq(read(tail, tokenized, 1800)[0].displayEnd, 3, 'no recovery after the recording ends');
+  const shifted = tail.map(t => ({ ...t, startMsInSegment: t.startMsInSegment! + 25_000,
+    endMsInSegment: t.endMsInSegment! + 25_000 }));
+  const timeline = a.timeline.map(t => t && ({ ...t, startMsInSegment: t.startMsInSegment! + 25_000,
+    endMsInSegment: t.endMsInSegment! + 25_000 }));
+  const split = buildChunks(tokenized, timeline, [29_000], [0], shifted);
+  assertEq(split.map(c => c.referenceText), ['Ready for school.', 'Bridge and stone.'],
+    'a clip splits at the replacement boundary');
+  assertEq(split[0].endMs, 27_500, 'first clip ends after the replacement and padding');
+  assertEq(split.at(-1)?.startMs, 26_500, 'next clip retains lead-in');
+}
+
 section('scoring: a long ambiguous word needs independent evidence of the next phrase');
 {
   const read = (word: string, span: number, tail: string, gap = 0, start = 1500, middle = 'Near the hill.') => {
