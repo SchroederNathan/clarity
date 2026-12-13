@@ -1,45 +1,20 @@
 /** Exercise omissions on previously recognized human controls, entirely offline. */
-import { createHash, randomInt } from 'node:crypto';
-import { readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { parseArgs } from 'node:util';
+import { createHash } from 'node:crypto';
 import { tokenizePassage } from '@/lib/passage-text';
-import type { LiveRecognitionHypothesis } from '@/services/live-recognition';
-import { selectAppleRecognition, type AppleRecognizer } from './apple';
+import { selectAppleRecognition } from './apple';
 import type { Recording } from './corpus';
+import { humanControls } from './human-controls';
 import { judge, practice } from './pipeline';
-import { measureAudio } from './render';
 
 const additions = ['a', 'the', 'and', 'or', 'in', 'to', 'have', 'on', 'at', 'from'];
-const { values, positionals } = parseArgs({
-  args: process.argv.slice(2), options: { seed: { type: 'string' } }, allowPositionals: true,
-});
-const seed = values.seed === undefined ? randomInt(2 ** 32) : Number(values.seed);
-if (positionals.length !== 1 || !Number.isInteger(seed) || seed < 0 || seed >= 2 ** 32 ||
-    (values.seed !== undefined && !/^\d+$/.test(values.seed))) {
-  throw new Error('Usage: bun scripts/voice/probe-omissions.ts <human run directory> [--seed N]');
-}
-const root = positionals[0];
-const dirs = readdirSync(root, { withFileTypes: true }).filter(entry => entry.isDirectory());
-if (!dirs.length) throw new Error('Expected a saved human batch');
+const { seed, recordings, controls } = humanControls('probe-omissions.ts');
 
 let trials = 0;
 let skipsFound = 0;
 let baselineFalseFlags = 0;
 let newFalseFlags = 0;
 const errors = [];
-for (const { name } of dirs) {
-  const path = join(root, name);
-  const input: {
-    take: Recording; recognition: LiveRecognitionHypothesis; recognizer?: AppleRecognizer; wavHash: string;
-  } = JSON.parse(readFileSync(join(path, 'case.json'), 'utf8'));
-  const { take, recognition, recognizer } = input;
-  if (!take.recording || take.omitted.length || take.fillers?.length || !recognition) throw new Error('Expected clean human controls');
-  const wav = readFileSync(join(path, 'recording.wav'));
-  if (createHash('sha256').update(wav).digest('hex') !== input.wavHash) {
-    throw new Error('Changed recording in ' + path);
-  }
-  const audio = measureAudio(wav);
+for (const { name, take, recognition, recognizer, wav, audio } of controls) {
   // Freeze native hypotheses. The app's selector may still pick a different
   // alternative when given the new reference. Never edit recognized speech.
   function score(control: Recording) {
@@ -70,6 +45,6 @@ for (const { name } of dirs) {
 }
 if (!trials) throw new Error('No unambiguous interior positions to test');
 console.log(JSON.stringify({
-  seed, recordings: dirs.length, trials, skipsFound, newFalseFlags, baselineFalseFlags, errors,
+  seed, recordings, trials, skipsFound, newFalseFlags, baselineFalseFlags, errors,
 }, null, 2));
 if (errors.length) process.exitCode = 1;

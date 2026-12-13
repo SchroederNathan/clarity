@@ -356,6 +356,12 @@ try {
   assert.deepEqual(JSON.parse(probe().stdout), {
     seed: 42, recordings: 1, trials: 10, skipsFound: 10, newFalseFlags: 0, baselineFalseFlags: 0, errors: [],
   });
+  const copy = join(controls, 'reader-00002');
+  mkdirSync(copy);
+  writeFileSync(join(copy, 'recording.wav'), wav);
+  writeFileSync(join(copy, 'case.json'), readFileSync(join(reader, 'case.json')));
+  assert.match(probe().stderr, /Duplicate recording/, 'never inflate the sample by copying a control');
+  rmSync(copy, { recursive: true });
   assert.match(probe('4294967296').stderr, /Usage/);
   fixture('red the fox');
   const missed = probe();
