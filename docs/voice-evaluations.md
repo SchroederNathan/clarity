@@ -80,6 +80,31 @@ the detailed result before attributing a problem to Azure. Add a focused
 assertion to `scripts/voice/test-pipeline.ts` or the affected service's tests,
 then replay the original batch and try a fresh seed.
 
+## Compare scoring changes
+
+1. Save the first batch. Compare revisions on the same WAVs and native
+   recognition results with `--replay`. The same seed reproduces the
+   script, but macOS can render different audio bytes each time.
+2. Review clean flags alongside missed skips, paired swaps and event
+   locations. A rule that always approves a word can look excellent on
+   clean speech. Check that both halves of each pair were assessed.
+3. Run `bun run eval:voice --audio` and `bun run eval:voice --audio --contrasts`
+   without a seed to try unseen cases. Record the printed seeds and keep
+   those results separate from the recordings used to choose a rule.
+   Scripted runs isolate scoring logic. They bypass speech recognition.
+4. For detailed feedback, use the capped Azure commands below. Test
+   independent human recordings locally as a separate control. A passage
+   transcript alone cannot establish which sounds a person pronounced
+   correctly or where they hesitated.
+
+Detailed word verdicts combine the live alignment with Azure's word and
+sound evidence. The app retains Azure's original numeric estimates.
+When the passage selector prefers another transcript, only words also
+supported at the same position in the native first choice can clear a
+pronunciation flag. A low sound score without a phoneme name cannot
+establish which sound the speaker made. Actual word swaps can still get
+full marks from the reference-guided recognizer.
+
 ## Read the metrics
 
 - **Word error rate** divides transcript edits by the number of intended
