@@ -431,6 +431,25 @@ section('recover first-choice phrases after a dropout without replacing other fi
   }).forScoring();
   assertEq(repetition.refWordStatuses().slice(6), ['matched', 'matched', 'matched', 'skipped', 'matched', 'matched'],
     'keep unambiguous pairs on both sides of a repeated word without counting it twice');
+  const passage = 'Every morning we walk across town and stop at the little shop near the old station before heading home.';
+  const tail = ['before', 'heading', 'home'];
+  const extended = read(['zebra', 'cactus', ...tail], { passage }).forScoring();
+  assertEq(extended.matchedCount, 5, 'two more timed words extend the search by exactly two positions');
+  assertEq(extended.committedInsertions.map(t => t.norm), ['zebra', 'cactus'],
+    'unrelated speech supplies distance but cannot fill the gap');
+  assertEq(extended.timeline[16]?.startMsInSegment, 1000, 'the recovered phrase keeps the actual audio location');
+  const competing = read(['zebra', 'cactus', 'office', 'at', 'school', 'today'], {
+    passage: 'Every morning we walk across town and stop at the little shop office at noon at school today.',
+  }).forScoring();
+  assertEq(competing.timeline[12]?.heardNorm, 'office', 'distant competing phrases keep the earlier local match');
+  assertEq(competing.timeline[13]?.heardNorm, 'at', 'the first copy retains its evidence');
+  assertEq(competing.timeline[15], null, 'do not assign that same token to the second copy');
+  for (const a of [
+    read(['zebra', ...tail], { passage }),
+    read(['zebra', 'cactus', 'before', 'heading'], { passage }),
+    read(['zebra', 'cactus', ...tail], { passage, pause: 3 }),
+    read(['zebra', 'cactus', ...tail], { passage: passage + ' Before heading home.' }),
+  ]) assert(a.forScoring() === a, 'a distant phrase needs sufficient uninterrupted speech and one unique location');
   for (const extra of ['um', 'well']) {
     const stopped = read([extra, ...clause], { weakAt: [3], confidence: 0.4 });
     const restored = stopped.forScoring();

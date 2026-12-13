@@ -222,6 +222,29 @@ function confirmedPhrase(tokens: TimedToken[], i: number, extras: CommittedInser
   return true;
 }
 
+type PhraseMatch = { start: number; ref: number; width: number; distant: boolean };
+
+// Overlapping phrases must agree on every shared token. Separate phrases
+// must preserve time order and cannot both claim the same passage word.
+function phraseMoves(extras: CommittedInsertion[], matches: PhraseMatch[]) {
+  const moves = new Map<CommittedInsertion, number>();
+  for (const { start, ref, width } of matches) {
+    for (let n = 0; n < width; n++) {
+      const prior = moves.get(extras[start + n]);
+      if (prior != null && prior !== ref + n) return null;
+      moves.set(extras[start + n], ref + n);
+    }
+  }
+  let last = -1;
+  for (const extra of extras) {
+    const index = moves.get(extra);
+    if (index == null) continue;
+    if (index <= last) return null;
+    last = index;
+  }
+  return { moves, last };
+}
+
 // Recognition sometimes compresses a whole clause into one or two words.
 // Probe one extra lookahead window, and open it only up to a unique exact
 // ending supported by an earlier nearby phrase. A reader stopping early or
@@ -1436,12 +1459,14 @@ export class PassageAligner {
     }
     if (extras.every(t => blocked.has(t.afterMatchableIndex))) return this;
     const heard = tokens.map(t => t.norm);
-    const moves = new Map<CommittedInsertion, number>();
+    const matches: PhraseMatch[] = [];
     for (let width = 2; width <= Math.min(4, extras.length); width++) {
       const written = uniquePhrases(this.refNorms, width);
       const spoken = uniquePhrases(heard, width);
+      let groupStart = 0;
       for (let k = 0; k + width <= extras.length; k++) {
         const after = extras[k].afterMatchableIndex;
+        if (extras[k - 1]?.afterMatchableIndex !== after) groupStart = k;
         if (blocked.has(after) || extras[k + width - 1].afterMatchableIndex !== after) continue;
         // Never relocate a hesitation or a discourse marker. Only a longer
         // phrase can establish a new position after one.
@@ -1452,29 +1477,24 @@ export class PassageAligner {
             words.filter(w => w.length >= 4).length < (width === 2 ? 1 : 2)) continue;
         const key = words.join(' ');
         const i = spoken.get(key), j = written.get(key);
-        if (i == null || i < 0 || j == null || j <= after || j - after > ALIGNMENT_LOOKAHEAD + 1 ||
+        // As in the live aligner, constrain how many *missing* words a
+        // phrase can cross. Timed speech earlier in the same gap counts
+        // towards the search window without earning any word credit.
+        const preceding = width > 2 ? k - groupStart : 0;
+        if (i == null || i < 0 || j == null || j <= after || j - after - 1 > ALIGNMENT_LOOKAHEAD + preceding ||
             !confirmedPhrase(tokens, i, extras, k, width) ||
             this.timeline.slice(after + 1, j + width).some(Boolean)) continue;
         // Extending a confident pair to the edge of a repetition can
         // assign the same token to both copies ("at at school").
         if (width > 2 && (words[0] === this.refNorms[j - 1] || words.at(-1) === this.refNorms[j + width] ||
             words[0] === heard[i - 1] || words.at(-1) === heard[i + width])) continue;
-        // Multiple windows may confirm a word, but must agree on its slot.
-        for (let n = 0; n < width; n++) {
-          const prior = moves.get(extras[k + n]);
-          if (prior != null && prior !== j + n) return this;
-          moves.set(extras[k + n], j + n);
-        }
+        matches.push({ start: k, ref: j, width, distant: j - after - 1 > ALIGNMENT_LOOKAHEAD });
       }
     }
-    if (!moves.size) return this;
-    let last = -1;
-    for (const extra of extras) {
-      const index = moves.get(extra);
-      if (index == null) continue;
-      if (index <= last) return this;
-      last = index;
-    }
+    // A distant repetition cannot invalidate an earlier unambiguous match.
+    const plan = phraseMoves(extras, matches) ?? phraseMoves(extras, matches.filter(m => !m.distant));
+    if (!plan?.moves.size) return this;
+    const { moves, last } = plan;
     const recovered = new PassageAligner(this.tokenized);
     recovered.committed = this.committed.slice();
     recovered.committedMatched = this.committedMatched + moves.size;
