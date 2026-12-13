@@ -325,7 +325,7 @@ async function main() {
       const evaluation = await evaluate(input, path, wav, !output, original);
       rows.push(evaluation.row);
       if (values.compare) comparisons.push(compareSaved(input, evaluation));
-      else if (paths.length === 1) console.log(JSON.stringify(evaluation.details.judgment, null, 2));
+      else if (output && paths.length === 1) console.log(JSON.stringify(evaluation.details.judgment, null, 2));
     }
   } else {
     const batch = plan();
@@ -386,8 +386,10 @@ async function main() {
       fixed: count('fixed'), regressed: count('regressed'), reclassified: count('reclassified'), changes,
     }, null, 2));
   } else {
-    console.log(JSON.stringify(summary.totals, null, 2));
-    if (summary.flagged.length) console.log(`Replay first finding with bun run eval:voice --replay ${summary.flagged[0].replay}`);
+    const report = values.replay && rows.length === 1
+      ? { ...summary.totals, judgment: rows[0].judgment } : summary.totals;
+    console.log(JSON.stringify(report, null, 2));
+    if (summary.flagged.length) console.error(`Replay first finding with bun run eval:voice --replay ${summary.flagged[0].replay}`);
   }
   if (values.strict && summary.flagged.length) process.exitCode = 1;
 }

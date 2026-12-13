@@ -126,6 +126,10 @@ Run `bun run eval:voice --replay <directory>` on the whole batch or one case.
 Replay reads the saved inputs and prints the new measurements without
 rewriting the baseline or contacting speech services. A change to the audio
 slice or reference invalidates the corresponding saved Azure response.
+Plain `--replay` writes one JSON object to standard output, even when
+`--strict` reports discrepancies. A single recording includes its
+`judgment` alongside the totals. The command for replaying the first
+finding goes to standard error.
 For a new local Apple recognition pass, use `--retranscribe <directory>`.
 This verifies WAV hashes and writes a new batch with fresh recognition.
 It accepts synthetic or human recordings and never contacts Azure, even

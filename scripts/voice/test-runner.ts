@@ -192,7 +192,7 @@ try {
   assert.match(cli('--replay', first, '--compare').stderr, /Changed evaluation input/);
   const failed = cli('--replay', first, '--strict');
   assert.equal(failed.status, 1);
-  assert.match(failed.stdout, /false-flag/);
+  assert(JSON.parse(failed.stdout).judgment.issues.includes('false-flag'));
   delete savedReport.caseHash;
   writeFileSync(report, JSON.stringify(savedReport));
   const old = cli('--replay', first, '--compare', '--strict');
@@ -352,8 +352,10 @@ try {
   writeFileSync(join(reader, 'case.json'), JSON.stringify(annotated));
   const annotatedReplay = cli('--replay', reader);
   assert.equal(annotatedReplay.status, 0, annotatedReplay.stderr);
-  assert.match(annotatedReplay.stdout, /"wordErrorRate": 0[\n,]/);
-  assert.match(annotatedReplay.stdout, /"injectedFillers": 1/);
+  const annotatedReport = JSON.parse(annotatedReplay.stdout);
+  assert.equal(annotatedReport.recognition.wordErrorRate, 0);
+  assert.equal(annotatedReport.injectedFillers, 1);
+  assert.deepEqual(annotatedReport.judgment.issues, []);
   assert.match(cli('--reassess', reader, '--azure', '--max-requests', '0').stderr, /requires saved synthetic audio/);
   assert.match(probe().stderr, /Expected clean human controls/);
   assert.match(swaps().stderr, /Expected clean human controls/);
@@ -402,6 +404,10 @@ try {
   const silent = cli('--replay', reader, '--phrases', '--strict');
   assert.equal(silent.status, 1);
   assert.equal(JSON.parse(silent.stdout).empty, 1, 'an empty transcription stays in the denominator');
+  const flagged = cli('--replay', reader, '--strict');
+  assert.equal(flagged.status, 1);
+  assert.equal(JSON.parse(flagged.stdout).flagged, 1, 'a failed replay still emits one JSON report');
+  assert.match(flagged.stderr, /Replay first finding/);
   const synthetic = { ...input, recognizer: { phrases: [[input.recognition]] } };
   writeFileSync(join(reader, 'case.json'), JSON.stringify(synthetic));
   const savedDetailed = cli('--replay', reader, '--phrases');
