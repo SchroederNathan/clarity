@@ -66,6 +66,8 @@ export type AlignerEvent = {
   isFinal: boolean;
   /** Extra sounds supported by an otherwise identical final alternative. */
   hesitations?: AlternativeHesitation[];
+  /** Same-length alternatives differing in exactly one word, by transcript offset. */
+  wordAlternatives?: Map<number, string[]>;
   /** Original first choice when passage-aware selection changed the wording. */
   nativeTop?: { transcript: string; segments?: TranscriptSegmentTiming[] };
   /** Active-session ms (pauses excluded) when the event arrived — wall-clock fallback for timestamps. */
@@ -89,6 +91,8 @@ export type WordCommit = {
   alternativeOnly?: true;
   /** Different first-choice word aligned here before passage-aware selection. */
   firstChoiceNorm?: string;
+  /** Other native readings of this fuzzy match between two exact anchors. */
+  alternatives?: string[];
   /** Per-word confidence, when provided by the native recognizer. */
   confidence?: number;
   /** Recording segment (pause/resume cycle) this word was heard in. */
@@ -117,6 +121,8 @@ export type CommittedInsertion = {
   substitution?: boolean;
   /** Exact replaced position, even across successive skips or replacements. */
   substitutionMatchableIndex?: number;
+  /** Other native readings of an isolated spoken replacement. */
+  alternatives?: string[];
   /** Only an alternative supplied this sound. It has no independent timing. */
   alternativeOnly?: true;
   /** Whether the scored filler lexicon matched this insertion (bigrams flag both tokens). */
@@ -1071,6 +1077,19 @@ export class PassageAligner {
       const first = top && this.alignPending(tokenizeTranscript(top.transcript, top.segments), true);
       const original = first && new Map(first.matches.map(m => [m.refIdx, m.token.norm]));
       const replacements = new Map<number, string>();
+      // Only attach alternatives between the actual two tokens matched
+      // on either side. Never use the index as a passage position.
+      let options: Map<Token, string[]> | undefined;
+      if (event.wordAlternatives?.size) {
+        options = new Map();
+        const refs = new Map(alignment.matches.filter(m => m.kind === 'exact').map(m => [m.token, m.refIdx]));
+        for (const [i, variants] of event.wordAlternatives) {
+          const left = refs.get(tokens[i - 1]);
+          if (left == null || refs.get(tokens[i + 1]) !== left + 2 ||
+              variants.includes(this.refNorms[left + 1])) continue;
+          options.set(tokens[i], variants);
+        }
+      }
       for (const run of first?.insertionRuns ?? []) {
         // An isolated replacement has a known position. Don't guess
         // which word of an aside or a repeated phrase occupied that slot.
@@ -1084,11 +1103,13 @@ export class PassageAligner {
           this.committedMatched++;
         }
         const native = original?.get(m.refIdx) ?? replacements.get(m.refIdx);
+        const alternatives = m.kind === 'fuzzy' && options?.get(m.token);
         this.timeline[m.refIdx] = {
           matchableIndex: m.refIdx,
           displayIndex: this.refDisplay[m.refIdx],
           matchKind: m.kind,
           heardNorm: m.token.norm,
+          ...(alternatives ? { alternatives } : {}),
           ...(original && original.get(m.refIdx) !== m.token.norm ? { alternativeOnly: true } : {}),
           ...(native && native !== m.token.norm && m.kind === 'exact' ? { firstChoiceNorm: native } : {}),
           ...(m.token.confidence != null ? { confidence: m.token.confidence } : {}),
@@ -1118,9 +1139,11 @@ export class PassageAligner {
           // word can be a discourse marker in a passage.
           const discourseMarker = !entry.substitution && !fillerAt[j] && DISCOURSE_MARKERS.has(entry.token.norm);
           if (discourseMarker) this.discourseMarkerCount++;
+          const alternatives = entry.substitution && run.length === 1 && options?.get(entry.token);
           this.committedInsertions.push({
             norm: entry.token.norm,
             raw: entry.token.raw,
+            ...(alternatives ? { alternatives } : {}),
             ...(entry.token.confidence != null ? { confidence: entry.token.confidence } : {}),
             segmentIndex: this.segmentIndex,
             startMsInSegment: entry.token.startMs,

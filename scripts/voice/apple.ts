@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { tokenizePassage } from '@/lib/passage-text';
 import { PassageAligner } from '@/services/alignment';
 import {
-  alternativeHesitations, buildContextualStrings, selectBestHypothesis, type LiveRecognitionHypothesis,
+  alternativeEvidence, buildContextualStrings, selectBestHypothesis, type LiveRecognitionHypothesis,
 } from '@/services/live-recognition';
 
 type Hypothesis = LiveRecognitionHypothesis;
@@ -63,6 +63,6 @@ export function selectAppleRecognition(
   const selected = selectBestHypothesis([raw, combine(choices)], new PassageAligner(passage), true, durationMs);
   const winner = selected && selected !== raw ? { ...selected, nativeTop: raw } : raw;
   const sources = winner === raw ? phrases.map(row => row[0]) : choices;
-  const hesitations = alternativeHesitations(winner, sources, phrases);
-  return hesitations.length ? { ...winner, hesitations } : winner;
+  const evidence = alternativeEvidence(winner, sources, phrases);
+  return evidence.hesitations || evidence.wordAlternatives ? { ...winner, ...evidence } : winner;
 }

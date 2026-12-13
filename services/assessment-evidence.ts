@@ -199,6 +199,20 @@ export function reconcileAssessment(
       continue;
     }
 
+    // The selected word can be a poor transcription of the spoken
+    // contrast. Require a specific alternate reading and the stricter
+    // acoustic evidence at one position with independent neighbours.
+    const attempt = live ?? substitute;
+    if (word.verdict === 'good' && independentAnchors && heard && heard !== norms[display] &&
+        attempt?.segmentIndex === chunk.segmentIndex && attempt.confidence != null &&
+        attempt.confidence > 0 && attempt.confidence < 0.75 &&
+        attempt.alternatives?.some(alt =>
+          ![-2, -1, 1, 2].some(offset => norms[matchableIndices[m + offset]] === alt) &&
+          supportsContrast(word, norms[display], alt, { tentative: true, anchoredFuzzy: true }))) {
+      mapped.words.set(display, { ...word, verdict: 'mispronounced' });
+      continue;
+    }
+
     // A decoder can fit a skipped word into the release of its neighbour.
     // Require an isolated live skip between two matches, no extra speech,
     // a very short alignment and uniformly poor acoustic support. A fast

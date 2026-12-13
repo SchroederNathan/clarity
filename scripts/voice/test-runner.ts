@@ -56,6 +56,18 @@ assert.equal(anchored.insertions[0].afterMatchableIndex, 0);
 const delayed = anchored.insertions.map(i => ({ ...i, atActiveMs: 4000 }));
 assert.deepEqual(pauseStats(anchored.timeline!, [0], delayed), { pauseCount: 0, longestPauseMs: 0 });
 
+// A one-word phrase between other phrases has no local anchors until
+// the selected transcript is reassembled. Offsets count words, not phrases.
+const multi = timed('Now say best again', 0, 1200);
+const assembled = selectAppleRecognition('Now say west again', multi,
+  [[timed('Now say', 0, 400)], [timed('best', 400, 800), timed('vest', 400, 800)], [timed('again', 800, 1200)]],
+  1200);
+assert.equal(assembled.transcript, multi.transcript);
+assert.deepEqual([...assembled.wordAlternatives!], [[2, ['vest']]]);
+const attempt = practice({ ...generateTake(speakers[0], 1337, 1), reference: 'Now say west again' }, assembled);
+assert.deepEqual(attempt.base.timeline?.[2]?.alternatives, ['vest']);
+assert.equal(JSON.stringify(attempt.result).includes('vest'), false, 'alternative readings stay out of session data');
+
 const dir = mkdtempSync(join(tmpdir(), 'clarity-runner-'));
 const cli = (...args: string[]) => spawnSync(process.execPath, [resolve('scripts/eval-voice.ts'), ...args],
   { cwd: dir, encoding: 'utf8', timeout: 30_000,

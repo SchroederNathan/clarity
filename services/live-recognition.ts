@@ -15,6 +15,7 @@ export type LiveRecognitionHypothesis = {
   nativeTop?: AlignerEvent['nativeTop'];
   /** File replay can also assemble evidence across final phrase boundaries. */
   hesitations?: AlternativeHesitation[];
+  wordAlternatives?: AlignerEvent['wordAlternatives'];
 };
 
 /**
@@ -169,17 +170,17 @@ export function withBorrowedTimings(
 }
 
 /**
- * Keep a hesitation only when removing that single sound makes an entire
- * alternative identical to the selected phrase. Work in transcript offsets,
- * never borrowing timestamps or changing the words used for alignment.
+ * Keep only a single insertion or replacement that leaves the rest of
+ * the selected phrase unchanged. Never transfer timings between readings.
  */
-export function alternativeHesitations(
+export function alternativeEvidence(
   selected: LiveRecognitionHypothesis,
   choices: LiveRecognitionHypothesis[],
   phrases: LiveRecognitionHypothesis[][],
-): AlternativeHesitation[] {
+): Pick<AlignerEvent, 'hesitations' | 'wordAlternatives'> {
   const words = (text: string) => text.split(/\s+/).map(normalizeToken).filter(Boolean);
   const candidates = new Map<number, AlternativeHesitation['form'] | null>();
+  const wordAlternatives = new Map<number, string[]>();
   let offset = 0;
   for (const [n, chosen] of choices.entries()) {
     const plain = words(chosen.transcript);
@@ -187,8 +188,14 @@ export function alternativeHesitations(
     for (const alternative of phrases[n]) {
       if (alternative === chosen) continue;
       const other = words(alternative.transcript);
-      if (other.length !== plain.length + 1) continue;
       const at = other.findIndex((word, i) => word !== plain[i]);
+      if (other.length === plain.length && at >= 0 && other.every((s, i) => i === at || s === plain[i])) {
+        const variants = wordAlternatives.get(offset + at) ?? [];
+        if (!variants.includes(other[at])) variants.push(other[at]);
+        wordAlternatives.set(offset + at, variants);
+        continue;
+      }
+      if (other.length !== plain.length + 1) continue;
       const extra = other[at];
       const form = /^(um|umm|uhm)$/.test(extra) ? 'um' : /^(uh|uhh)$/.test(extra) ? 'uh' : null;
       if (!form || plain.some((word, i) => word !== other[i < at ? i : i + 1])) continue;
@@ -200,17 +207,20 @@ export function alternativeHesitations(
     if (positions.size > 1) for (const index of positions) candidates.set(index, null);
     offset += plain.length;
   }
-  if (!candidates.size) return [];
+  if (!candidates.size && !wordAlternatives.size) return {};
   // Recognizers can supply a partial segment list. The aligner follows
   // those segments, so a text offset is unsafe unless the words agree.
   const tokens = tokenizeTranscript(selected.transcript, selected.segments);
   const norms = words(selected.transcript);
-  if (tokens.length !== norms.length || tokens.some((t, i) => t.norm !== norms[i])) return [];
+  if (tokens.length !== norms.length || tokens.some((t, i) => t.norm !== norms[i])) return {};
   const result: AlternativeHesitation[] = [];
   for (const [index, form] of candidates) {
     if (form && !candidates.has(index - 1) && !candidates.has(index + 1)) result.push({ index, form });
   }
-  return result;
+  return {
+    ...(result.length ? { hesitations: result } : {}),
+    ...(wordAlternatives.size ? { wordAlternatives } : {}),
+  };
 }
 
 /** One native recognition callback, shared by the practice hook and file replay. */
@@ -226,10 +236,10 @@ export function applyRecognition(
   const { transcript, segments } = selected;
   const first = chosen.nativeTop ?? hypotheses[0];
   const nativeTop = isFinal && first.transcript !== transcript ? first : undefined;
-  const hesitations = isFinal && hypotheses.length > 1
-    ? alternativeHesitations(selected, [chosen], [hypotheses])
-    : chosen.hesitations;
-  aligner.handleEvent({ transcript, segments, nativeTop, hesitations, isFinal, atActiveMs });
+  const { hesitations, wordAlternatives } = isFinal && hypotheses.length > 1
+    ? alternativeEvidence(selected, [chosen], [hypotheses])
+    : chosen;
+  aligner.handleEvent({ transcript, segments, nativeTop, hesitations, wordAlternatives, isFinal, atActiveMs });
   return true;
 }
 

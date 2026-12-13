@@ -921,6 +921,40 @@ section('an otherwise identical alternative can locate one extra hesitation');
   assertEq(c.fillerCount, 0, 'unsafe offsets from partial segment text');
 }
 
+section('single-word alternatives stay anchored to the selected transcript');
+{
+  const transcript = 'Say best again';
+  const timed = {
+    transcript, confidence: 0.7, segments: transcript.split(' ').map((segment, i) => ({
+      segment, confidence: 0.4, startTimeMillis: i * 400, endTimeMillis: (i + 1) * 400,
+    })),
+  };
+  const options = ['Say vest again', 'Say VEST, again!', 'They rest again'].map(transcript =>
+    ({ transcript, confidence: 0.2 }));
+  const read = () => new PassageAligner(tokenizePassage('Say west again.'));
+  const a = read();
+  const control = read();
+  applyRecognition(a, [timed, ...options], false, 1000);
+  assertEq(a.timeline[1], null, 'an interim cannot attach permanent evidence');
+  applyRecognition(a, [timed, ...options], true, 1200);
+  applyRecognition(control, [timed], true, 1200);
+  const { alternatives, ...commit } = a.timeline[1]!;
+  assertEq(alternatives, ['vest'], 'deduplicate spelling and reject a second changed word');
+  assertEq(a.refWordStatuses(), control.refWordStatuses(), 'no change to basic progress');
+  assertEq(commit, control.timeline[1], 'keep the timing and confidence of the selected word');
+  const partial = read();
+  applyRecognition(partial, [{ ...timed, transcript: transcript + ' later' },
+    { transcript: 'Say vest again later', confidence: 0.2 }], true, 1200);
+  assertEq(partial.timeline[1]?.alternatives, undefined, 'incomplete timings cannot anchor text offsets');
+  const fuzzy = new PassageAligner(tokenizePassage('Say west against.'));
+  applyRecognition(fuzzy, [timed, ...options], true, 1200);
+  assertEq(fuzzy.timeline[1]?.alternatives, undefined, 'a fuzzy neighbour cannot anchor a reading');
+  const exact = read();
+  applyRecognition(exact, [timed, ...options, { transcript: 'Say west again', confidence: 0.2 }], true, 1200);
+  assertEq(exact.timeline[1]?.heardNorm, 'best', 'a near tie keeps the timed reading');
+  assertEq(exact.timeline[1]?.alternatives, undefined, 'an available reference reading vetoes an alternate');
+}
+
 section('hesitations need evidence of extra speech');
 {
   const read = (reference: string, transcript: string) => {

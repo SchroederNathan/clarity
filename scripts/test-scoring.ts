@@ -7,7 +7,7 @@
 import { tokenizePassage } from '@/lib/passage-text';
 import { PassageAligner } from '@/services/alignment';
 import { summarizeWords } from '@/services/coach-stats';
-import { applyRecognition } from '@/services/live-recognition';
+import { applyRecognition, type LiveRecognitionHypothesis } from '@/services/live-recognition';
 import {
   mapAssessedWords,
   type AssessedWord,
@@ -473,15 +473,19 @@ section('punctuation has a display verdict only');
 section('detailed scoring cross-checks recognition and sound evidence');
 {
   const tokenized = tokenizePassage('Say thin again.');
-  function result(transcript: string, middle: object[], reference = tokenized, confidence?: number, first?: string) {
+  function result(
+    transcript: string, middle: object[], reference = tokenized, confidence?: number,
+    first?: string, alternatives: string[] = [],
+  ) {
     const tokenized = reference;
     const aligner = new PassageAligner(tokenized);
     aligner.beginSegment(0);
     const segments = confidence != null ? transcript.split(' ').map((segment, i) => ({
       segment, startTimeMillis: 1000 * i, endTimeMillis: 1000 * (i + 1), confidence,
     })) : undefined;
-    const hypotheses = [{ transcript, confidence: confidence ?? 0, segments }];
+    const hypotheses: LiveRecognitionHypothesis[] = [{ transcript, confidence: confidence ?? 0, segments }];
     if (first) hypotheses.unshift({ transcript: first, confidence: 0.95, segments: undefined });
+    for (const transcript of alternatives) hypotheses.push({ transcript, confidence: 0 });
     applyRecognition(aligner, hypotheses, true, 3000);
     const assessment = parseAssessmentResponse({
       RecognitionStatus: 'Success',
@@ -573,6 +577,36 @@ section('detailed scoring cross-checks recognition and sound evidence');
     'mispronounced', 'a single first-choice replacement is anchored even without a fuzzy match');
   assertEq(result('Say back again', [bag], back, 0.4, 'Say bag please again').words[1].status,
     'good', 'a longer aside has no unique first-choice word');
+
+  const west = tokenizePassage('Say west again.');
+  const sound = { ...assessed, Word: 'west', AccuracyScore: 67, Phonemes: [
+    { Phoneme: 'w', AccuracyScore: 26, NBestPhonemes: [{ Phoneme: 'v', Score: 100 }, { Phoneme: 'w', Score: 28 }] },
+    ...['ɛ', 's', 't'].map(Phoneme => ({ Phoneme, AccuracyScore: 93 })),
+  ] };
+  const withOption = (confidence: number | undefined, ...choices: string[]) =>
+    result('Say best again', [sound], west, confidence, undefined, choices).words[1];
+  const supported = withOption(0.42, 'Say vest again');
+  assertEq(supported.status, 'mispronounced', 'another reading and the named first sound agree');
+  assertEq([supported.score, supported.audioStartMs, supported.audioEndMs], [67, 600, 1000],
+    'an alternative never replaces the score or acoustic span');
+  for (const confidence of [undefined, -1, 0, 0.75, 0.99]) {
+    assertEq(withOption(confidence, 'Say vest again').status, 'good',
+      'only measured uncertainty allows evidence from a different reading');
+  }
+  for (const other of [[], ['Say rest again'], ['They vest again'], ['Say vest again', 'Say west again']]) {
+    assertEq(withOption(0.42, ...other).status, 'good', 'no unambiguous corroborating reading');
+  }
+  assertEq(result('Say west again', [sound], west, 0.4, undefined, ['Say vest again']).words[1].status,
+    'good', 'a different reading cannot overturn an independently recognized reference word');
+  assertEq(result('Say best again', [sound], west, 0.4, 'They best again', ['Say vest again']).words[1].status,
+    'good', 'an alternative cannot supply its own left anchor');
+  const numericOption = (scores: number[]) =>
+    result('Say sing again', [{ ...assessed, Word: 'thin',
+      Phonemes: scores.map(AccuracyScore => ({ AccuracyScore })) }],
+    tokenized, 0.4, undefined, ['Say sin again']).words[1].status;
+  assertEq(numericOption([32, 71, 98]), 'mispronounced', 'an isolated replacement with one weak consonant');
+  assertEq(numericOption([32, 32, 98]), 'good', 'a tied sound cannot localize a replacement');
+  assertEq(numericOption([65, 71, 98]), 'good', 'a marginal sound cannot confirm a secondary reading');
   const tempo = { ...assessed, Word: 'tempo', Phonemes: [
     ...['t', 'ɛ', 'm', 'p'].map(Phoneme => ({ Phoneme, AccuracyScore: 95 })),
     { Phoneme: 'oʊ', AccuracyScore: 58, NBestPhonemes: [{ Phoneme: 'l', Score: 100 }] },
@@ -680,6 +714,9 @@ section('detailed scoring cross-checks recognition and sound evidence');
     const echo = result('Say van and van again', middle, phrase, 0.42);
     assertEq(echo.words[reverse ? 3 : 1].status, 'good',
       'a tentative echo of a nearby word is not independent consonant evidence');
+    const selected = reverse ? 'Say van and man again' : 'Say man and van again';
+    assertEq(result(selected, middle, phrase, 0.42, undefined, ['Say van and van again'])
+      .words[reverse ? 3 : 1].status, 'good', 'a secondary reading can also echo a neighbour');
   }
   const weakVowel = { ...unnamed, Phonemes: [90, 20, 100].map(AccuracyScore => ({ AccuracyScore })) };
   assertEq(result('Say sheep again', [weakVowel], ship, 0.42).words[1].status,
