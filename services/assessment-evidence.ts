@@ -109,7 +109,7 @@ export function reconcileAssessment(
     }
 
     const scores = word.soundScores;
-    if (word.verdict === 'mispronounced' && live?.matchKind === 'exact' &&
+    if (word.verdict === 'mispronounced' && live?.matchKind === 'exact' && !live.alternativeOnly &&
         live.segmentIndex === chunk.segmentIndex && live.heardNorm === norms[display] &&
         (live.confidence == null || live.confidence === -1 || (live.confidence >= 0.5 && live.confidence <= 1)) &&
         word.score != null && word.score >= 30 && scores && scores.length >= 2 &&
@@ -122,8 +122,10 @@ export function reconcileAssessment(
     }
     // A fuzzy spelling alone is particularly unreliable in continuous
     // reading. Without a confident live word require a clear named change.
-    const tentative = live?.matchKind === 'fuzzy' &&
-      !(live.confidence != null && live.confidence >= 0.75 && live.confidence <= 1);
+    const tentative = live?.matchKind === 'fuzzy'
+      ? live.alternativeOnly || !(live.confidence != null && live.confidence >= 0.75 && live.confidence <= 1)
+      : substitute?.confidence != null && substitute.confidence !== -1 &&
+        !(substitute.confidence >= 0.5 && substitute.confidence <= 1);
     if (word.verdict === 'good' && heard &&
         timeline[m - 1]?.segmentIndex === chunk.segmentIndex && timeline[m + 1]?.segmentIndex === chunk.segmentIndex &&
         timeline[m - 1]?.matchKind === 'exact' && timeline[m + 1]?.matchKind === 'exact' &&

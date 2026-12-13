@@ -7,6 +7,7 @@
 import { tokenizePassage } from '@/lib/passage-text';
 import { PassageAligner } from '@/services/alignment';
 import { summarizeWords } from '@/services/coach-stats';
+import { applyRecognition } from '@/services/live-recognition';
 import {
   mapAssessedWords,
   type AssessedWord,
@@ -472,14 +473,16 @@ section('punctuation has a display verdict only');
 section('detailed scoring cross-checks recognition and sound evidence');
 {
   const tokenized = tokenizePassage('Say thin again.');
-  function result(transcript: string, middle: object[], reference = tokenized, confidence?: number) {
+  function result(transcript: string, middle: object[], reference = tokenized, confidence?: number, first?: string) {
     const tokenized = reference;
     const aligner = new PassageAligner(tokenized);
     aligner.beginSegment(0);
     const segments = confidence != null ? transcript.split(' ').map((segment, i) => ({
       segment, startTimeMillis: 1000 * i, endTimeMillis: 1000 * (i + 1), confidence,
     })) : undefined;
-    aligner.handleEvent({ transcript, isFinal: true, atActiveMs: 3000, segments });
+    const hypotheses = [{ transcript, confidence: confidence ?? 0, segments }];
+    if (first) hypotheses.unshift({ transcript: first, confidence: 0.95, segments: undefined });
+    applyRecognition(aligner, hypotheses, true, 3000);
     const assessment = parseAssessmentResponse({
       RecognitionStatus: 'Success',
       NBest: [{ AccuracyScore: 80, PronScore: 75, Words: [
@@ -544,6 +547,15 @@ section('detailed scoring cross-checks recognition and sound evidence');
     'mispronounced', 'an uncertain transcript cannot dismiss a pronunciation flag');
   assertEq(result('Say ship again', [marginal], ship, 0.95).words[1].status,
     'good', 'a confident word may corroborate the sound evidence');
+  assertEq(result('Say ship again', [marginal], ship, 0.55, 'Say sheep again').words[1].status,
+    'mispronounced', 'choosing a reference-matching alternative is not independent agreement');
+  assertEq(result('Say ship again', [marginal], ship, 0.55, 'They say ship again').words[1].status,
+    'good', 'an earlier insertion does not invalidate an independently heard word');
+  const thin = { ...unnamed, Word: 'thin', Phonemes: [65, 100, 100].map(AccuracyScore => ({ AccuracyScore })) };
+  assertEq(result('Say sin again', [thin], tokenized, 0.05).words[1].status, 'good',
+    'an uncertain replacement cannot establish a specific change from unnamed sounds');
+  assertEq(result('Say sin again', [thin], tokenized, 0.9).words[1].status, 'mispronounced',
+    'a confident direct replacement can corroborate the weak sound');
   assertEq(check('sheep', marginal).status, 'mispronounced', 'fuzzy matches cannot clear flags');
   assertEq(check('ship', { ...marginal, Phonemes: assessed.Phonemes }).status, 'mispronounced', 'clear acoustic conflict remains');
   assertEq(check('ship', { ...marginal, AccuracyScore: 18 }).status, 'mispronounced', 'severe score remains');

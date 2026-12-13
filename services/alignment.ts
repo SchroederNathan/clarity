@@ -58,6 +58,8 @@ export type TranscriptSegmentTiming = {
 export type AlignerEvent = {
   transcript: string;
   isFinal: boolean;
+  /** Original first choice when passage-aware selection changed the wording. */
+  nativeTop?: { transcript: string; segments?: TranscriptSegmentTiming[] };
   /** Active-session ms (pauses excluded) when the event arrived — wall-clock fallback for timestamps. */
   atActiveMs: number;
   /** Recognizer-provided timings, relative to the current recording segment's audio. */
@@ -75,6 +77,8 @@ export type WordCommit = {
   matchKind?: 'exact' | 'fuzzy';
   /** First normalized recognizer token supporting this match. */
   heardNorm?: string;
+  /** This match depends on passage-aware reranking of the native results. */
+  alternativeOnly?: true;
   /** Per-word confidence, when provided by the native recognizer. */
   confidence?: number;
   /** Recording segment (pause/resume cycle) this word was heard in. */
@@ -91,6 +95,8 @@ export type CommittedInsertion = {
   norm: string;
   /** Raw token as transcribed. */
   raw: string;
+  /** Native confidence in this word, when available. */
+  confidence?: number;
   segmentIndex: number;
   startMsInSegment?: number | null;
   endMsInSegment: number | null;
@@ -861,6 +867,13 @@ export class PassageAligner {
     const alignment = this.alignPending(tokens, event.isFinal);
 
     if (event.isFinal) {
+      // Compare at the same passage position, not the same transcript
+      // offset. A different choice can add or remove earlier words.
+      const top = event.nativeTop;
+      const original = top && new Map(
+        this.alignPending(tokenizeTranscript(top.transcript, top.segments), true)
+          .matches.map(m => [m.refIdx, m.token.norm]),
+      );
       for (const m of alignment.matches) {
         if (m.kind === 'prefix') continue; // never commit a prefix guess
         if (this.committed[m.refIdx] !== 'matched') {
@@ -872,6 +885,7 @@ export class PassageAligner {
           displayIndex: this.refDisplay[m.refIdx],
           matchKind: m.kind,
           heardNorm: m.token.norm,
+          ...(original && original.get(m.refIdx) !== m.token.norm ? { alternativeOnly: true } : {}),
           ...(m.token.confidence != null ? { confidence: m.token.confidence } : {}),
           segmentIndex: this.segmentIndex,
           startMsInSegment: m.token.startMs,
@@ -902,6 +916,7 @@ export class PassageAligner {
           this.committedInsertions.push({
             norm: entry.token.norm,
             raw: entry.token.raw,
+            ...(entry.token.confidence != null ? { confidence: entry.token.confidence } : {}),
             segmentIndex: this.segmentIndex,
             startMsInSegment: entry.token.startMs,
             endMsInSegment: entry.token.endMs,

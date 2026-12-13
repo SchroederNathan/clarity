@@ -60,5 +60,6 @@ export function selectAppleRecognition(
     aligner.handleEvent({ ...chosen, isFinal: true, atActiveMs: durationMs });
     return chosen;
   });
-  return selectBestHypothesis([raw, combine(choices)], new PassageAligner(passage), true, durationMs) ?? raw;
+  const selected = selectBestHypothesis([raw, combine(choices)], new PassageAligner(passage), true, durationMs);
+  return selected && selected !== raw ? { ...selected, nativeTop: raw } : raw;
 }

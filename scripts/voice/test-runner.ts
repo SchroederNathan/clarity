@@ -28,6 +28,10 @@ const raw = timed('state UMU had', 0, 1200);
 const selected = selectAppleRecognition('state you had', raw, [[start], [acronym, alternate], [end]], 1200);
 assert.equal(selected.transcript, 'state UM you had');
 assert.equal(selected.segments?.[2].startTimeMillis, 840);
+assert.equal(selected.nativeTop, raw, 'keep the original wording for pronunciation evidence');
+const replayed = practice({ ...generateTake(speakers[0], 1337, 1), reference: 'state you had' }, selected);
+assert.deepEqual(replayed.base.timeline?.map(w => w?.alternativeOnly), [undefined, true, undefined],
+  'only the word recovered by matching against the passage lacks independent support');
 assert.equal(raw.transcript, 'state UMU had');
 assert.equal(selectAppleRecognition('state you had', raw, undefined, 1200), raw, 'legacy recording');
 const untimed = selectAppleRecognition('state you had', raw,

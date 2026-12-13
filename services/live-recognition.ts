@@ -9,6 +9,8 @@ export type LiveRecognitionHypothesis = {
   transcript: string;
   confidence: number;
   segments?: TranscriptSegmentTiming[];
+  /** File replay can supply the top result separately after per-phrase selection. */
+  nativeTop?: AlignerEvent['nativeTop'];
 };
 
 /**
@@ -172,7 +174,9 @@ export function applyRecognition(
   const chosen = selectBestHypothesis(hypotheses, aligner, isFinal, atActiveMs);
   if (!chosen) return false;
   const { transcript, segments } = withBorrowedTimings(chosen, hypotheses);
-  aligner.handleEvent({ transcript, segments, isFinal, atActiveMs });
+  const first = chosen.nativeTop ?? hypotheses[0];
+  const nativeTop = isFinal && first.transcript !== transcript ? first : undefined;
+  aligner.handleEvent({ transcript, segments, nativeTop, isFinal, atActiveMs });
   return true;
 }
 
