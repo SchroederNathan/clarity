@@ -4,6 +4,8 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { PASSAGES } from '@/constants/passages';
+import { tokenizePassage } from '@/lib/passage-text';
 import response from '../fixtures/azure-phoneme-response.json';
 import { buildWavHeader, sliceWav } from '@/services/wav';
 import { pauseStats } from '@/services/scoring';
@@ -350,11 +352,11 @@ try {
   const swaps = (path = controls, seed = '42') => spawnSync(process.execPath,
     [resolve('scripts/voice/probe-substitutions.ts'), path, '--seed=' + seed],
     { cwd: dir, encoding: 'utf8', timeout: 10_000 });
-  const gaps = (path = controls, seed = '42') => spawnSync(process.execPath,
-    [resolve('scripts/voice/probe-gaps.ts'), path, '--seed=' + seed],
+  const gaps = (path = controls, seed = '42', ...options: string[]) => spawnSync(process.execPath,
+    [resolve('scripts/voice/probe-gaps.ts'), path, '--seed=' + seed, ...options],
     { cwd: dir, encoding: 'utf8', timeout: 10_000 });
-  const mixed = (path = controls, seed = '42') => spawnSync(process.execPath,
-    [resolve('scripts/voice/probe-mixed.ts'), path, '--seed=' + seed],
+  const mixed = (path = controls, seed = '42', ...options: string[]) => spawnSync(process.execPath,
+    [resolve('scripts/voice/probe-mixed.ts'), path, '--seed=' + seed, ...options],
     { cwd: dir, encoding: 'utf8', timeout: 10_000 });
   const stops = (path = controls, seed = '42') => spawnSync(process.execPath,
     [resolve('scripts/voice/probe-stops.ts'), path, '--seed=' + seed],
@@ -505,6 +507,26 @@ try {
   assert.equal(gapResult.whole.editedFlags, 0, 'exclude the entire injected gap');
   assert.equal(gapRun.status, 0);
   assert.equal(gaps(reader).stdout, gapRun.stdout);
+  const sentences = PASSAGES.flatMap(p => {
+    const { norms, sentences } = tokenizePassage(p.text);
+    return sentences.map(s => ' ' + norms.slice(s.start, s.end).join(' ') + ' ');
+  });
+  function checkPassageGap(run: ReturnType<typeof gaps>) {
+    assert(run.stdout, run.stderr);
+    const summary = JSON.parse(run.stdout);
+    assert.equal(summary.gapSource, 'passages');
+    const { phrase, omitted } = summary.trials[0];
+    assert.equal(omitted[0], 3, 'keep the original display coordinates');
+    assert.equal(phrase.split(' ').length, omitted.length);
+    assert(omitted.length >= 3 && omitted.length <= 8);
+    assert(sentences.some(s => s.includes(' ' + phrase + ' ')), 'one continuous phrase in one sentence');
+    assert(!/\b(fox|jumps)\b/.test(phrase), 'the inserted words cannot repeat the gap boundaries');
+    return phrase;
+  }
+  const variedGap = gaps(controls, '42', '--passage-gaps');
+  assert.equal(variedGap.stdout, gaps(reader, '42', '--passage-gaps').stdout);
+  assert.notEqual(checkPassageGap(variedGap), checkPassageGap(gaps(reader, '43', '--passage-gaps')));
+  assert.equal(gapResult.gapSource, undefined, 'the original six-phrase probe keeps its report format');
   assert.equal(readFileSync(join(reader, 'case.json'), 'utf8'), gapInput);
   const stopped = stops();
   assert.equal(stopped.status, 0, stopped.stderr || stopped.stdout);
@@ -567,6 +589,9 @@ try {
   assert(!trial.whole.combinedFlags.includes(trial.index), 'never count the target as collateral');
   assert.equal(together.status, mixedSummary.whole.complete ? 0 : 1);
   assert.equal(mixed(reader).stdout, together.stdout, 'same edits in a directory and a single take');
+  const variedMixed = mixed(reader, '42', '--passage-gaps');
+  assert.equal(variedMixed.stdout, mixed(controls, '42', '--passage-gaps').stdout);
+  assert(!/\b(think|sink)\b/.test(checkPassageGap(variedMixed)), 'isolate both sides of the change');
   assert.equal(readFileSync(join(reader, 'case.json'), 'utf8'), mixedInput);
   gapFixture('red fox jumps high horse again', false, mixedPrompt);
   const indistinct = mixed();

@@ -27,8 +27,8 @@ Run from the repository root after `bun install --frozen-lockfile`.
 | `bun run eval:voice --replay <audio run or take> --phrases` | Compare basic results from each saved Apple callback with the complete transcript. |
 | `bun run eval:voice:human` | Fetch and verify ten LibriSpeech controls on first use, then run Apple recognition locally. |
 | `bun scripts/voice/probe-omissions.ts <human run directory> [--seed N]` | Test skipped words locally using the saved human hypotheses. |
-| `bun scripts/voice/probe-gaps.ts <human run or take> [--seed N]` | Add a short phrase to the reference and check whether basic feedback resumes at the right word. |
-| `bun scripts/voice/probe-mixed.ts <human run or take> [--seed N]` | Check a skipped phrase and a separate word change together, with controls for both edits. |
+| `bun scripts/voice/probe-gaps.ts <human run or take> [--seed N] [--passage-gaps]` | Add a short phrase to the reference and check whether basic feedback resumes at the right word. |
+| `bun scripts/voice/probe-mixed.ts <human run or take> [--seed N] [--passage-gaps]` | Check a skipped phrase and a separate word change together, with controls for both edits. |
 | `bun scripts/voice/probe-stops.ts <human run or take> [--seed N]` | Extend the prompt after the recording ends and check for credit on unread words. |
 | `bun scripts/voice/probe-substitutions.ts <human run or take> [--seed N]` | Change one reference word per eligible human control and compare basic judgments on the same audio. |
 | `bun scripts/voice/probe-stream.ts <scripted run or take> [--seed N]` | Split a saved script into timed recognition updates and check the final feedback offline. |
@@ -615,6 +615,15 @@ every word of the unspoken phrase without adding flags elsewhere.
 positions. `cleared` lists original flags that disappeared. All positions
 start at zero and include punctuation-only tokens. An incomplete trial
 in either whole or streamed scoring exits with status 1.
+
+Both the gap and mixed probes use the same six phrases by default.
+With `--passage-gaps`, each recording draws one candidate per length
+from Clarity's reading passages. Each phrase stays inside one sentence.
+The probes reject phrases that repeat either boundary word. The mixed
+probe also excludes both words in the planned change. The report records
+`gapSource` as `passages` and saves each selected phrase and its position.
+Pin the passage library as well as the seed to reproduce a draw. Only the
+expected text changes. The WAV and saved recognition stay the same.
 
 The mixed probe scores one recording four ways. It uses the original
 passage, a skipped phrase, a similar word in place of a later word, and

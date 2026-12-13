@@ -1,5 +1,6 @@
 /** Text-only choices for controlled comparisons on the same recorded speech. */
-import type { TokenizedPassage } from '@/lib/passage-text';
+import { PASSAGES } from '@/constants/passages';
+import { tokenizePassage, type TokenizedPassage } from '@/lib/passage-text';
 import { readingPairs } from './speakers';
 
 const phrases = [
@@ -7,6 +8,26 @@ const phrases = [
   'at the end of the day', 'once everyone had a chance to speak',
   'while we were waiting for the next train',
 ].map(text => text.split(' '));
+
+// Draw one candidate per length so that long sentences and common
+// phrases don't crowd out the other lengths. Stay inside one sentence.
+function passagePhrases() {
+  const byLength = Array.from({ length: 6 }, () => new Set<string>());
+  for (const { text } of PASSAGES) {
+    const { words, norms, sentences } = tokenizePassage(text);
+    for (const { start, end } of sentences) {
+      for (let i = start; i < end; i++) {
+        for (let j = i; j < Math.min(i + 8, end); j++) {
+          if (!/^[a-z]+[.,!?;:]*$/i.test(words[j])) break;
+          if (j >= i + 2) byLength[j - i - 2].add(norms.slice(i, j + 1).join(' '));
+        }
+      }
+    }
+  }
+  return byLength.filter(group => group.size).map(group => [...group].sort());
+}
+
+let pool: string[][] | undefined;
 
 // Include common connected speech outside the synthetic drill vocabulary.
 // Only the test runner sees this list. No phoneme labels are inferred.
@@ -23,12 +44,15 @@ for (const [a, b] of [
   replacements.set(b, a);
 }
 
-export function gapChoices({ norms, matchableIndices, sentences }: TokenizedPassage) {
+export function gapChoices({ norms, matchableIndices, sentences }: TokenizedPassage, draw?: Buffer) {
+  // The first eight hash bytes already select the substitution and gap.
+  const choices = draw ? (pool ??= passagePhrases()).map((group, i) =>
+    group[draw.readUInt32LE(8 + i * 4) % group.length].split(' ')) : phrases;
   // Keep two words before and three after the gap. Don't split at a
   // sentence boundary, next to punctuation alone or against a repeated word.
   return matchableIndices.slice(2, -2).flatMap(index => {
     if (!norms[index - 1] || sentences.some(s => s.start === index)) return [];
-    return phrases.filter(p => !p.includes(norms[index - 1]) && !p.includes(norms[index]))
+    return choices.filter(p => !p.includes(norms[index - 1]) && !p.includes(norms[index]))
       .map(phrase => ({ index, phrase }));
   });
 }

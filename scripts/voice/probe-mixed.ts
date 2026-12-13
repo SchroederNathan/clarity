@@ -17,14 +17,15 @@ function pair(clean: boolean, changed: boolean) {
   return changed ? clean ? 'both' : 'alteredOnly' : clean ? 'cleanOnly' : 'neither';
 }
 
-const { seed, recordings, controls } = humanControls('probe-mixed.ts');
+const { seed, recordings, controls, passageGaps } = humanControls('probe-mixed.ts', { allowPassageGaps: true });
 const whole = counts(), streamed = counts();
 const trials = [];
 for (const control of controls) {
   const { name, take, wavHash } = control;
   const passage = tokenizePassage(take.reference);
   const { matchableIndices, norms } = passage;
-  const gaps = gapChoices(passage);
+  const hash = createHash('sha256').update(seed + '/' + wavHash).digest();
+  const gaps = gapChoices(passage, passageGaps ? hash : undefined);
   // Leave two spoken words after the gap before changing a word, and
   // at least one after the change. Punctuation cannot supply an anchor.
   const candidates = swapChoices(passage).flatMap(swap => {
@@ -35,7 +36,6 @@ for (const control of controls) {
     return choices.length ? [{ swap, choices }] : [];
   });
   if (!candidates.length) continue;
-  const hash = createHash('sha256').update(seed + '/' + wavHash).digest();
   const { swap, choices } = candidates[hash.readUInt32LE() % candidates.length];
   const gap = choices[hash.readUInt32LE(4) % choices.length];
   const omitted = gap.phrase.map((_, i) => gap.index + i);
@@ -79,6 +79,6 @@ for (const control of controls) {
 }
 if (!trials.length) throw new Error('No eligible combined edits in the supplied recordings');
 console.log(JSON.stringify({
-  seed, recordings, ineligible: recordings - trials.length, whole, streamed: streamed.trials ? streamed : null, trials,
+  seed, ...(passageGaps && { gapSource: 'passages' }), recordings, ineligible: recordings - trials.length, whole, streamed: streamed.trials ? streamed : null, trials,
 }, null, 2));
 if ([whole, streamed].some(c => c.trials !== c.complete)) process.exitCode = 1;

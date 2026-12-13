@@ -9,14 +9,15 @@ import { practice, practiceUpdates, type Practice } from './pipeline';
 import { measureAudio } from './render';
 
 /** The probes edit only the reference text of a saved verbatim read. */
-export function humanControls(script: string) {
+export function humanControls(script: string, { allowPassageGaps = false } = {}) {
   const { values, positionals } = parseArgs({
-    args: process.argv.slice(2), options: { seed: { type: 'string' } }, allowPositionals: true,
+    args: process.argv.slice(2), allowPositionals: true,
+    options: { seed: { type: 'string' }, ...(allowPassageGaps && { 'passage-gaps': { type: 'boolean' as const } }) },
   });
   const seed = values.seed === undefined ? randomInt(2 ** 32) : Number(values.seed);
   if (positionals.length !== 1 || !Number.isInteger(seed) || seed < 0 || seed >= 2 ** 32 ||
       (values.seed !== undefined && !/^\d+$/.test(values.seed))) {
-    throw new Error(`Usage: bun scripts/voice/${script} <human run or take> [--seed N]`);
+    throw new Error(`Usage: bun scripts/voice/${script} <human run or take> [--seed N]${allowPassageGaps ? ' [--passage-gaps]' : ''}`);
   }
   const root = positionals[0];
   const paths = existsSync(join(root, 'case.json')) ? [root] : readdirSync(root, { withFileTypes: true })
@@ -39,7 +40,7 @@ export function humanControls(script: string) {
       yield { name: basename(path), take, recognition, recognizer, wavHash, wav, audio: measureAudio(wav) };
     }
   }
-  return { seed, recordings: paths.length, controls: read() };
+  return { seed, recordings: paths.length, controls: read(), passageGaps: !!values['passage-gaps'] };
 }
 
 /** Score different passages against exactly the same audio and hypotheses.
