@@ -39,11 +39,12 @@ export function audioPauses(wav: Uint8Array) {
   let last = -1;
   let pauseCount = 0;
   let longestPauseMs = 0;
-  for (let i = 1; i < frames; i++) {
-    // A single click in a quiet interval should not split it in two.
-    if (levels[i - 1] < threshold || levels[i] < threshold) continue;
+  for (let i = 2; i < frames; i++) {
+    // Even a short click can straddle two frame boundaries. Require three
+    // active frames and measure from the onset of the first.
+    if (levels[i - 2] < threshold || levels[i - 1] < threshold || levels[i] < threshold) continue;
     if (last >= 0) {
-      const firstActive = i - 1;
+      const firstActive = i - 2;
       const gap = (firstActive - (last + 1)) * frameMs;
       if (gap >= PAUSE_MIN_MS) {
         pauseCount++;

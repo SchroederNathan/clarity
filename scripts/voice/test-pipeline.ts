@@ -106,7 +106,7 @@ assert.equal(audioPauses(wav), undefined, 'silence has no reliable edges');
 pcm.fill(2000);
 assert.equal(audioPauses(wav), undefined, 'steady noise is not a fluent read');
 pcm.fill(0, 16_000, 48_000);
-pcm[32_000] = 30000;
+pcm.fill(30000, 31_984, 32_016); // 2 ms click straddling a frame boundary
 const acoustic = practice(take, scriptedSpeech(take), wav);
 assert.equal(acoustic.result.pauseCount, 1);
 assert.equal(acoustic.result.longestPauseMs, 2000);
