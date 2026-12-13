@@ -27,6 +27,7 @@ Run from the repository root after `bun install --frozen-lockfile`.
 | `bun run eval:voice:human` | Fetch and verify ten LibriSpeech controls on first use, then run Apple recognition locally. |
 | `bun scripts/voice/probe-omissions.ts <human run directory> [--seed N]` | Test skipped words locally using the saved human hypotheses. |
 | `bun scripts/voice/probe-gaps.ts <human run or take> [--seed N]` | Add a short phrase to the reference and check whether basic feedback resumes at the right word. |
+| `bun scripts/voice/probe-stops.ts <human run or take> [--seed N]` | Extend the prompt after the recording ends and check for credit on unread words. |
 | `bun scripts/voice/probe-substitutions.ts <human run or take> [--seed N]` | Change one reference word per eligible human control and compare basic judgments on the same audio. |
 | `bun scripts/voice/probe-stream.ts <scripted run or take> [--seed N]` | Split a saved script into timed recognition updates and check the final feedback offline. |
 | `bun scripts/voice/probe-clock.ts <audio run or take>` | Check whether the iOS timestamp conversion affects scoring on saved Apple phrases. |
@@ -458,13 +459,22 @@ positions. `cleared` lists original flags that disappeared. All positions
 start at zero and include punctuation-only tokens. An incomplete trial
 in either whole or streamed scoring exits with status 1.
 
-In both the substitution and gap probes, `baselineFlags` and `editedFlags`
+The early-stop probe appends an unread phrase to each passage with at
+least five matchable words. A seed and the WAV hash determine whether
+the new phrase stands alone or leads into a repeat of the last three to
+five words. A near repeat changes one word. The probe reports the
+appended display positions and any that received credit. It exits with
+status 1 if any unread word passes or a previously accepted word becomes
+unmatched. This checks what happens when the reader stops early, using
+the same audio and timing for both prompts.
+
+In the substitution, gap and early-stop probes, `baselineFlags` and `editedFlags`
 list every flagged **unchanged** word in the original display positions.
 The summaries count those flags. Compare each list across revisions.
 For example, fixing a flag only in the original passage makes the same
 flag look new in the edited trial even if its judgment stayed the same.
 
-All three human reference probes reject duplicate WAVs within a batch.
+All human reference probes reject duplicate WAVs within a batch.
 Recognition and its original vocabulary hints stay fixed. These trials
 measure reference matching. The recordings provide no expert pronunciation labels.
 

@@ -335,6 +335,9 @@ try {
   const gaps = (path = controls, seed = '42') => spawnSync(process.execPath,
     [resolve('scripts/voice/probe-gaps.ts'), path, '--seed=' + seed],
     { cwd: dir, encoding: 'utf8', timeout: 10_000 });
+  const stops = (path = controls, seed = '42') => spawnSync(process.execPath,
+    [resolve('scripts/voice/probe-stops.ts'), path, '--seed=' + seed],
+    { cwd: dir, encoding: 'utf8', timeout: 10_000 });
   const paceProbe = (path = controls, seed = '42') => spawnSync(process.execPath,
     [resolve('scripts/voice/probe-pace.ts'), path, '--seed=' + seed],
     { cwd: dir, encoding: 'utf8', timeout: 10_000 });
@@ -360,6 +363,7 @@ try {
   assert.match(probe().stderr, /Expected clean human controls/);
   assert.match(swaps().stderr, /Expected clean human controls/);
   assert.match(gaps().stderr, /Expected clean human controls/);
+  assert.match(stops().stderr, /Expected clean human controls/);
   assert.match(clockProbe().stderr, /Expected saved Apple phrases/);
   const left = timed('we', 701, 1001);
   const right = timed('agree now', 1001, 1150);
@@ -476,6 +480,28 @@ try {
   assert.equal(gapRun.status, 0);
   assert.equal(gaps(reader).stdout, gapRun.stdout);
   assert.equal(readFileSync(join(reader, 'case.json'), 'utf8'), gapInput);
+  const stopped = stops();
+  assert.equal(stopped.status, 0, stopped.stderr || stopped.stdout);
+  assert.equal(stops(reader).stdout, stopped.stdout, 'reproduce an early stop for the same recording and seed');
+  const stopping = JSON.parse(stopped.stdout);
+  const stop = stopping.trials[0];
+  assert.deepEqual(stopping.whole, stopping.streamed);
+  assert.equal(stopping.whole.complete, 1);
+  assert.equal(stopping.whole.unread, stop.appended.length);
+  assert.equal(stop.appended[0], 6, 'append after the final display word including punctuation');
+  assert.deepEqual(stop.whole.credited, []);
+  assert.deepEqual(stop.whole.baselineFlags, []);
+  assert.deepEqual(stop.whole.editedFlags, []);
+  assert.equal(readFileSync(join(reader, 'case.json'), 'utf8'), gapInput);
+  gapFixture('red fox jumps very high ' + stop.phrase, false);
+  const overrun = stops();
+  assert.equal(overrun.status, 1, 'crediting even one unread word is a finding');
+  const excess = JSON.parse(overrun.stdout);
+  assert.equal(excess.streamed, null);
+  assert.equal(excess.whole.credited, stop.phrase.split(' ').length);
+  assert.equal(excess.whole.trialsWithCredit, 1);
+  assert.deepEqual(excess.trials[0].whole.credited, stop.appended.slice(0, excess.whole.credited));
+  assert.match(stops(reader, '4294967296').stderr, /Usage/);
   gapFixture('red fox ' + gap.phrase + ' jumps very high', false);
   const spokenGap = gaps();
   assert.equal(spokenGap.status, 1);
@@ -483,6 +509,10 @@ try {
     'score the same gap even when recognition says the missing words');
   assert.equal(JSON.parse(spokenGap.stdout).streamed, null);
   gapFixture('red fox jumps');
+  const stoppedShort = JSON.parse(stops().stdout);
+  assert.deepEqual(stoppedShort.trials[0].streamed.baselineFlags, [4, 5]);
+  assert.deepEqual(stoppedShort.trials[0].streamed.editedFlags, [4, 5]);
+  assert.equal(stoppedShort.streamed.newFalseFlags, 0, 'preserve prior flags separately from regressions');
   const lostEnding = JSON.parse(gaps().stdout);
   assert.equal(lostEnding.whole.baselineFlags, 2);
   assert.equal(lostEnding.whole.editedFlags, 3);
@@ -497,6 +527,7 @@ try {
   assert.match(gaps(controls, '-1').stderr, /Usage/);
   fixture('red fox');
   assert.match(swaps().stderr, /No eligible/);
+  assert.match(stops().stderr, /No eligible/);
   assert.deepEqual(JSON.parse(probe().stdout), {
     seed: 42, recordings: 1, trials: 10, skipsFound: 10, newFalseFlags: 0, baselineFalseFlags: 0, errors: [],
   });
@@ -515,6 +546,7 @@ try {
   assert.match(probe().stderr, /Changed recording/);
   assert.match(swaps().stderr, /Changed recording/);
   assert.match(gaps().stderr, /Changed recording/);
+  assert.match(stops().stderr, /Changed recording/);
   assert.match(paceProbe().stderr, /Changed recording/);
   assert.match(cli('--replay', controls, '--phrases').stderr, /Changed recording/);
   writeFileSync(join(reader, 'case.json'), JSON.stringify(input));
