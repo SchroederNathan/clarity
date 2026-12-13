@@ -39,7 +39,7 @@ export const MAX_CHUNK_MS = 28_000;
  * comparison: `EnableMiscue` reports the intruding word as an Insertion, which
  * `mapAssessedWords` anchors and discards.
  */
-const CHUNK_LEAD_MS = 400;
+export const CHUNK_LEAD_MS = 400;
 const CHUNK_TAIL_MS = 600;
 
 export type SentenceChunk = {

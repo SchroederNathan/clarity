@@ -13,7 +13,7 @@ import {
   useSpeechRecognitionEvent,
 } from 'expo-speech-recognition';
 
-import { PREVIEW_MS } from '@/convex/proPolicy';
+import { previewChunks } from '@/services/preview-chunks';
 import { PremiumError } from '@/services/pro-access';
 import { tokenizePassage } from '@/lib/passage-text';
 import { PassageAligner } from '@/services/alignment';
@@ -603,14 +603,11 @@ export function usePracticeSession(passage: Passage): PracticeSession {
     // abandoned reads and restarts never run it.
     const assess: NonNullable<SessionResult['assess']> = async (context) => {
       if (!audioUri || !(new File(audioUri).exists)) throw new PremiumError('recording_unavailable', 'That recording is no longer available. Start another practice session.');
-      let remainingPreviewMs = context.grantId ? PREVIEW_MS : Infinity;
-      const chunks = buildChunks(tokenized, base.timeline, segmentDurations, activeStartMs, base.insertions)
-        .flatMap(chunk => {
-          const duration = Math.min(chunk.endMs - chunk.startMs, remainingPreviewMs);
-          remainingPreviewMs -= duration;
-          return duration > 0 ? [{ ...chunk, endMs: chunk.startMs + duration }] : [];
-        })
+      const available = buildChunks(tokenized, base.timeline, segmentDurations, activeStartMs, base.insertions)
         .filter(c => segmentBytes[c.segmentIndex] != null);
+      const chunks = context.grantId
+        ? previewChunks(available, tokenized, base.timeline, activeStartMs)
+        : available;
       if (!chunks.length || fallback.spokenWords <= 0) throw new Error('There is not enough speech to assess.');
       const wavChunks = chunks.map(c => ({ wavBytes: sliceWav(segmentBytes[c.segmentIndex]!, c.startMs, c.endMs), referenceText: c.referenceText }));
       const assessments = await assessSession(wavChunks, { context, locale: getAccentLocale() });

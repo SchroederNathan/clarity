@@ -4,8 +4,10 @@
  *   bun scripts/test-wav.ts
  */
 
+import { PREVIEW_MS, wavDuration } from '@/convex/proPolicy';
 import { tokenizePassage } from '@/lib/passage-text';
 import { PassageAligner } from '@/services/alignment';
+import { previewChunks } from '@/services/preview-chunks';
 import type { ChunkAssessment } from '@/services/azure-assessment';
 import { speakingScore } from '@/lib/score';
 import {
@@ -334,6 +336,61 @@ section('scoring: a long initial silence cannot displace the first word');
   assertEq(chunks.length, 1, 'silence needs no separate assessment');
   assert(chunks[0].startMs <= 40_000 && chunks[0].endMs >= 41_900, 'both words in audio');
   assert(chunks[0].endMs - chunks[0].startMs <= MAX_CHUNK_MS, 'pause cannot break cap');
+}
+
+section('scoring: preview trims duplicate padding before unique speech');
+{
+  const words = Array.from({ length: 40 }, (_, i) => 'word' + i + (i % 10 === 9 ? '.' : ''));
+  const text = words.join(' ');
+  const tokenized = tokenizePassage(text);
+  const wav = makeWav(PREVIEW_MS + 5000, () => 0.2);
+  for (const duration of [60_000, PREVIEW_MS - 500, PREVIEW_MS, PREVIEW_MS + 5000]) {
+    const a = new PassageAligner(tokenized);
+    a.beginSegment(0);
+    a.handleEvent({
+      transcript: text, isFinal: true, atActiveMs: duration,
+      segments: [{ startTimeMillis: 0, endTimeMillis: duration, segment: text }],
+    });
+    const full = buildChunks(tokenized, a.timeline, [duration], [0]);
+    const untouched = JSON.stringify(full);
+    const clips = previewChunks(full, tokenized, a.timeline, [0]);
+    const charged = clips.reduce((sum, c) => sum + wavDuration(sliceWav(wav, c.startMs, c.endMs), true), 0);
+    assert(charged <= PREVIEW_MS, 'actual PCM slices fit the grant', charged);
+    assertEq(JSON.stringify(full), untouched, 'preview leaves full assessment windows intact');
+    assertEq(clips.at(-1)?.endMs, Math.min(duration, PREVIEW_MS), 'all available preview audio retained');
+    const covered = Math.floor(words.length * Math.min(1, PREVIEW_MS / duration));
+    assertEq(clips.map(c => c.referenceText).join(' '), words.slice(0, covered).join(' '),
+      'a delayed stop never submits reference words outside the recording limit');
+    assertEq(clips.at(-1)?.matchableEnd, covered, 'mapping ends at the last fully recorded word');
+    for (const clip of clips) {
+      assert(clip.startMs <= a.timeline[clip.matchableStart]!.startMsInSegment! &&
+        clip.endMs >= a.timeline[clip.matchableEnd - 1]!.endMsInSegment!,
+        'padding reduction keeps both boundary words');
+    }
+    if (duration === 60_000) assertEq(clips, full, 'short sessions keep all overlap');
+  }
+}
+
+section('scoring: preview boundaries use active time across recordings');
+{
+  const tokenized = tokenizePassage('One two. Three four.');
+  const a = new PassageAligner(tokenized);
+  for (const [segmentIndex, transcript] of ['one two', 'three four'].entries()) {
+    a.beginSegment(segmentIndex);
+    a.handleEvent({
+      transcript, isFinal: true, atActiveMs: 4000,
+      segments: [{ startTimeMillis: 0, endTimeMillis: 4000, segment: transcript }],
+    });
+  }
+  const starts = [0, PREVIEW_MS - 2500];
+  const chunks = buildChunks(tokenized, a.timeline, [4200, 4200], starts);
+  const clips = previewChunks(chunks, tokenized, a.timeline, starts);
+  assertEq(clips.map(c => [c.segmentIndex, c.startMs, c.endMs, c.referenceText]), [
+    [0, 0, 4200, 'One two.'],
+    [1, 0, 2500, 'Three'],
+  ], 'separate recordings do not overlap and omitted audio cannot extend the grant');
+  assertEq(previewChunks(chunks, tokenized, a.timeline, [0, PREVIEW_MS - 1200]).length, 1,
+    'a clip containing no complete word is excluded');
 }
 
 section('scoring: retain timed speech at the end of an uncertain sentence');
