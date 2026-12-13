@@ -15,7 +15,7 @@ import { loadCorpus, recordingTranscript } from './corpus';
 import { judge, practice, scriptedSpeech } from './pipeline';
 import { EmptySpeechError, verifyRender } from './render';
 import {
-  generateGapPair, generateOmissionPair, generateOpeningPair, generateRotatedTake, generateSingleContrast,
+  generateGapPair, generateMixedOpening, generateOmissionPair, generateOpeningPair, generateRotatedTake, generateSingleContrast,
   generateTake, generateVariedContrast, speakers,
 } from './speakers';
 
@@ -182,6 +182,23 @@ try {
   assert.deepEqual(alone.mixedTargets, { withoutGap: null, withGap: null });
   assert.equal(alone.pairedOmissions, null);
   assert.match(cli('--paired-mixed', '--contrasts').stderr, /cannot be combined/);
+  const mixedOpening = cli('--seed', '42', '--paired-mixed', '--opening', '--speaker', 'alex', '--sessions', '24');
+  assert.equal(mixedOpening.status, 0, mixedOpening.stderr);
+  const mixedOpeningFolder = mixedOpening.stdout.match(/output\/voice-eval\/scripted-mixed-opening-42-\w+/)![0];
+  const mixedOpeningTotals = JSON.parse(readFileSync(join(dir, mixedOpeningFolder, 'summary.json'), 'utf8')).totals;
+  assert.equal(mixedOpeningTotals.sessions, 24);
+  assert.equal(mixedOpeningTotals.pairedOmissions.targets, 66);
+  assert.equal(mixedOpeningTotals.mixedTargets.withoutGap.targets, 6);
+  assert.equal(mixedOpeningTotals.mixedTargets.withGap.targets, 6);
+  const mixedOpeningReplay = JSON.parse(cli('--replay', mixedOpeningFolder, '--compare').stdout);
+  assert.deepEqual(mixedOpeningReplay.after, mixedOpeningTotals);
+  assert.deepEqual(mixedOpeningReplay.changes, []);
+  const mixedOpeningTake = JSON.parse(readFileSync(join(dir, mixedOpeningFolder, 'alex-00004/case.json'), 'utf8')).take;
+  assert.deepEqual(mixedOpeningTake, generateMixedOpening(speakers[0], 42, 4));
+  assert.equal(mixedOpeningTake.omitted[0], 0);
+  assert.match(cli('--opening').stderr, /--opening requires --paired-mixed/);
+  assert.match(cli('--opening', '--paired-openings').stderr, /--opening requires --paired-mixed/);
+  assert.match(cli('--replay', mixedOpeningFolder, '--opening').stderr, /accepts only/);
   for (const mode of ['--contrasts', '--rotate-voices', '--paired-omissions']) {
     assert.match(cli('--varied-contrasts', mode).stderr, /cannot be combined/);
   }
@@ -979,6 +996,12 @@ try {
   writeFileSync(file, JSON.stringify(openingInput));
   assert.match(retry().stderr, /Stopped at --max-requests/);
   writeFileSync(file, JSON.stringify({ ...openingInput, take: { ...skippedOpening, pairedOmissions: 'ending' } }));
+  assert.match(retry().stderr, /requires saved synthetic audio/);
+  const lateMixed = generateMixedOpening(speakers[1], 42, 4);
+  const lateInput = { ...input, take: lateMixed, recognition: scriptedSpeech(lateMixed) };
+  writeFileSync(file, JSON.stringify(lateInput));
+  assert.match(retry().stderr, /Stopped at --max-requests/);
+  writeFileSync(file, JSON.stringify({ ...lateInput, take: { ...lateMixed, mixedOpening: undefined } }));
   assert.match(retry().stderr, /requires saved synthetic audio/);
   writeFileSync(file, JSON.stringify({ ...input, take: { ...take, recording: true } }));
   assert.match(retry().stderr, /requires saved synthetic audio/);

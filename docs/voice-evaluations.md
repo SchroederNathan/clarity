@@ -24,6 +24,7 @@ Run from the repository root after `bun install --frozen-lockfile`.
 | `bun run eval:voice --audio --verify-render --paired-openings --sessions 24` | Compare 120 complete sentences with readings that start three to eight words late. |
 | `bun run eval:voice --paired-endings --sessions 36` | Test each skip length with three, four and five words left to read. Add `--audio` for local speech recognition. |
 | `bun run eval:voice --audio --paired-mixed --sessions 24` | Compare the same word change with and without a skipped phrase. Six groups per voice cover skips of three to eight words. |
+| `bun run eval:voice --audio --verify-render --paired-mixed --opening --sessions 24` | Record the four versions with the skip at the start. Test whether a later word change is still caught when the reader starts late. |
 | `bun run eval:voice --audio --speaker sarah --session 5 --seed 42` | Regenerate just one take. |
 | `bun run eval:voice --retranscribe <directory>` | Run Apple recognition again on the identical saved audio. |
 | `bun run eval:voice --replay <audio run or take> --phrases` | Compare basic results from each saved Apple callback with the complete transcript. |
@@ -111,6 +112,15 @@ Compare `mixedTargets.withoutGap` (sessions 1 and 2) with
 on the altered version while its control passed. `pairedTargets` pools
 both comparisons. `pairedOmissions` compares sessions 1 and 3, then 2 and 4.
 An incomplete group contributes only the pairs actually recorded.
+
+Add `--opening` to `--paired-mixed` to skip the first three to eight words.
+The third and fourth takes begin with the same shorter sentence. Compare
+the changed word in take 4 with its counterpart in take 3. If both get a
+warning, the app may have lost its place. This does not count as a hit.
+The same seed without `--opening` keeps the voice, requested pace, number
+of skipped words and later word pair. The skipped phrase and its position
+change, so compare each recording with its own control. Use the mixed
+probe on saved audio to vary only the prompt.
 
 All omission modes report `pairedOmissions` by word.
 Check the readings with skips for flags on the words that follow.

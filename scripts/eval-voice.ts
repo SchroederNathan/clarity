@@ -11,7 +11,8 @@ import { measureAudio, renderTake, verifyRender } from './voice/render';
 import { historyRecord, pairedChanges, summarize, wordChanges, type Finding } from './voice/report';
 import {
   generateContrast, generateEndingPair, generateGapPair, generateOmissionPair, generateRotatedTake, generateTake,
-  generateMixedReading, generateOpeningPair, generateSingleContrast, generateVariedContrast, speakers, type Take,
+  generateMixedOpening, generateMixedReading, generateOpeningPair, generateSingleContrast, generateVariedContrast,
+  speakers, type Take,
 } from './voice/speakers';
 
 const root = 'output/voice-eval';
@@ -24,7 +25,7 @@ const { values } = parseArgs({
     reassess: { type: 'string' }, retranscribe: { type: 'string' }, 'max-requests': { type: 'string' },
     contrasts: { type: 'boolean' }, 'varied-contrasts': { type: 'boolean' }, 'paired-omissions': { type: 'boolean' },
     'paired-gaps': { type: 'boolean' }, 'paired-openings': { type: 'boolean' },
-    'paired-endings': { type: 'boolean' }, 'paired-mixed': { type: 'boolean' },
+    'paired-endings': { type: 'boolean' }, 'paired-mixed': { type: 'boolean' }, opening: { type: 'boolean' },
     'verify-render': { type: 'boolean' }, 'rotate-voices': { type: 'boolean' }, compare: { type: 'boolean' },
     phrases: { type: 'boolean' }, cached: { type: 'boolean' }, 'single-contrasts': { type: 'boolean' },
   },
@@ -48,6 +49,7 @@ Default: fresh seed, five transcript sessions per speaker.
 --paired-openings  Pair a clean sentence with a reading starting three to eight words late.
 --paired-endings  Pair a clean sentence with a skip just before its last three to five words.
 --paired-mixed  Read each prompt four times: clean, word change, skipped phrase, both.
+--opening  With --paired-mixed, skip the first three to eight words.
 --corpus  Run local recognition on labeled human WAV recordings.
 --compare  Print saved and replayed totals, word changes and paired gains and losses as JSON.
 --phrases  Compare basic feedback for saved Apple callbacks and the full transcript offline.
@@ -217,6 +219,7 @@ function loadSaved(path: string, reassess: boolean) {
     const generate = 'singleContrast' in take && take.singleContrast ? generateSingleContrast
       : 'variedContrasts' in take && take.variedContrasts ? generateVariedContrast
       : take.passageId === 'drill-contrast' ? generateContrast
+      : 'mixedOpening' in take && take.mixedOpening ? generateMixedOpening
       : 'pairedOmissions' in take && take.pairedOmissions === 'mixed' ? generateMixedReading
       : 'pairedOmissions' in take && take.pairedOmissions === 'opening' ? generateOpeningPair
       : 'pairedOmissions' in take && take.pairedOmissions === 'ending' ? generateEndingPair
@@ -246,6 +249,7 @@ function plan() {
   const gaps = values['paired-gaps'];
   const openings = values['paired-openings'];
   const mixed = values['paired-mixed'];
+  if (values.opening && !mixed) throw new Error('--opening requires --paired-mixed');
   const endings = values['paired-endings'];
   const varied = values['varied-contrasts'];
   const single = values['single-contrasts'];
@@ -270,6 +274,7 @@ function plan() {
   const [mode, generator] = values.contrasts ? ['-contrasts-', generateContrast] as const
     : varied ? ['-varied-contrasts-', generateVariedContrast] as const
     : single ? ['-single-contrasts-', generateSingleContrast] as const
+    : values.opening ? ['-mixed-opening-', generateMixedOpening] as const
     : mixed ? ['-mixed-', generateMixedReading] as const
     : openings ? ['-openings-', generateOpeningPair] as const
     : endings ? ['-endings-', generateEndingPair] as const
