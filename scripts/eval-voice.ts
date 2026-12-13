@@ -74,6 +74,7 @@ type Input = {
   recognizer?: AppleRecognizer;
   wavHash?: string;
   renderHashes?: (string | null)[];
+  renderTimeoutAttempt?: number;
   matchedPreviousRender?: boolean;
   azure?: boolean;
 };
@@ -354,6 +355,7 @@ async function main() {
           const verified = verifyRender(item.take, join(root, 'render-hashes'));
           wav = verified.wav;
           input.renderHashes = verified.renderHashes;
+          input.renderTimeoutAttempt = verified.renderTimeoutAttempt;
           input.matchedPreviousRender = verified.seenBefore;
           const source = verified.seenBefore ? 'prior batch' : 'this batch';
           console.log(`${take.speaker} ${take.session}  repeated WAV from ${source} on render ${verified.renderHashes.length}`);

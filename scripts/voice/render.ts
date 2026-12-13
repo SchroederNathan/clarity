@@ -12,9 +12,14 @@ const samplesPerMs = format.sampleRate / 1_000;
 const say = '/usr/bin/say';
 let voices: string[] | undefined;
 
-// A transient empty synthesis can be retried within the verification
-// budget. Configuration, execution and format errors must still surface.
+// A transient empty synthesis can be retried within the verification budget.
 export class EmptySpeechError extends Error {}
+
+function isSynthesisTimeout(error: unknown) {
+  return error instanceof Error && 'code' in error && error.code === 'ETIMEDOUT' &&
+    'path' in error && error.path === say &&
+    'spawnargs' in error && Array.isArray(error.spawnargs) && error.spawnargs.includes('-o');
+}
 
 function pcm(wav: Uint8Array): Int16Array {
   const header = parseWavHeader(wav);
@@ -153,12 +158,19 @@ export function verifyRender(
   const verification = new PhraseVerification();
   const history = prior.slice();
   const limit = 8;
+  let renderTimeoutAttempt: number | undefined;
   while (renderHashes.length < limit) {
     let wav: Uint8Array;
     try {
       wav = render(take, verification);
     } catch (error) {
-      if (!(error instanceof EmptySpeechError)) throw error;
+      // A busy Mac can stall one local say process. Retry once before
+      // recognition, keeping the original script, hashes and attempt cap.
+      if (isSynthesisTimeout(error) && !renderTimeoutAttempt && renderHashes.length + 1 < limit) {
+        renderTimeoutAttempt = renderHashes.length + 1;
+      } else if (!(error instanceof EmptySpeechError)) {
+        throw error;
+      }
       renderHashes.push(null);
       continue;
     }
@@ -169,9 +181,10 @@ export function verifyRender(
     // Retain a bounded history even if an entire batch is inconsistent.
     history.push(hash);
     writeFileSync(file, JSON.stringify(history.slice(-32)));
-    if (repeated) return { wav, renderHashes, seenBefore };
+    if (repeated) return { wav, renderHashes, seenBefore, renderTimeoutAttempt };
   }
-  const attempts = renderHashes.map(hash => hash ?? 'no speech');
+  const attempts = renderHashes.map((hash, i) =>
+    i + 1 === renderTimeoutAttempt ? 'synthesis timeout' : hash ?? 'no speech');
   throw new Error(`Inconsistent render for ${take.speaker} ${take.session} after ${limit} attempts: ${attempts.join(', ')}`);
 }
 

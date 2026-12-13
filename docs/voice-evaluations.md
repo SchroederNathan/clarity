@@ -591,9 +591,14 @@ system `say` voices and FFmpeg for tempo correction. All files are mono
 It requires a newly synthesized WAV to match another render of the same
 take. The last 32 hashes per take survive across runs in
 `output/voice-eval/render-hashes/`. Each case records the current hashes
-and whether the match came from a previous batch. A render with an empty
-phrase counts as one attempt and is recorded as `null`. Empty attempts
-cannot match. Within a take, a phrase between pauses stays fixed once
+and whether the match came from a previous batch. An empty phrase or a
+timeout during local `say` synthesis counts as one attempt and is recorded
+as `null`. Neither can match a WAV. The first synthesis timeout can be
+retried once within the eight attempts. The case records its one-based
+position in `renderTimeoutAttempt`. A second timeout stops the run. This
+retry only applies before recognition and assessment.
+
+Within a take, a phrase between pauses stays fixed once
 two independent syntheses produce identical samples. The assembled WAV
 still has to repeat within eight attempts or the test stops before scoring.
 Recognition runs once. Ordinary

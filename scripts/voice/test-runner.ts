@@ -315,6 +315,38 @@ try {
   }), /after 8 attempts: no speech/);
   assert.equal(attempts, 8);
   assert.throws(() => verifyRender(take, hashes, () => { throw new Error('missing voice'); }), /missing voice/);
+  const timeout = Object.assign(new Error('say timed out'), {
+    code: 'ETIMEDOUT', path: '/usr/bin/say', spawnargs: ['-v', take.voice, '-o', 'clip.wav'],
+  });
+  attempts = 0;
+  const interrupted = verifyRender({ ...take, session: 102 }, hashes, () => {
+    if (++attempts === 2) throw timeout;
+    return wav;
+  });
+  assert.deepEqual(interrupted.renderHashes, [input.wavHash, null, input.wavHash]);
+  assert.equal(interrupted.renderTimeoutAttempt, 2);
+  assert.equal(interrupted.seenBefore, false);
+  attempts = 0;
+  assert.throws(() => verifyRender(take, hashes, () => {
+    attempts++;
+    throw timeout;
+  }), error => error === timeout);
+  assert.equal(attempts, 2, 'a second synthesis timeout stops the take');
+  attempts = 0;
+  assert.throws(() => verifyRender(take, hashes, () => {
+    if (++attempts === 8) throw timeout;
+    return Uint8Array.of(9, attempts);
+  }), error => error === timeout);
+  assert.equal(attempts, 8, 'a timeout cannot extend the render budget');
+  for (const other of [{ path: 'ffmpeg' }, { spawnargs: ['-v', '?'] }, { code: 'ENOENT' }]) {
+    const failure = Object.assign(new Error('unrelated command failure'), timeout, other);
+    attempts = 0;
+    assert.throws(() => verifyRender(take, hashes, () => {
+      attempts++;
+      throw failure;
+    }), error => error === failure);
+    assert.equal(attempts, 1, 'only retry a timed-out speech render');
+  }
   const calls = [0, 0];
   const phrases = verifyRender({ ...take, session: 101 }, hashes, (_, verification) => {
     const parts = [[1, 1, 3], [1, 2, 2]].map((samples, index) => {
