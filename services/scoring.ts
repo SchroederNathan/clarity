@@ -649,11 +649,14 @@ export function buildAzureResult(
     segments?: SegmentGeometry;
   },
 ): SessionResult | null {
-  const { tokenized, chunks, assessments, statuses, segments } = params;
+  const { tokenized, chunks, assessments, segments } = params;
 
   const succeeded: { chunk: SentenceChunk; assessment: ChunkAssessment }[] = [];
 
-  const verdicts = baseVerdicts(tokenized, statuses);
+  // Only mapped words may replace the actual basic feedback. The cursor
+  // can advance on a fuzzy match that basic scoring did not accept.
+  const verdicts = baseVerdicts(tokenized, basicStatuses(params));
+  for (const d of tokenized.matchableIndices) verdicts[d].basicOnly = true;
   let evidence: ResultBuildParams | undefined;
   const extras: ClipInsertions[] = [];
   const spoken = new Map<number, ClipWord>();

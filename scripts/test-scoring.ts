@@ -514,6 +514,27 @@ section('basic word matching keeps confident word changes separate from cursor p
   assertEq(result.paceWpm, 150, 'reading another word is still speech');
   assertEq(take.statuses, ['matched', 'matched', 'matched'], 'no change to the cursor or assessment input');
   assertEq(take.timeline[1]?.heardNorm, 'right', 'retain the actual attempt for detailed assessment');
+  const chunks = buildChunks(take.tokenized, take.timeline, [1200], [0]);
+  const partial = (middle: AssessedWord[]) => buildAzureResult({
+    ...take, chunks,
+    assessments: [{
+      accuracyScore: 94, fluencyScore: 92, completenessScore: 100, pronScore: 91, prosodyScore: null,
+      words: [w('say', 95), ...middle, w('again', 93)].map(word => ({
+        ...word, startMs: null, durationMs: null,
+      })),
+    }],
+  })!;
+  const missing = partial([]);
+  assertEq(missing.words.map(word => word.status), result.words.map(word => word.status),
+    'a missing assessment keeps the basic verdict even when the cursor accepted a similar word');
+  assertEq(missing.completeness, result.completeness, 'a response gap cannot give extra credit');
+  assertEq(missing.words.map(word => !!word.basicOnly), [false, true, false],
+    'identify only the word with no assessment');
+  const accepted = partial([w('light', 100)]);
+  assertEq(accepted.words[1].status, 'good', 'an actual word judgment overrides the transcript');
+  assertEq(accepted.words[1].basicOnly, undefined, 'a scored word has detailed feedback');
+  const explicit = partial([w('light', null, 'Omission')]);
+  assertEq(explicit.words[1].basicOnly, undefined, 'an explicit omission without a score is still assessed');
   const match = (input: typeof take) => buildLiveFallbackResult(input).words.filter(w => w.status !== 'inserted')[1].status;
   assertEq(match(attempt('could', 'would')), 'omitted', 'the mismatch does not depend on a drill vocabulary');
   for (const [first, second] of [

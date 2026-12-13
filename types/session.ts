@@ -85,6 +85,8 @@ export type ResultProsody = {
 export type ResultWord = {
   word: string;
   status: WordVerdict;
+  /** In a detailed result, this position only had transcript evidence. */
+  basicOnly?: true;
   /** Azure per-word AccuracyScore 0–100; absent for inserted words and live-fallback results. */
   score?: number;
   /** Azure phoneme tier. Absent under the live fallback, and on any word Azure

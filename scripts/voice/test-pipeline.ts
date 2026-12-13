@@ -368,6 +368,8 @@ const partial = structuredClone(response);
 partial.NBest[0].Words.pop();
 const incomplete = await assess(run, wav, take.locale, async () => partial);
 assert.deepEqual(incomplete.coverage.missing, [2]);
+assert.equal(incomplete.result.words.filter(w => w.status !== 'inserted')[2].basicOnly, true,
+  'the live match at the uncovered position has no pronunciation judgment');
 const skipped = { ...take, omitted: [1], tokens: take.tokens.filter(t => t.index !== 1) };
 const liveSkip = practice(skipped, scriptedSpeech(skipped), wav);
 const placeholder = await assess(liveSkip, wav, take.locale, async () => ({
@@ -377,6 +379,7 @@ const placeholder = await assess(liveSkip, wav, take.locale, async () => ({
 }));
 assert.deepEqual(placeholder.coverage, { assessed: 2, missing: [1], unanchored: 0 });
 assert.equal(placeholder.result.words[1].status, 'omitted', 'text alone cannot clear a live skip');
+assert.equal(placeholder.result.words[1].basicOnly, true, 'an ungraded placeholder retains transcript attribution');
 partial.NBest[0].Words = [{ ...partial.NBest[0].Words[0], Word: 'unrelated' }];
 await assert.rejects(assess(run, wav, take.locale, async () => partial), /No assessed words matched/);
 const graded = judge(take, detailed, undefined, run.base.insertions);
