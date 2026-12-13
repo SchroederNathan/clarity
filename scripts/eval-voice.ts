@@ -9,7 +9,7 @@ import { loadCorpus, type Recording } from './voice/corpus';
 import { assess, judge, practice, recognitionEdits, scriptedSpeech } from './voice/pipeline';
 import { measureAudio, renderTake, verifyRender } from './voice/render';
 import { historyRecord, summarize, type Finding } from './voice/report';
-import { generateContrast, generateTake, speakers, type Take } from './voice/speakers';
+import { generateContrast, generateRotatedTake, generateTake, speakers, type Take } from './voice/speakers';
 
 const root = 'output/voice-eval';
 const { values } = parseArgs({
@@ -19,7 +19,7 @@ const { values } = parseArgs({
     session: { type: 'string' }, audio: { type: 'boolean' }, azure: { type: 'boolean' },
     corpus: { type: 'string' }, replay: { type: 'string' }, strict: { type: 'boolean' }, help: { type: 'boolean' },
     reassess: { type: 'string' }, retranscribe: { type: 'string' }, 'max-requests': { type: 'string' },
-    contrasts: { type: 'boolean' }, 'verify-render': { type: 'boolean' },
+    contrasts: { type: 'boolean' }, 'verify-render': { type: 'boolean' }, 'rotate-voices': { type: 'boolean' },
   },
 });
 if (values.help) {
@@ -32,6 +32,7 @@ bun run eval:voice --reassess <synthetic audio directory> --azure --max-requests
 Default: fresh seed, five transcript sessions per speaker.
 --audio   Synthesize WAVs and run local macOS recognition.
 --verify-render  Require two identical renders before scoring each synthetic WAV.
+--rotate-voices  Cycle each reading profile through all ten voices across audio sessions.
 --contrasts  Pair each voice's clean read with five similar-sounding word swaps.
 --corpus  Run local recognition on labeled human WAV recordings.
 --retranscribe  Run Apple recognition on saved WAVs locally in a new directory.
@@ -100,6 +101,7 @@ async function evaluate(input: Input, path: string, wav?: Uint8Array, replay = f
   if (!replay) save(join(path, 'report.json'), details);
   const row: Finding = {
     speaker: take.speaker, session: take.session, judgment, recognition: edits, path,
+    voice: !('recording' in take) && take.rotatedVoice ? take.voice : undefined,
     contrastPair: !('recording' in take) && take.passageId === 'drill-contrast'
       ? JSON.stringify([take.seed, take.speaker, Math.ceil(take.session / 2), take.reference]) : undefined,
     basic: details.basic, coverage: details.coverage,
@@ -116,7 +118,8 @@ function loadSaved(path: string, reassess: boolean) {
   if (reassess) {
     const { take } = input;
     const profile = speakers.find(s => s.id === take.speaker);
-    const generate = take.passageId === 'drill-contrast' ? generateContrast : generateTake;
+    const generate = take.passageId === 'drill-contrast' ? generateContrast
+      : 'rotatedVoice' in take && take.rotatedVoice ? generateRotatedTake : generateTake;
     if (!wav || 'recording' in take || !profile || !Number.isSafeInteger(take.seed) ||
         !Number.isSafeInteger(take.session) || !isDeepStrictEqual(take, generate(profile, take.seed, take.session))) {
       throw new Error('Reassessment requires saved synthetic audio from the current generator');
@@ -136,6 +139,9 @@ function plan() {
   }
   if (values.azure && !values.audio) throw new Error('--azure requires --audio');
   if (values['verify-render'] && !values.audio) throw new Error('--verify-render requires --audio');
+  if (values['rotate-voices'] && (!values.audio || values.contrasts)) {
+    throw new Error('--rotate-voices requires --audio without --contrasts');
+  }
   if (values.azure) azureConfig();
   if (values.sessions !== undefined && values.session !== undefined) throw new Error('Use either --session or --sessions');
   const seed = values.seed === undefined ? randomInt(2 ** 32) : number(values.seed, 0, 2 ** 32 - 1);
@@ -144,13 +150,13 @@ function plan() {
   const profiles = speakers.filter(s => values.speaker === undefined || s.id === values.speaker);
   if (!profiles.length) throw new Error('Unknown speaker. Use --help to list profiles.');
   const engine = values.azure ? 'azure' : values.audio ? 'apple' : 'scripted';
-  const generator = values.contrasts ? generateContrast : generateTake;
+  const generator = values.contrasts ? generateContrast : values['rotate-voices'] ? generateRotatedTake : generateTake;
   function* generate() {
     for (const profile of profiles) {
       for (let i = first; i < first + count; i++) yield { take: generator(profile, seed, i) };
     }
   }
-  const name = engine + (values.contrasts ? '-contrasts-' : '-') + seed;
+  const name = engine + (values.contrasts ? '-contrasts-' : values['rotate-voices'] ? '-rotated-' : '-') + seed;
   return { name, size: profiles.length * count, audio: values.audio, cases: generate() };
 }
 

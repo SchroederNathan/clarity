@@ -1,9 +1,24 @@
 import assert from 'node:assert/strict';
 
 import { tokenizePassage } from '@/lib/passage-text';
-import { generateContrast, generateTake, speakers } from './speakers';
+import { generateContrast, generateRotatedTake, generateTake, speakers } from './speakers';
 
 assert.equal(new Set(speakers.map((speaker) => speaker.id)).size, 10);
+for (const seed of [0, 42, 2 ** 32 - 1]) {
+  const voices = new Set(speakers.map(s => s.voice));
+  for (const speaker of speakers) {
+    const cycle = speakers.map((_, i) => generateRotatedTake(speaker, seed, i + 1));
+    assert.deepEqual(new Set(cycle.map(t => t.voice)), voices);
+    for (const take of cycle) {
+      const { voice, locale, rotatedVoice, ...script } = take;
+      assert.equal(rotatedVoice, true);
+      assert.equal(locale, speakers.find(s => s.voice === voice)?.locale);
+      assert.deepEqual({ ...script, voice: speaker.voice, locale: speaker.locale },
+        generateTake(speaker, seed, take.session), 'only voice and locale can change');
+    }
+  }
+  assert.deepEqual(new Set(speakers.map(s => generateRotatedTake(s, seed, 7).voice)), voices);
+}
 for (const speaker of speakers) {
   const { id, rate } = speaker;
   const sample = generateTake(speaker, 42, 1);

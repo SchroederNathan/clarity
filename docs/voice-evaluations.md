@@ -15,6 +15,7 @@ Run from the repository root after `bun install --frozen-lockfile`.
 | `bun run eval:voice --seed 42 --sessions 50 --strict` | Reproducible 500-session check. |
 | `bun run test:voice:audio` | Check noise, silence, timing and a fixed clean take through Apple recognition. |
 | `bun run eval:voice --audio --seed 1337` | Synthesize and transcribe 50 WAV files. |
+| `bun run eval:voice --audio --rotate-voices --sessions 10` | Test every reading profile with each of the ten synthetic voices. |
 | `bun run eval:voice --audio --contrasts` | Give each of ten voices a clean read and a second read with five similar-sounding words swapped. |
 | `bun run eval:voice --audio --speaker sarah --session 5 --seed 42` | Regenerate just one take. |
 | `bun run eval:voice --retranscribe <directory>` | Run Apple recognition again on the identical saved audio. |
@@ -26,6 +27,15 @@ and one-based session number select the passage, rate, difficulty and events.
 Selecting a single speaker leaves all those choices intact. New seeds explore
 new combinations. Save the run directory to preserve the exact inputs across
 generator changes, OS upgrades and model updates.
+
+Use `--rotate-voices` to check whether a result depends on a particular
+voice. The seed and session select a different voice and matching Azure
+locale in a ten-session cycle. Each session uses all ten voices once
+across the full group. The script, injected mistakes and pace stay with
+the original profile. Use the same seed without the flag to compare the
+usual voices. Rotated summaries group results by both profile (`speakers`)
+and synthesizer (`voices`). Paired contrast runs already exercise every
+voice and must keep the same voice on both sides.
 
 Scripted replay assumes perfect transcription. Each intended token has
 confidence 1, including intentionally substituted words. Audio runs use

@@ -11,7 +11,7 @@ import { azureAssessor, requestBudget } from './azure';
 import { loadCorpus } from './corpus';
 import { practice, scriptedSpeech } from './pipeline';
 import { verifyRender } from './render';
-import { generateTake, speakers } from './speakers';
+import { generateRotatedTake, generateTake, speakers } from './speakers';
 
 // Apple reported "UMU" and a lower-confidence, timed "UM you" over the
 // same audio. The latter also recovers a passage word ("state you had").
@@ -74,6 +74,8 @@ try {
   assert.notEqual(cli('--sessions', '0').status, 0);
   assert.notEqual(cli('--azure', '--corpus', 'any.json').status, 0);
   assert.match(cli('--verify-render').stderr, /requires --audio/);
+  assert.match(cli('--rotate-voices').stderr, /requires --audio/);
+  assert.match(cli('--rotate-voices', '--audio', '--contrasts').stderr, /without --contrasts/);
   assert.match(cli('--corpus', 'any.json', '--verify-render').stderr, /only accepts --strict/);
 
   // Simulate a scoring regression against a previously saved answer key.
@@ -187,6 +189,20 @@ try {
   const destination = rerun.stdout.match(/output\/voice-eval\/reassessed-\w+/)![0];
   assert.equal(cli('--replay', destination).status, 0);
   assert.equal(readFileSync(file, 'utf8'), JSON.stringify(input));
+  const rotated = generateRotatedTake(speakers[5], 1337, 1);
+  writeFileSync(file, JSON.stringify({ ...input, take: rotated }));
+  assert.match(retry().stderr, /Stopped at --max-requests/, 'voice change uses its own locale');
+  for (const chunk of practice(rotated, recognition, wav).chunks) {
+    await previous(sliceWav(wav, chunk.startMs, chunk.endMs), chunk.referenceText, rotated.locale);
+  }
+  const rotatedRun = retry();
+  assert.equal(rotatedRun.status, 0, rotatedRun.stderr);
+  const rotatedPath = rotatedRun.stdout.match(/output\/voice-eval\/reassessed-\w+/)![0];
+  const rotatedReport = JSON.parse(readFileSync(join(dir, rotatedPath, 'summary.json'), 'utf8'));
+  assert.deepEqual(rotatedReport.voices, [{ voice: rotated.voice, ...rotatedReport.totals }]);
+  assert.equal(rotatedReport.speakers[0].speaker, take.speaker, 'habit stays with the original profile');
+  writeFileSync(file, JSON.stringify({ ...input, take: { ...rotated, voice: take.voice } }));
+  assert.match(retry().stderr, /requires saved synthetic audio/);
   writeFileSync(file, JSON.stringify({ ...input, take: { ...take, recording: true } }));
   assert.match(retry().stderr, /requires saved synthetic audio/);
   writeFileSync(file, JSON.stringify({ ...input, wavHash: 'changed' }));

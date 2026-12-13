@@ -8,6 +8,8 @@ import type { Take } from './speakers';
 
 export type Finding = {
   speaker: string;
+  /** Set on batches where the same reading profile uses multiple voices. */
+  voice?: string;
   session: number;
   contrastPair?: string;
   path: string;
@@ -175,5 +177,8 @@ export function summarize(rows: Finding[]) {
   const flagged = rows.filter(r => r.judgment.issues.length).map(r => ({
     speaker: r.speaker, session: r.session, issues: r.judgment.issues, replay: r.path,
   }));
-  return { totals: totals(rows), speakers, flagged };
+  const voices = [...new Set(rows.flatMap(r => r.voice ? [r.voice] : []))].map(voice => ({
+    voice, ...totals(rows.filter(r => r.voice === voice)),
+  }));
+  return { totals: totals(rows), speakers, flagged, ...(voices.length ? { voices } : {}) };
 }

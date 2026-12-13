@@ -25,6 +25,7 @@ export type Take = {
   session: number;
   voice: string;
   locale: string;
+  rotatedVoice?: true;
   passageId: string;
   reference: string;
   targetWpm: number;
@@ -138,6 +139,16 @@ export function generateTake(speaker: Speaker, seed: number, session: number): T
     speaker: id, seed, session, voice, locale, ...extract, wpm, omitted, tokens,
     ...(id === 'sophia' ? { noiseDb: int(-45, -28) } : {}),
   };
+}
+
+/** Separate the reading habit from the synthesizer. Each session uses
+ * each voice once, and every ten sessions cover all voice/profile pairs.
+ * Changing the voice must not change the passage, mistakes or pace. */
+export function generateRotatedTake(speaker: Speaker, seed: number, session: number): Take {
+  const take = generateTake(speaker, seed, session);
+  const index = speakers.findIndex(s => s.id === speaker.id);
+  const { voice, locale } = speakers[(index + seed + session - 1) % speakers.length];
+  return { ...take, voice, locale, rotatedVoice: true };
 }
 
 // Vary place, manner, voicing and vowel quality across all ten voices. Use
