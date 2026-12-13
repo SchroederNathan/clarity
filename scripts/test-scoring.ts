@@ -386,6 +386,30 @@ section('buildAzureResult: Azure timings override the live pace and pauses');
   assertEq(withoutSegments!.paceWpm, 42, 'live pace kept when Azure timings are unused');
   assertEq(withoutSegments!.pauseCount, 3, 'live pause count kept');
   assertEq(withoutSegments!.words[0].audioStartMs, undefined, 'no playback offsets');
+
+  // A lost row between timed words isn't a silence. Keep valid detail
+  // and per-word playback, but measure flow over the entire reading.
+  const measure = (words: ChunkAssessment['words'], useAudio = false) => buildAzureResult({
+    tokenized, timeline: aligner.timeline, statuses: aligner.refWordStatuses(),
+    insertions: [], paceWpm: 81, targetWpm: 120, durationMs: 13_000, fillerCount: 0,
+    audioUri: null, waveform: [], pauseCount: 0, longestPauseMs: 0,
+    audioPauses: useAudio ? { pauseCount: 1, longestPauseMs: 1510 } : undefined,
+    chunks, assessments: [{ ...assessment, words }],
+    segments: { durationsMs: [13_000], activeStartMs: [0] },
+  })!;
+  const missing = assessment.words.filter((_, i) => i !== 2);
+  const untimed = assessment.words.map((word, i) => i === 2 ? { ...word, durationMs: null } : word);
+  for (const words of [missing, untimed]) {
+    const result = measure(words);
+    assertEq(result.paceWpm, 81, 'missing speech times do not slow down the reading');
+    assertEq(result.pauseCount, 0, 'a gap in timing data does not create a pause');
+    assertEq(result.longestPauseMs, 0, 'a missing row does not lengthen a pause');
+    assertEq(result.words[3].audioStartMs, 3000, 'preserve the next playback interval');
+    assertEq(measure(words, true).longestPauseMs, 1510, 'prefer a measured audio gap even with partial data');
+  }
+  const skipped = assessment.words.map((word, i) => i === 2 ? { ...word, errorType: 'Omission' as const } : word);
+  assertEq(measure(skipped).paceWpm, 70, 'a graded omission needs no speech interval');
+  assertEq(measure(skipped).longestPauseMs, 2200, 'a real omission can leave a long pause');
 }
 
 // ---------------------------------------------------------------------------

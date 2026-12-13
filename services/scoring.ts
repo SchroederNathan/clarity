@@ -772,11 +772,15 @@ export function buildAzureResult(
     Math.min(azureCompleteness, (100 * attempted) / Math.max(1, totalRefWords)),
   );
 
-  // A single recognized word may span a real hesitation. Prefer reliable
-  // audio gaps, then Azure's word spans, then the live timing estimates.
-  const azurePace = paceWpmFromTimings(timings);
+  // A preview, failed clip or untimed word can leave holes in the middle
+  // of speech. Counting only the surviving spans understates pace and
+  // mistakes missing data for silence. A graded omission needs no time.
+  const completeTiming = timings.length === attempted &&
+    timings.every(t => t.endMs > t.startMs) &&
+    !tokenized.matchableIndices.some((d, i) => verdicts[d].basicOnly && params.statuses[i] !== 'unspoken');
+  const azurePace = completeTiming ? paceWpmFromTimings(timings) : 0;
   const paceWpm = azurePace > 0 ? azurePace : params.paceWpm;
-  const azurePauses = timings.length >= 2 ? pauseStatsFromTimings(timings) : null;
+  const azurePauses = completeTiming && timings.length >= 2 ? pauseStatsFromTimings(timings) : null;
   const pauses = params.audioPauses ?? azurePauses;
   const pauseCount = pauses?.pauseCount ?? params.pauseCount ?? null;
   const longestPauseMs = pauses?.longestPauseMs ?? params.longestPauseMs ?? null;
