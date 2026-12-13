@@ -69,12 +69,14 @@ export type SentenceChunk = {
  * @param segmentActiveStartMs Active-session ms at each segment's start, used
  *   to convert wall-clock commit times into within-segment offsets when the
  *   recognizer gave no timings.
+ * @param insertions Timed unmatched speech from the same alignment.
  */
 export function buildChunks(
   tokenized: TokenizedPassage,
   timeline: (WordCommit | null)[],
   segmentDurationsMs: number[],
   segmentActiveStartMs: number[],
+  insertions: readonly CommittedInsertion[] = [],
 ): SentenceChunk[] {
   const displayToMatchable = new Map<number, number>();
   tokenized.matchableIndices.forEach((displayIdx, matchableIdx) => {
@@ -95,11 +97,11 @@ export function buildChunks(
     segmentIndex: number;
     startMs: number;
     endMs: number;
-    hasCommits: boolean;
   };
 
   const sentences: SentenceInfo[] = [];
   let lastReadIndex = -1;
+  let lastMatched = -1;
   let carrySegment = 0;
   let carryEndMs = 0;
 
@@ -134,6 +136,7 @@ export function buildChunks(
       carrySegment = segmentIndex;
       carryEndMs = endMs;
       lastReadIndex = sentences.length;
+      lastMatched = lastCommit.matchableIndex;
     } else {
       startMs = carryEndMs;
       endMs = carryEndMs; // zero-length span; folded into a neighbor chunk
@@ -147,11 +150,27 @@ export function buildChunks(
       segmentIndex,
       startMs,
       endMs,
-      hasCommits: commits.length > 0,
     });
   });
 
   if (lastReadIndex < 0) return [];
+
+  // The recognizer may mishear the end of an attempted sentence. Its final
+  // unmatched words can run well past the padding on the last match. Keep
+  // that continuous speech for assessment without claiming any new matches
+  // or adding an unread sentence to the reference.
+  const lastRead = sentences[lastReadIndex];
+  if (lastMatched + 1 < lastRead.matchableEnd) {
+    let spokenUntil = lastRead.endMs;
+    for (const word of insertions) {
+      if (word.segmentIndex !== lastRead.segmentIndex || word.afterMatchableIndex !== lastMatched) continue;
+      const { startMsInSegment: start, endMsInSegment: end } = word;
+      if (start == null || end == null || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
+      if (start - spokenUntil >= PAUSE_MIN_MS) break;
+      spokenUntil = Math.max(spokenUntil, end);
+      if (!word.filler && !word.discourseMarker) lastRead.endMs = spokenUntil;
+    }
+  }
 
   const chunks: SentenceChunk[] = [];
   let current: SentenceInfo[] = [];

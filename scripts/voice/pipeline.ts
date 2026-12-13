@@ -44,7 +44,7 @@ export function practice(take: Take | Recording, speech: LiveRecognitionHypothes
     insertions: aligner.committedInsertions,
     audioUri: null, waveform: wav ? downsampleWaveform(wav) : [],
   };
-  const chunks = buildChunks(tokenized, aligner.timeline, [durationMs], [0]);
+  const chunks = buildChunks(tokenized, aligner.timeline, [durationMs], [0], base.insertions);
   const result = buildLiveFallbackResult(base);
   result.mode = take.passageId.startsWith('drill-') ? 'drill' : 'passage';
   return { base, chunks, result };

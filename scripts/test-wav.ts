@@ -270,6 +270,67 @@ section('scoring: unread trailing sentences excluded');
   assertEq(chunks[0].displayEnd, 6, 'unread trailing sentence excluded');
 }
 
+section('scoring: retain timed speech at the end of an uncertain sentence');
+{
+  const tokenized = tokenizePassage('We saw stars above us. Then we left.');
+  const a = new PassageAligner(tokenized);
+  a.beginSegment(0);
+  a.handleEvent({
+    transcript: 'we saw stars braid tune',
+    isFinal: true,
+    atActiveMs: 4200,
+    segments: [
+      { startTimeMillis: 0, endTimeMillis: 1700, segment: 'we saw stars' },
+      { startTimeMillis: 1700, endTimeMillis: 3900, segment: 'braid tune' },
+    ],
+  });
+  const chunks = buildChunks(tokenized, a.timeline, [4100], [0], a.committedInsertions);
+  assertEq(chunks.length, 1, 'one attempted sentence');
+  assertEq(chunks[0].endMs, 4100, 'timed replacements reach the recording end');
+  assertEq(chunks[0].referenceText, 'We saw stars above us.', 'no extra sentence inferred');
+  assertEq(a.matchedCount, 3, 'audio coverage gives no credit for uncertain words');
+
+  const stop = buildChunks(tokenized, a.timeline, [8000], [0])[0].endMs;
+  const tail = a.committedInsertions.at(-1)!;
+  for (const [reason, change] of [
+    ['filler', { filler: true }],
+    ['discourse marker', { discourseMarker: true }],
+    ['another segment', { segmentIndex: 1 }],
+    ['missing timing', { endMsInSegment: null }],
+    ['invalid timing', { endMsInSegment: NaN }],
+    ['separate speech after a pause', { startMsInSegment: 3500 }],
+    ['different anchor', { afterMatchableIndex: 0 }],
+  ] as const) {
+    const [chunk] = buildChunks(tokenized, a.timeline, [8000, 5000], [0, 8000], [{ ...tail, ...change }]);
+    assertEq(chunk.endMs, stop, reason + ' cannot extend an attempt');
+  }
+  const done = tokenizePassage('We saw stars. Above us.');
+  const [complete] = buildChunks(done, a.timeline, [8000], [0], a.committedInsertions);
+  assertEq(complete.endMs, stop, 'no extra audio after a completed sentence');
+  assertEq(complete.displayEnd, 3, 'no new reference without a match');
+}
+
+section('scoring: include uncertain final audio when deciding where to split');
+{
+  const tokenized = tokenizePassage('One two. Three four five.');
+  const a = new PassageAligner(tokenized);
+  a.beginSegment(0);
+  a.handleEvent({
+    transcript: 'one two three four whale',
+    isFinal: true,
+    atActiveMs: 29_000,
+    segments: [
+      { startTimeMillis: 0, endTimeMillis: 15_000, segment: 'one two' },
+      { startTimeMillis: 15_000, endTimeMillis: 27_000, segment: 'three four' },
+      { startTimeMillis: 27_000, endTimeMillis: 28_800, segment: 'whale' },
+    ],
+  });
+  const chunks = buildChunks(tokenized, a.timeline, [29_000], [0], a.committedInsertions);
+  assertEq(chunks.length, 2, 'extended sentence triggers a split before packing');
+  assertEq(chunks.at(-1)?.endMs, 29_000, 'no truncation at the first chunk limit');
+  assert(chunks.every(c => c.endMs - c.startMs <= MAX_CHUNK_MS), 'cap preserved');
+}
+
 section('scoring: azure aggregation + word mapping');
 {
   const tokenized = tokenizePassage('Alpha beta gamma. Delta epsilon zeta.');

@@ -582,7 +582,7 @@ export function usePracticeSession(passage: Passage): PracticeSession {
     const base = {
       tokenized,
       statuses,
-      insertions: aligner.committedInsertions,
+      insertions: [...aligner.committedInsertions],
       paceWpm,
       targetWpm: passage.targetWpm,
       fillerCount: aligner.fillerCount,
@@ -602,7 +602,7 @@ export function usePracticeSession(passage: Passage): PracticeSession {
     const assess: NonNullable<SessionResult['assess']> = async (context) => {
       if (!audioUri || !(new File(audioUri).exists)) throw new PremiumError('recording_unavailable', 'That recording is no longer available. Start another practice session.');
       let remainingPreviewMs = context.grantId ? PREVIEW_MS : Infinity;
-      const chunks = buildChunks(tokenized, assessmentTimeline, segmentDurations, activeStartMs)
+      const chunks = buildChunks(tokenized, assessmentTimeline, segmentDurations, activeStartMs, base.insertions)
         .flatMap(chunk => {
           const duration = Math.min(chunk.endMs - chunk.startMs, remainingPreviewMs);
           remainingPreviewMs -= duration;
