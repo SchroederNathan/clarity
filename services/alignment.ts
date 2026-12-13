@@ -2066,7 +2066,15 @@ export class PassageAligner {
   private alignFinal(tokens: TimedToken[], gapStart: number | null, requireEnd: boolean): PassageAligner {
     const stranded = this.matchedCount < this.totalMatchable &&
       this.committedInsertions.some(t => !t.filler && !t.substitution);
-    if (tokens.some(t => t.reranked)) return stranded ? this.recoverLiteralPhrases(tokens) : this;
+    const reranked = tokens.some(t => t.reranked);
+    // The reader can resume after a skip even if an earlier phrase
+    // used an alternative. Keep that prefix intact and require two
+    // first-choice words before the gap and the whole literal ending.
+    if (reranked && (!stranded || gapStart == null || !this.finalNative || this.finalHesitations.size ||
+        tokens.slice(gapStart - 2).some(t => t.reranked) ||
+        tokens.slice(gapStart - 2, gapStart).some(t =>
+          t.confidence == null || !(t.confidence >= 0.75 && t.confidence <= 1)) ||
+        !this.clearEnding(tokens, gapStart))) return stranded ? this.recoverLiteralPhrases(tokens) : this;
     const contrasts = tokens.length === this.totalMatchable ? this.splitContrasts(tokens) : null;
     const extra = tokens.length > this.totalMatchable && this.hasSplitExtra(tokens);
     const hesitations = Array.from(this.finalHesitations.values())
@@ -2091,7 +2099,15 @@ export class PassageAligner {
         tokens.every((t, i) => {
           const hit = joined.timeline[i < gapStart ? i : i + this.totalMatchable - tokens.length];
           return hit?.matchKind === 'exact' && hit.startMsInSegment === t.startMs && hit.endMsInSegment === t.endMs;
-        })) return joined;
+        })) {
+      if (!reranked) return joined;
+      const prefix = this.timeline.slice(0, gapStart);
+      if (prefix.every((t, i) => t && sameMatch(t, joined.timeline[i]))) {
+        joined.timeline.splice(0, gapStart, ...prefix);
+        return joined;
+      }
+    }
+    if (reranked) return this.recoverLiteralPhrases(tokens);
     if (requireEnd) return this;
     if ((stranded || boundaryHesitation) && this.recoversPhrase(joined, boundaryHesitation)) return joined;
     if (stranded && !extra && !contrasts?.size) {

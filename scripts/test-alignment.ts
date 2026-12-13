@@ -571,6 +571,44 @@ section('short words before a distinctive phrase after a skip');
     'an uncertain start, interrupted phrase or ambiguous gap cannot place the attempt');
 }
 
+section('an earlier alternative stays separate from a skipped phrase');
+{
+  function read({ choice = 0, weak = '', pause = false, timed = true, gap = 'before the start of the race' } = {}) {
+    const a = new PassageAligner(tokenizePassage(
+      'Ava told her friends ' + gap + ' how we found the route through the woods.',
+    ));
+    let time = 0;
+    for (const [i, text] of ['ava', 'told her friends', 'how we found', 'the route', 'through the woods'].entries()) {
+      if (pause && i === 2) time += 1600;
+      const segments = text.split(' ').map(segment => ({
+        segment, startTimeMillis: time, endTimeMillis: time += 300, confidence: segment === weak ? 0.45 : 0.95,
+      }));
+      const top = segments.map((t, j) => j ? t : { ...t, segment: i === 0 ? 'eva' : 'go' });
+      a.handleEvent({ ...ev(text, true, time, segments), ...(choice === i ? { nativeTop: {
+        transcript: top.map(t => t.segment).join(' '), segments: timed ? top : undefined,
+      } } : {}) });
+    }
+    return a;
+  }
+  const a = read();
+  const live = a.timeline.slice();
+  const scored = a.forScoring();
+  assertEq(scored.timeline.map(t => t?.startMsInSegment ?? null),
+    [0, 300, 600, 900, ...Array(6).fill(null), 1200, 1500, 1800, 2100, 2400, 2700, 3000, 3300],
+    'both instances of “the” belong to the literal ending, outside the skipped phrase');
+  assert(live.slice(0, 4).every((t, i) => t === scored.timeline[i]), 'preserve each earlier selection and its timing');
+  assert(scored.timeline[0]?.alternativeOnly === true && scored.timeline[0].firstChoiceNorm === 'eva',
+    'keep Eva as the original first choice');
+  assertEq(scored.committedInsertions.length, 0, 'the recovered ending leaves no extra words');
+  assertEq(a.timeline, live, 'the live cursor stays unchanged');
+  for (const b of [
+    ...[1, 2, 3].map(choice => read({ choice })),
+    ...['her', 'friends', 'how', 'woods'].map(weak => read({ weak })),
+    read({ pause: true }), read({ timed: false }), read({ gap: 'before the start of the friends' }),
+  ]) assertEq(b.forScoring().timeline, b.timeline,
+    'require a timed original, two strong first choices before the gap and a clear uninterrupted ending');
+}
+
 section('a spoken hesitation stays between two phrases after a skip');
 {
   function read({ hesitation = 'um', weak = '', pause = false, rerank = false } = {}) {
