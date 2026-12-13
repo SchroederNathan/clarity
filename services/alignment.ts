@@ -247,7 +247,7 @@ type AlignmentResult = {
 };
 
 type DpStep =
-  | { kind: 'match'; matchKind: MatchKind; pair?: 'spoken' | 'written' | 'across-skip' }
+  | { kind: 'match'; matchKind: MatchKind; pair?: 'spoken' | 'written' | 'across-skip'; width?: number }
   | { kind: 'substitute' }
   | { kind: 'insert' }
   | { kind: 'insert-pair' }
@@ -355,6 +355,36 @@ function contractedForm(first: Token, next: Token): string | null {
     case 'has': return first.norm + "'s";
     default: return null;
   }
+}
+
+// Keep the case signal on the compact side. An ordinary word such as
+// “led” is not evidence that the reader spelled three separate letters.
+function compactInitials(raw: string): string {
+  const letters = raw.replace(/[.,;:!?]+$/, '').replace(/\./g, '');
+  return /^[A-Z]{3,8}$/.test(letters) ? letters.toLowerCase() : '';
+}
+
+function writtenInitials(words: string[], at: number): string {
+  let letters = '';
+  for (let i = at; i < Math.min(at + 8, words.length); i++) {
+    const raw = words[i];
+    if (!/^(?:[A-Z]|[A-Za-z]\.)[,;:!?]?$/.test(raw)) break;
+    letters += raw[0].toLowerCase();
+    if (/[,;:!?]$/.test(raw)) break;
+  }
+  return letters;
+}
+
+function spokenInitials(tokens: Token[], at: number): string {
+  let letters = '';
+  for (let i = at; i < Math.min(at + 8, tokens.length); i++) {
+    const { norm, startMs } = tokens[i];
+    if (!/^[a-z]$/.test(norm)) break;
+    const previous = tokens[i - 1]?.endMs;
+    if (i > at && startMs != null && previous != null && startMs - previous >= PAUSE_MIN_MS) break;
+    letters += norm;
+  }
+  return letters;
 }
 
 function nonExactCost(
@@ -477,6 +507,8 @@ export class PassageAligner {
   private readonly refNorms: string[];
   private readonly refForms: string[];
   private readonly refDisplay: number[];
+  private readonly compact: string[];
+  private readonly spelled: string[];
   private readonly displayWordCount: number;
 
   /** Committed status per matchable index. */
@@ -503,6 +535,8 @@ export class PassageAligner {
     this.refNorms = tokenized.matchableIndices.map((d) => tokenized.norms[d]);
     this.refForms = tokenized.matchableIndices.map((d) => spokenForm(tokenized.words[d], tokenized.norms[d]));
     this.refDisplay = tokenized.matchableIndices.slice();
+    this.compact = this.refDisplay.map(d => compactInitials(tokenized.words[d]));
+    this.spelled = this.refDisplay.map(d => tokenized.norms[d].length === 1 ? writtenInitials(tokenized.words, d) : '');
     this.displayWordCount = tokenized.words.length;
     this.committed = new Array(this.refNorms.length).fill('unspoken');
     this.timeline = new Array(this.refNorms.length).fill(null);
@@ -634,6 +668,8 @@ export class PassageAligner {
         next.startMs - first.endMs < PAUSE_MIN_MS);
       const contraction = adjacent ? contractedForm(first, next) : null;
       const joined = adjacent ? spoken[i] + spoken[i + 1] : null;
+      const acronym = first ? compactInitials(first.raw) : '';
+      const letters = first?.norm.length === 1 ? spokenInitials(pendingTokens, i) : '';
       const credit = recoveryCredit(i);
       for (let j = 0; j < columns; j++) {
         const cell = dp[i][j];
@@ -654,6 +690,17 @@ export class PassageAligner {
           }
           if (spoken[i] === joinedWritten[j]) {
             update(i + 1, j + 2, cell.cost - credit, i, j, { kind: 'match', matchKind: 'exact', pair: 'written' });
+          }
+          // Initialisms can arrive as one token on either side of the
+          // alignment. Require every letter in order, without fuzzy joins.
+          if (acronym && j + acronym.length <= written.length && this.spelled[this.anchorRef + j].startsWith(acronym)) {
+            update(i + 1, j + acronym.length, cell.cost - credit, i, j,
+              { kind: 'match', matchKind: 'exact', pair: 'written', width: acronym.length });
+          }
+          const compact = this.compact[this.anchorRef + j];
+          if (compact && letters.startsWith(compact)) {
+            update(i + compact.length, j + 1, cell.cost - credit, i, j,
+              { kind: 'match', matchKind: 'exact', pair: 'spoken', width: compact.length });
           }
           // A real skip can bring two words together as a compound,
           // e.g. "sun and light" heard as "sunlight". Require both exact
@@ -768,8 +815,10 @@ export class PassageAligner {
         case 'match': {
           cost += recoveryCredit(entry.tokenIndex);
           const first = pendingTokens[entry.tokenIndex];
+          const width = entry.step.width ?? 2;
           const token = entry.step.pair === 'spoken'
-            ? { ...first, endMs: pendingTokens[entry.tokenIndex + 1].endMs }
+            ? { ...first, endMs: pendingTokens[entry.tokenIndex + width - 1].endMs,
+                confidence: width > 2 ? undefined : first.confidence }
             : first;
           const matchKind = entry.step.matchKind;
           // A recognizer can attach a hesitation to the following word
@@ -791,16 +840,19 @@ export class PassageAligner {
             }
           }
           if (entry.step.pair === 'written' || entry.step.pair === 'across-skip') {
-            // One timed span, two passage positions ("10,000" / "ten thousand").
-            // Interpolate as we do for multiword native recognition segments.
+            // Interpolate the one span over the letters or words actually
+            // heard. An intervening skipped word gets no share of the time.
             const gap = entry.step.pair === 'across-skip';
             if (gap) skippedRefs.push(absoluteRef + 1);
-            lastMatch = absoluteRef + (gap ? 2 : 1);
-            const middle = token.startMs != null && token.endMs != null
-              ? (token.startMs + token.endMs) / 2 : null;
-            matches.push({ token: { ...token, endMs: middle }, refIdx: absoluteRef, kind: matchKind });
-            matches.push({ token: { ...token, startMs: middle }, refIdx: lastMatch, kind: matchKind });
-            exactMatchCount++;
+            lastMatch = absoluteRef + width - 1 + Number(gap);
+            const time = (k: number) => token.startMs != null && token.endMs != null
+              ? token.startMs + (token.endMs - token.startMs) * k / width : null;
+            for (let k = 0; k < width; k++) {
+              const part = { ...token, startMs: time(k), endMs: time(k + 1) };
+              if (width > 2) part.confidence = undefined;
+              matches.push({ token: part, refIdx: gap && k === 1 ? lastMatch : absoluteRef + k, kind: matchKind });
+            }
+            exactMatchCount += width - 1;
           } else {
             matches.push({ token, refIdx: absoluteRef, kind: matchKind });
             lastMatch = absoluteRef;

@@ -380,6 +380,54 @@ section('expanded pronoun contractions in speech recognition');
   assertEq(b.refWordStatuses()[0], 'skipped', 'a different auxiliary cannot satisfy the contraction');
 }
 
+section('joined and separated initials');
+{
+  const a = new PassageAligner(tokenizePassage('Check the L. C. D. screen.'));
+  const intervals = [
+    { segment: 'Check the', startTimeMillis: 0, endTimeMillis: 500 },
+    { segment: 'LCD', startTimeMillis: 500, endTimeMillis: 1400, confidence: 0.96 },
+    { segment: 'screen.', startTimeMillis: 1400, endTimeMillis: 1900 },
+  ];
+  a.handleEvent(ev('Check the LCD screen.', true, 1900, intervals));
+  assertEq(a.matchedCount, 6, 'each letter receives credit');
+  assertEq(a.timeline.slice(2, 5).map(t => [t?.startMsInSegment, t?.endMsInSegment]),
+    [[500, 800], [800, 1100], [1100, 1400]], 'one span split across the initials');
+  assert(a.timeline.slice(2, 5).every(t => t?.confidence == null), 'one confidence cannot rate individual letters');
+  assertEq(a.committedInsertions, [], 'the abbreviation is part of the passage');
+
+  const joined = new PassageAligner(tokenizePassage('Use X M L, then pause.'));
+  joined.handleEvent(ev('use XML then pause', true, 1800));
+  assertEq(joined.matchedCount, 6, 'punctuation can follow the last letter');
+  assertEq(joined.timeline[2]?.endMsInSegment, null, 'no timings invented for untimed recognition');
+
+  const b = new PassageAligner(tokenizePassage('Use HTML today.'));
+  b.handleEvent(ev('use h t m l today', true, 1800, [
+    { segment: 'use h t m l today', startTimeMillis: 0, endTimeMillis: 1800 },
+  ]));
+  assertEq(b.matchedCount, 3, 'spelled letters can cover one written initialism');
+  assertEq([b.timeline[1]?.startMsInSegment, b.timeline[1]?.endMsInSegment], [300, 1500],
+    'the full letter sequence shares one passage position');
+  for (const [passage, transcript] of [
+    ['Try L. E. D. today', 'try led today'],
+    ['Try L. C. D. today', 'try LXD today'],
+    ['Try L. C. D. today', 'try LD today'],
+    ['Try L. — C. D. today', 'try LCD today'],
+    ['Try L, C D today', 'try LCD today'],
+    ['Use HTML today', 'use h t l today'],
+    ['Use HTML today', 'use h m t l today'],
+  ]) {
+    const attempt = new PassageAligner(tokenizePassage(passage));
+    attempt.handleEvent(ev(transcript, true, 2000));
+    assert(attempt.matchedCount < attempt.totalMatchable, 'do not infer a spelling from ' + transcript);
+  }
+  const paused = new PassageAligner(tokenizePassage('Use HTML today.'));
+  paused.handleEvent(ev('use h t m l today', true, 3500, [
+    { segment: 'use h t', startTimeMillis: 0, endTimeMillis: 900 },
+    { segment: 'm l today', startTimeMillis: 2500, endTimeMillis: 3500 },
+  ]));
+  assertEq(paused.refWordStatuses()[1], 'skipped', 'a long pause breaks the spelling');
+}
+
 section('recognizer formatting preserves passage positions and timing');
 {
   const a = new PassageAligner(tokenizePassage('Ten thousand high-speed trains.'));
