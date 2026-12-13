@@ -24,6 +24,7 @@ Run from the repository root after `bun install --frozen-lockfile`.
 | `bun run eval:voice --replay <audio run or take> --phrases` | Compare basic results from each saved Apple callback with the complete transcript. |
 | `bun run eval:voice:human` | Fetch and verify ten LibriSpeech controls on first use, then run Apple recognition locally. |
 | `bun scripts/voice/probe-omissions.ts <human run directory> [--seed N]` | Test skipped words locally using the saved human hypotheses. |
+| `bun scripts/voice/probe-gaps.ts <human run or take> [--seed N]` | Add a short phrase to the reference and check whether basic feedback resumes at the right word. |
 | `bun scripts/voice/probe-substitutions.ts <human run or take> [--seed N]` | Change one reference word per eligible human control and compare basic judgments on the same audio. |
 | `bun scripts/voice/probe-stream.ts <scripted run or take> [--seed N]` | Split a saved script into timed recognition updates and check the final feedback offline. |
 | `bun scripts/voice/probe-pace.ts <audio run or take> [--seed N]` | Add randomized quiet time to a saved reading and check basic pace and pauses offline. |
@@ -334,9 +335,21 @@ passes and the edited target is flagged. It reports the four paired
 outcomes, new flags elsewhere and the number of ineligible recordings.
 `whole` uses the complete transcript and `streamed` uses saved Apple
 phrases when available. Either a failed pair or a new false flag exits
-with status 1. Both human probes reject duplicate WAVs within a batch.
-Recognition and its original vocabulary hints stay fixed. This tests
-reference matching. The recordings provide no expert pronunciation labels.
+with status 1.
+
+The gap probe adds three to eight words to the expected passage once
+per eligible recording. Its seed and WAV hash select a phrase and an
+interior position away from identical neighbours. A complete trial flags
+every word of the unspoken phrase without adding flags elsewhere.
+`omitted` and `missed` use the edited display positions. `before` and
+`after` list new flags on either side of the gap in the original display
+positions. `cleared` lists original flags that disappeared. All positions
+start at zero and include punctuation-only tokens. An incomplete trial
+in either whole or streamed scoring exits with status 1.
+
+All three human reference probes reject duplicate WAVs within a batch.
+Recognition and its original vocabulary hints stay fixed. These trials
+measure reference matching. The recordings provide no expert pronunciation labels.
 
 The pace probe adds 0.5 to 3 seconds of silence or low background noise
 before a reading, after it or both. The original samples, selected words
@@ -373,7 +386,7 @@ of the reference. Only evaluation uses the label, including the transcript
 used for word error rate. List labeled “um” and “uh” events in spoken
 order. Count words from zero, skipping punctuation-only tokens. Use -1
 for a hesitation before the first word. Omit `fillers` for verbatim controls.
-Only those controls can be used with the omission probe.
+Only those controls can be used with the human reference probes.
 
 The target defaults to 150. Human recordings stay local and cannot
 be combined with `--azure`. The runner copies audio

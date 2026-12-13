@@ -307,6 +307,9 @@ try {
   const swaps = (path = controls, seed = '42') => spawnSync(process.execPath,
     [resolve('scripts/voice/probe-substitutions.ts'), path, '--seed=' + seed],
     { cwd: dir, encoding: 'utf8', timeout: 10_000 });
+  const gaps = (path = controls, seed = '42') => spawnSync(process.execPath,
+    [resolve('scripts/voice/probe-gaps.ts'), path, '--seed=' + seed],
+    { cwd: dir, encoding: 'utf8', timeout: 10_000 });
   const paceProbe = (path = controls, seed = '42') => spawnSync(process.execPath,
     [resolve('scripts/voice/probe-pace.ts'), path, '--seed=' + seed],
     { cwd: dir, encoding: 'utf8', timeout: 10_000 });
@@ -326,6 +329,7 @@ try {
   assert.match(cli('--reassess', reader, '--azure', '--max-requests', '0').stderr, /requires saved synthetic audio/);
   assert.match(probe().stderr, /Expected clean human controls/);
   assert.match(swaps().stderr, /Expected clean human controls/);
+  assert.match(gaps().stderr, /Expected clean human controls/);
   const firstPart = timed('we', 0, 300);
   const secondPart = timed('agree now', 450, 1150);
   const captured = {
@@ -386,6 +390,41 @@ try {
   contrast('think', 'a horse again');
   assert.equal(JSON.parse(swaps().stdout).whole.both, 1, 'a flag on both readings earns no credit');
   assert.match(swaps(controls, '-1').stderr, /Usage/);
+  const gapFixture = (transcript: string, phrases = true, reference = 'Red — fox jumps very high.') => {
+    const speech = timed(transcript, 0, 1200);
+    writeFileSync(join(reader, 'case.json'), JSON.stringify({
+      take: { ...labeled.take, reference, fillers: [] }, recognition: speech, wavHash: input.wavHash,
+      ...(phrases ? { recognizer: { phrases: [[speech]] } } : {}),
+    }));
+  };
+  gapFixture('red fox jumps very high');
+  const gapInput = readFileSync(join(reader, 'case.json'), 'utf8');
+  const gapRun = gaps();
+  const gapResult = JSON.parse(gapRun.stdout);
+  const gap = gapResult.trials[0];
+  assert.deepEqual(gapResult.whole, gapResult.streamed);
+  assert.equal(gap.omitted[0], 3, 'locate the gap in display words including punctuation');
+  assert.equal(gap.omitted.length, gap.phrase.split(' ').length);
+  assert.equal(gapResult.whole.detected, gap.omitted.length);
+  assert.equal(gapResult.whole.complete, 1, 'flag only the unspoken phrase');
+  assert.equal(gapRun.status, 0);
+  assert.equal(gaps(reader).stdout, gapRun.stdout);
+  assert.equal(readFileSync(join(reader, 'case.json'), 'utf8'), gapInput);
+  gapFixture('red fox ' + gap.phrase + ' jumps very high', false);
+  const spokenGap = gaps();
+  assert.equal(spokenGap.status, 1);
+  assert.deepEqual(JSON.parse(spokenGap.stdout).trials[0].whole.missed, gap.omitted,
+    'score the same gap even when recognition says the missing words');
+  assert.equal(JSON.parse(spokenGap.stdout).streamed, null);
+  gapFixture('red fox jumps');
+  const lostEnding = JSON.parse(gaps().stdout);
+  assert.equal(lostEnding.whole.baselineFlags, 2);
+  assert.deepEqual(lostEnding.trials[0].whole.after, [3],
+    'only the newly lost word counts, at its original display position');
+  assert.equal(lostEnding.whole.trialsWithNewAfter, 1);
+  gapFixture('red fox jumps very high', true, 'Red fox.\n\nJumps very high.');
+  assert.match(gaps().stderr, /No eligible/, 'do not split paragraph or sentence boundaries');
+  assert.match(gaps(controls, '-1').stderr, /Usage/);
   fixture('red fox');
   assert.match(swaps().stderr, /No eligible/);
   assert.deepEqual(JSON.parse(probe().stdout), {
@@ -405,6 +444,7 @@ try {
   writeFileSync(join(reader, 'recording.wav'), wav.slice(0, -2));
   assert.match(probe().stderr, /Changed recording/);
   assert.match(swaps().stderr, /Changed recording/);
+  assert.match(gaps().stderr, /Changed recording/);
   assert.match(paceProbe().stderr, /Changed recording/);
   assert.match(cli('--replay', controls, '--phrases').stderr, /Changed recording/);
   writeFileSync(join(reader, 'case.json'), JSON.stringify(input));
