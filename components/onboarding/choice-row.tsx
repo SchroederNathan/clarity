@@ -1,6 +1,6 @@
 import CheckmarkCircle02Icon from '@hugeicons-pro/core-solid-rounded/CheckmarkCircle02Icon';
 import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react-native';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { ThemedText } from '@/components/ui';
 import { onboarding, radius, spacing } from '@/constants/theme';
@@ -20,9 +20,11 @@ export type ChoiceRowProps = {
  */
 export function ChoiceRow({ title, caption, selected, icon }: ChoiceRowProps) {
   const { colors } = useTheme();
+  const { fontScale } = useWindowDimensions();
+  const largeText = fontScale >= onboarding.accessibilityFontScale;
   return (
-    <View style={styles.row}>
-      {icon ? (
+    <View style={[styles.row, largeText && styles.wideLabel]}>
+      {icon && !largeText ? (
         <View
           style={[
             styles.iconBed,
@@ -32,7 +34,7 @@ export function ChoiceRow({ title, caption, selected, icon }: ChoiceRowProps) {
         </View>
       ) : null}
       <View style={styles.text}>
-        <ThemedText variant="headline" tone={selected ? 'accent' : 'primary'}>
+        <ThemedText variant={largeText ? 'subhead' : 'headline'} tone={selected ? 'accent' : 'primary'}>
           {title}
         </ThemedText>
         {caption ? (
@@ -58,6 +60,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.xl,
     paddingVertical: spacing.md,
     minHeight: onboarding.rowMinHeight,
+  },
+  wideLabel: {
+    paddingHorizontal: spacing.sm,
+    gap: spacing.xs,
   },
   iconBed: {
     width: onboarding.iconBed,

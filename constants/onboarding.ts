@@ -1,6 +1,9 @@
+import { textScale } from './typography';
+
 /** Layout and control dimensions shared by the onboarding screens. */
 export const onboarding = {
   contentWidth: 560,
+  accessibilityFontScale: textScale.accessibility,
   backSize: 44,
   iconSize: 22,
   iconStroke: 1.5,
@@ -18,7 +21,7 @@ export const onboarding = {
     markSize: 104,
     compactMarkSize: 88,
     markOverlap: 48,
-    displayFontScale: 1.3,
+    displayFontScale: textScale.fixedLabel,
     compactWidth: 405,
     compactHeight: 740,
     collage: {

@@ -111,7 +111,7 @@ export default function SignInScreen() {
   useMarkInteractive();
   const { colors } = useTheme();
   const insets = useScreenInsets();
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, fontScale } = useWindowDimensions();
   const sideSlack = Math.max(0, (windowWidth - onboarding.welcome.contentWidth) / 2);
   const safeLeft = Math.max(0, insets.left - sideSlack);
   const safeRight = Math.max(0, insets.right - sideSlack);
@@ -229,7 +229,10 @@ export default function SignInScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <StatusBar hidden />
+      {/* Re-measure the native text after a live size change. Sign-in state
+          belongs to this screen and survives the scroll view remount. */}
       <ScrollView
+        key={fontScale}
         style={{ flex: 1 }}
         showsVerticalScrollIndicator={false}
         alwaysBounceVertical={false}
@@ -262,6 +265,7 @@ export default function SignInScreen() {
           ) : null}
           {Platform.OS === 'ios' ? (
             <PrimaryButton
+              multiline={fontScale >= onboarding.accessibilityFontScale}
               title="Continue with Apple"
               icon={AppleIcon}
               disabled={busy}
@@ -269,6 +273,7 @@ export default function SignInScreen() {
             />
           ) : null}
           <PrimaryButton
+            multiline={fontScale >= onboarding.accessibilityFontScale}
             title="Continue with Google"
             iconImage={require('@/assets/brand/google-g.png')}
             variant="secondary"

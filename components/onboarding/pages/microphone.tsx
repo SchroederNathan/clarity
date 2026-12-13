@@ -6,7 +6,7 @@ import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react-native';
 import * as Haptics from 'expo-haptics';
 import { ExpoSpeechRecognitionModule } from 'expo-speech-recognition';
 import { useEffect, useRef, useState } from 'react';
-import { AppState, Linking, Pressable, StyleSheet, View } from 'react-native';
+import { AppState, Linking, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { OnboardingScreen } from '@/components/onboarding';
 import { ThemedText } from '@/components/ui';
@@ -51,7 +51,6 @@ const ROWS: { icon: IconSvgElement; text: string }[] = [
  * handles a refusal at first practice.
  */
 export default function MicrophoneStep({ active }: { active: boolean }) {
-  const { colors } = useTheme();
   const [, setCompletedAt] = useSetting('onboardingCompletedAt');
   const [requesting, setRequesting] = useState(false);
   const requestInFlight = useRef(false);
@@ -163,22 +162,16 @@ export default function MicrophoneStep({ active }: { active: boolean }) {
       footer={footer}>
       <View style={styles.rows}>
         {ROWS.map((row) => (
-          <View key={row.text} style={styles.row}>
-            <HugeiconsIcon icon={row.icon} size={onboarding.iconSize} color={colors.secondary} />
-            <ThemedText variant="subheadProse" tone="secondary" style={styles.rowText}>
-              {row.text}
-            </ThemedText>
-          </View>
+          <PermissionRow key={row.text} {...row} />
         ))}
         {ready ? (
-          <View style={styles.row}>
-            <HugeiconsIcon icon={Tick02Icon} size={onboarding.iconSize} color={colors.accent} />
-            <ThemedText variant="bodyProse" style={styles.rowText}>
-              {state === 'simulated'
-                ? 'Scripted speech is ready for simulator testing.'
-                : 'Microphone and speech recognition are on.'}
-            </ThemedText>
-          </View>
+          <PermissionRow
+            icon={Tick02Icon}
+            confirmed
+            text={state === 'simulated'
+              ? 'Scripted speech is ready for simulator testing.'
+              : 'Microphone and speech recognition are on.'}
+          />
         ) : null}
       </View>
     </OnboardingScreen>
@@ -246,11 +239,32 @@ function classify(response: {
   return response.canAskAgain ? 'undetermined' : 'blocked';
 }
 
+function PermissionRow({ icon, text, confirmed }: {
+  icon: IconSvgElement;
+  text: string;
+  confirmed?: boolean;
+}) {
+  const { colors } = useTheme();
+  const { fontScale } = useWindowDimensions();
+  const largeText = fontScale >= onboarding.accessibilityFontScale;
+  return (
+    <View style={[styles.row, !largeText && styles.withIcon]}>
+      {!largeText ? (
+        <HugeiconsIcon icon={icon} size={onboarding.iconSize} color={confirmed ? colors.accent : colors.secondary} />
+      ) : null}
+      <ThemedText
+        variant={confirmed && !largeText ? 'bodyProse' : 'subheadProse'}
+        tone={confirmed ? 'primary' : 'secondary'}
+        style={styles.rowText}>
+        {text}
+      </ThemedText>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  rows: {
-    gap: spacing.lg,
-    paddingHorizontal: spacing.sm,
-  },
+  rows: { gap: spacing.lg },
+  withIcon: { paddingHorizontal: spacing.sm },
   row: {
     flexDirection: 'row',
     alignItems: 'center',

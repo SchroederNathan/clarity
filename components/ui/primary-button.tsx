@@ -20,6 +20,8 @@ export type PrimaryButtonProps = {
   iconImage?: ImageSourcePropType;
   variant?: 'primary' | 'secondary';
   size?: keyof typeof HEIGHTS;
+  /** Give wrapped accessibility labels the full width, including the corners. */
+  multiline?: boolean;
   disabled?: boolean;
   /** Fires a medium impact on press. On by default: every existing caller wants
    * it, because this button always starts or commits something. */
@@ -46,6 +48,7 @@ export function PrimaryButton({
   iconImage,
   variant = 'primary',
   size = 'lg',
+  multiline = false,
   disabled = false,
   haptic = true,
   style,
@@ -59,7 +62,7 @@ export function PrimaryButton({
     onPress();
   };
 
-  const shape = [styles.button, { minHeight: HEIGHTS[size] }];
+  const shape = [styles.button, multiline && styles.multiline, { minHeight: HEIGHTS[size] }];
   const body = (
     <>
       {iconImage != null ? (
@@ -67,7 +70,7 @@ export function PrimaryButton({
       ) : icon != null && (
         <HugeiconsIcon icon={icon} size={buttons.iconSize[size]} color={secondary ? colors.foreground : colors.inverseLabel} />
       )}
-      <ThemedText variant="headline" tone={secondary ? 'primary' : 'inverse'} style={styles.label}>
+      <ThemedText variant={multiline ? 'subhead' : 'headline'} tone={secondary ? 'primary' : 'inverse'} style={styles.label}>
         {title}
       </ThemedText>
     </>
@@ -117,6 +120,11 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     paddingHorizontal: spacing.xl,
     paddingVertical: spacing.lg,
+  },
+  multiline: {
+    borderRadius: radius.lg,
+    borderCurve: 'continuous',
+    paddingHorizontal: spacing.md,
   },
   label: {
     flexShrink: 1,
