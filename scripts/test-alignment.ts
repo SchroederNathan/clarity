@@ -349,6 +349,34 @@ section('a timed filler at a final phrase boundary');
 }
 
 // ---------------------------------------------------------------------------
+section('repeated words at a timed phrase boundary');
+{
+  function read(rest: string) {
+    const a = new PassageAligner(tokenizePassage('We gazed and gazed together.'));
+    let tick = 0;
+    for (const text of ['we gazed gazed', rest]) {
+      const segments = text.split(' ').map(segment => ({
+        segment, startTimeMillis: 250 * tick, endTimeMillis: 250 * ++tick,
+      }));
+      a.handleEvent(ev(text, true, tick * 250, segments));
+    }
+    return a;
+  }
+  const live = read('and gazed together');
+  const complete = live.forScoring();
+  assertEq(complete.matchedCount, 5, 'a repeated gazed does not skip the connector that followed');
+  assertEq(complete.timeline[2]?.startMsInSegment, 750, 'use the actual connector time');
+  assertEq(complete.committedInsertions.map(i => i.norm), ['gazed'], 'keep the extra word');
+  assertEq(complete.fillerCount, 0, 'a repeat is not a filler');
+  const skip = read('together');
+  assertEq(skip.forScoring().refWordStatuses()[2], 'skipped', 'the missing connector stays skipped');
+  for (const rest of ['we gazed together', 'and grazed together', 'another and gazed together']) {
+    const different = read(rest);
+    assert(different.forScoring() === different, 'an unrelated insertion or fuzzy word blocks reassignment');
+  }
+}
+
+// ---------------------------------------------------------------------------
 section('a hesitation fused to the next word');
 {
   const a = new PassageAligner(tokenizePassage('An important decision'));

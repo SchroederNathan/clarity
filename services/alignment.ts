@@ -578,7 +578,7 @@ export class PassageAligner {
   // Keep the original, timed first choices for one bounded pass at Stop.
   // A recognizer may finalize "you know" before the words that disambiguate it.
   private finalTokens: (Token & { startMs: number; endMs: number })[] | null = [];
-  private splitFiller = false;
+  private ambiguousBoundary = false;
 
   fillerCount = 0;
   /** Ambiguous markers in committed insertions. Not part of any score. */
@@ -1220,11 +1220,12 @@ export class PassageAligner {
       }
       saved.push({ ...token, startMs, endMs });
     }
-    // The two-word phrase crosses a boundary, ends there or has only
-    // one word of right context before the recognizer commits it.
+    // A pair crosses a boundary, ends there or has only one word of right
+    // context. A repeat can look like a jump ahead ("gazed ... and gazed").
     if (saved.length > boundary && [boundary - 1, boundary - 2, boundary - 3].some(i =>
-      i >= 0 && fillerPair(saved[i], saved[i + 1]))) {
-      this.splitFiller = true;
+      i >= 0 && (fillerPair(saved[i], saved[i + 1]) ||
+        (saved[i].norm === saved[i + 1].norm && saved[i + 1].startMs - saved[i].endMs < PAUSE_MIN_MS)))) {
+      this.ambiguousBoundary = true;
     }
   }
 
@@ -1232,7 +1233,7 @@ export class PassageAligner {
    * must never rewind the live cursor or change confirmed omissions. */
   forScoring(): PassageAligner {
     const tokens = this.finalTokens;
-    if (!tokens || this.interim || !this.splitFiller || tokens.length < this.totalMatchable + 2) return this;
+    if (!tokens || this.interim || !this.ambiguousBoundary || tokens.length <= this.totalMatchable) return this;
     const joined = new PassageAligner(this.tokenized);
     joined.handleEvent({
       isFinal: true, atActiveMs: tokens.at(-1)!.endMs, transcript: tokens.map(t => t.raw).join(' '),
@@ -1240,12 +1241,13 @@ export class PassageAligner {
         segment: t.raw, startTimeMillis: t.startMs, endTimeMillis: t.endMs, confidence: t.confidence,
       })),
     });
-    // Require a verbatim reading with only extra filler tokens. No fuzzy
-    // credit, unexplained gaps, dropped substitutions or reordered words.
+    // Every word must be present in order. Extra tokens must be fillers
+    // or copies of the immediately adjacent passage word.
     if (joined.fillerCount < this.fillerCount ||
         (joined.fillerCount === this.fillerCount && joined.matchedCount <= this.matchedCount) ||
         joined.committedInsertions.length + this.totalMatchable !== tokens.length ||
-        joined.committedInsertions.some(i => !i.filler || i.substitution) ||
+        joined.committedInsertions.some(i => i.substitution || (!i.filler &&
+          i.norm !== this.refNorms[i.afterMatchableIndex] && i.norm !== this.refNorms[i.afterMatchableIndex + 1])) ||
         joined.timeline.some((t, i) => t?.matchKind !== 'exact' || t.heardNorm !== this.refNorms[i])) return this;
     return joined;
   }
@@ -1296,7 +1298,7 @@ export class PassageAligner {
 
   reset(): void {
     this.finalTokens = [];
-    this.splitFiller = false;
+    this.ambiguousBoundary = false;
     this.committed = new Array(this.refNorms.length).fill('unspoken');
     this.timeline.fill(null);
     this.committedInsertions.length = 0;
