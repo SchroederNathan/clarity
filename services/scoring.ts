@@ -760,13 +760,43 @@ export function buildAzureResult(
   };
 }
 
-/**
- * Live-derived fallback result (no Azure key / all chunks failed). Verdicts
- * come from alignment (matched = good, everything else = omitted, filler
- * insertions spliced); the numeric scores are documented proxies.
- */
+// Following the cursor through “turn light here” is useful even when the
+// passage says “turn right here”. Basic feedback should still distinguish
+// those words. Preserve the original attempt for pace and detailed scoring.
+function basicStatuses({ tokenized, statuses, timeline, insertions }: ResultBuildParams): RefWordStatus[] {
+  if (!timeline) return statuses;
+  const ref = (i: number) => tokenized.norms[tokenized.matchableIndices[i]];
+  const reliable = (w: WordCommit | null, threshold: number) =>
+    w && !w.alternativeOnly && w.confidence != null && w.confidence >= threshold && w.confidence <= 1 &&
+    w.startMsInSegment != null && w.startMsInSegment >= 0 && w.endMsInSegment != null &&
+    w.endMsInSegment > w.startMsInSegment;
+  const close = (a: WordCommit, b: WordCommit) => {
+    const gap = b.startMsInSegment! - a.endMsInSegment!;
+    return a.segmentIndex === b.segmentIndex && gap >= 0 && gap < PAUSE_MIN_MS;
+  };
+  return statuses.map((status, i) => {
+    const word = timeline[i];
+    if (status !== 'matched' || word?.matchKind !== 'fuzzy' || !reliable(word, 0.75)) return status;
+    const expected = ref(i), heard = word.heardNorm;
+    const short = /^[bcdfghjklmnprstvwz][aeiou][a-z]{1,3}$/;
+    if (!heard || !short.test(expected) || !short.test(heard) || expected === heard ||
+        expected.slice(1) !== heard.slice(1)) return status;
+    // Some initial spellings are interchangeable (cell/sell, cat/kat).
+    if (/^(ck|kc|cs|sc|gj|jg)$/.test(expected[0] + heard[0]) ||
+        [-2, -1, 1, 2].some(k => ref(i + k) === heard)) return status;
+    const left = timeline[i - 1], right = timeline[i + 1];
+    if (left?.matchKind !== 'exact' || right?.matchKind !== 'exact' ||
+        !reliable(left, 0.5) || !reliable(right, 0.5) || !close(left, word) || !close(word, right) ||
+        insertions.some(t => t.afterMatchableIndex === i - 1 || t.afterMatchableIndex === i)) return status;
+    return 'skipped';
+  });
+}
+
+/** Basic feedback reports which reference words the recognizer matched.
+ * Only the detailed assessment can describe individual sounds. */
 export function buildLiveFallbackResult(params: ResultBuildParams): SessionResult {
-  const { tokenized, statuses } = params;
+  const { tokenized } = params;
+  const statuses = basicStatuses(params);
   const verdicts = baseVerdicts(tokenized, statuses);
   // Splice only filler insertions in live mode — raw recognition noise would
   // clutter the breakdown without Azure's judgment to back it.

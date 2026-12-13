@@ -491,6 +491,54 @@ section('punctuation has a display verdict only');
     'the coach still sees the extra spoken word');
 }
 
+section('basic word matching keeps confident consonant changes separate from cursor progress');
+{
+  function attempt(expected: string, heard: string, confidence = 0.75, after = 'again') {
+    const tokenized = tokenizePassage('Say ' + expected + ' ' + after);
+    const aligner = new PassageAligner(tokenized);
+    const transcript = 'say ' + heard + ' ' + after;
+    const segments = transcript.split(' ').map((segment, i) => ({
+      segment, startTimeMillis: i * 300, endTimeMillis: (i + 1) * 300, confidence: i === 1 ? confidence : 0.5,
+    }));
+    applyRecognition(aligner, [{ transcript, confidence, segments }], true, 1200);
+    return {
+      tokenized, timeline: aligner.timeline, statuses: aligner.refWordStatuses(), insertions: aligner.committedInsertions,
+      paceWpm: 150, targetWpm: 150, durationMs: 1200, fillerCount: 0, audioUri: null, waveform: [],
+    };
+  }
+  const take = attempt('light', 'right');
+  const result = buildLiveFallbackResult(take);
+  assertEq(result.words.map(w => w.status), ['good', 'omitted', 'good'], 'do not credit a different word');
+  assertEq(result.completeness, 67, 'base the score on recognized reference words');
+  assertEq(result.paceWpm, 150, 'reading another word is still speech');
+  assertEq(take.statuses, ['matched', 'matched', 'matched'], 'no change to the cursor or assessment input');
+  assertEq(take.timeline[1]?.heardNorm, 'right', 'retain the actual attempt for detailed assessment');
+  const match = (input: typeof take) => buildLiveFallbackResult(input).words.filter(w => w.status !== 'inserted')[1].status;
+  assertEq(match(attempt('could', 'would')), 'omitted', 'the mismatch does not depend on a drill vocabulary');
+  assertEq(match(attempt('light', 'right', 0.749)), 'good', 'low confidence keeps spelling tolerance');
+  assertEq(match(attempt('light', 'right', 1.1)), 'good', 'unusable confidence');
+  assertEq(match(attempt('cell', 'sell')), 'good', 'different spellings for the same sound');
+  assertEq(match(attempt('batter', 'matter')), 'good', 'leave longer words alone');
+  assertEq(match(attempt('lock', 'rock', 0.95, 'near rock')), 'good', 'possible echo of a neighbouring word');
+  for (const index of [0, 1, 2]) {
+    for (const change of [{ alternativeOnly: true as const }, { confidence: undefined },
+      { segmentIndex: 1 }, { startMsInSegment: null }, { endMsInSegment: 0 }]) {
+      const input = attempt('like', 'bike');
+      Object.assign(input.timeline[index]!, change);
+      assertEq(match(input), 'good', 'three independent words on one valid clock are required');
+    }
+  }
+  const delayed = attempt('like', 'bike');
+  Object.assign(delayed.timeline[2]!, { startMsInSegment: 2100, endMsInSegment: 2400 });
+  assertEq(match(delayed), 'good', 'a long pause separates attempts');
+  const interrupted = attempt('like', 'bike');
+  interrupted.insertions.push({
+    raw: 'um', norm: 'um', filler: true, discourseMarker: false, segmentIndex: 0,
+    atActiveMs: 300, endMsInSegment: null, afterMatchableIndex: 0,
+  });
+  assertEq(match(interrupted), 'good', 'extra words between the anchors break the pattern');
+}
+
 section('detailed scoring cross-checks recognition and sound evidence');
 {
   const tokenized = tokenizePassage('Say thin again.');
