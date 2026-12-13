@@ -43,10 +43,15 @@ export default function OnboardingFlow() {
   const [headerHeight, setHeaderHeight] = useState(0);
   const [{ index, furthest }, setPage] = useState({ index: 0, furthest: 0 });
   const current = useRef(0);
+  const acceptTouchesAt = useRef(0);
 
   const goTo = useCallback((next: number) => {
     if (next < 0 || next >= ONBOARDING_STEPS.length || next === current.current) return;
     current.current = next;
+    // The incoming button can receive the second tap of a double tap. Catch
+    // it before it can write an answer or accept/skip the permission prompt.
+    // Back lives outside this viewport and can still interrupt the slide.
+    acceptTouchesAt.current = performance.now() + motion.base;
     Keyboard.dismiss();
     setPage((previous) => ({ index: next, furthest: Math.max(previous.furthest, next) }));
   }, []);
@@ -67,7 +72,9 @@ export default function OnboardingFlow() {
     <View style={[styles.screen, { backgroundColor: colors.background }]}>
       <OnboardingHeaderHeightContext
         value={headerHeight || insets.top + spacing.sm + onboarding.backSize + spacing.sm}>
-        <View style={styles.viewport}>
+        <View
+          style={styles.viewport}
+          onStartShouldSetResponderCapture={() => performance.now() < acceptTouchesAt.current}>
           {ONBOARDING_STEPS.map((step, pageIndex) => {
             // Have the next question ready before it slides in. Keep visited
             // questions mounted for Back. Only the active step may check

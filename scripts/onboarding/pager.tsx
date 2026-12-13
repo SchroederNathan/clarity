@@ -1,5 +1,5 @@
 /// <reference types="bun" />
-import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { createElement, useEffect, type ReactNode } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
@@ -105,5 +105,32 @@ test('Android Back can interrupt Continue and reduced motion keeps the same dest
   expectStep(3);
   for (const frame of frames()) {
     expect(Object.assign({}, ...frame.props.style).transitionProperty).toBeUndefined();
+  }
+});
+
+test('a second touch cannot activate a newly mounted question or skip speech access', async () => {
+  const now = spyOn(performance, 'now').mockReturnValue(1000);
+  const tap = async () => {
+    const viewport = screen.root.find(node => !!node.props.onStartShouldSetResponderCapture);
+    if (viewport.props.onStartShouldSetResponderCapture()) return false;
+    await advance();
+    return true;
+  };
+  try {
+    await advance();
+    await advance();
+    now.mockReturnValue(2000);
+    expect(await tap()).toBe(true);
+    now.mockReturnValue(2095);
+    expect(await tap()).toBe(false);
+    expectStep(4);
+    expect(checkAccess).not.toHaveBeenCalled();
+    now.mockReturnValue(3000);
+    expect(await tap()).toBe(true);
+    now.mockReturnValue(3095);
+    expect(await tap()).toBe(false);
+    expectStep(5);
+  } finally {
+    now.mockRestore();
   }
 });
