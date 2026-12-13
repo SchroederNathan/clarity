@@ -194,8 +194,10 @@ take. The last 32 hashes per take survive across runs in
 `output/voice-eval/render-hashes/`. Each case records the current hashes
 and whether the match came from a previous batch. A render with an empty
 phrase counts as one attempt and is recorded as `null`. Empty attempts
-cannot match. The test fails before scoring if eight renders find no
-match. Recognition runs once. Ordinary
+cannot match. Within a take, a phrase between pauses stays fixed once
+two independent syntheses produce identical samples. The assembled WAV
+still has to repeat within eight attempts or the test stops before scoring.
+Recognition runs once. Ordinary
 audio batches use the first render unless you include this flag.
 
 The bridge requests the app's English (US) locale and

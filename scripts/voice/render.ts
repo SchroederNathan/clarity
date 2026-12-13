@@ -55,10 +55,25 @@ function calibrate(samples: Int16Array, tempo: number) {
   return new Int16Array(data.buffer, data.byteOffset, data.byteLength / 2);
 }
 
+/** One take only. After two independent syntheses return identical PCM,
+ * keep that phrase fixed while the other phrases are still being checked. */
+class PhraseVerification {
+  readonly confirmed = new Map<number, Int16Array>();
+  private readonly seen = new Map<number, Set<string>>();
+
+  observe(first: number, speech: Int16Array) {
+    const hash = createHash('sha256').update(speech).digest('hex');
+    const hashes = this.seen.get(first) ?? new Set<string>();
+    if (hashes.has(hash)) this.confirmed.set(first, speech);
+    hashes.add(hash);
+    this.seen.set(first, hashes);
+  }
+}
+
 /** Render entire phrases so the voice retains its natural inflection. Split
  * only at injected pauses, where say's silence commands stack with punctuation
  * and add a variable amount of dead air. */
-export function renderTake(take: Take): Uint8Array {
+export function renderTake(take: Take, verification?: PhraseVerification): Uint8Array {
   if (process.platform !== 'darwin') throw new Error('Voice rendering requires macOS say');
   if (!take.tokens.length) throw new Error('Cannot render an empty take');
   // say silently uses the default voice for an unknown name. Some macOS
@@ -75,6 +90,12 @@ export function renderTake(take: Take): Uint8Array {
     for (let i = 0; i < take.tokens.length;) {
       const first = i++;
       while (i < take.tokens.length && !take.tokens[i].pauseBeforeMs) i++;
+      const pauseBeforeMs = take.tokens[first].pauseBeforeMs;
+      const confirmed = verification?.confirmed.get(first);
+      if (confirmed) {
+        phrases.push({ pauseBeforeMs, speech: confirmed });
+        continue;
+      }
       const text = take.tokens.slice(first, i).map(t => t.text).join(' ');
       const file = join(dir, `${first}.wav`);
       execFileSync(say, ['-v', take.voice, '-r', String(take.wpm), '-o', file,
@@ -86,7 +107,9 @@ export function renderTake(take: Take): Uint8Array {
       if (start < 0) throw new EmptySpeechError(`No speech from ${take.voice} at token ${first}`);
       let end = samples.length;
       while (Math.abs(samples[end - 1]) <= 32) end--;
-      phrases.push({ pauseBeforeMs: take.tokens[first].pauseBeforeMs, speech: samples.subarray(start, end) });
+      const speech = samples.subarray(start, end);
+      verification?.observe(first, speech);
+      phrases.push({ pauseBeforeMs, speech });
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -116,7 +139,10 @@ export function renderTake(take: Take): Uint8Array {
 /** macOS can produce different audio for an identical script and voice.
  * For fixed controls require a repeated waveform before any recognition or
  * scoring. Log every candidate hash, including outliers. */
-export function verifyRender(take: Take, directory: string, render = renderTake) {
+export function verifyRender(
+  take: Take, directory: string,
+  render: (take: Take, verification: PhraseVerification) => Uint8Array = renderTake,
+) {
   // Remember hashes only. Each invocation still synthesizes its own
   // audio, and neither a transcript nor a judgment can influence selection.
   mkdirSync(directory, { recursive: true });
@@ -124,12 +150,13 @@ export function verifyRender(take: Take, directory: string, render = renderTake)
   const file = join(directory, key + '.json');
   const prior: string[] = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
   const renderHashes: (string | null)[] = [];
+  const verification = new PhraseVerification();
   const history = prior.slice();
   const limit = 8;
   while (renderHashes.length < limit) {
     let wav: Uint8Array;
     try {
-      wav = render(take);
+      wav = render(take, verification);
     } catch (error) {
       if (!(error instanceof EmptySpeechError)) throw error;
       renderHashes.push(null);

@@ -156,6 +156,20 @@ try {
   }), /after 8 attempts: no speech/);
   assert.equal(attempts, 8);
   assert.throws(() => verifyRender(take, hashes, () => { throw new Error('missing voice'); }), /missing voice/);
+  const calls = [0, 0];
+  const phrases = verifyRender({ ...take, session: 101 }, hashes, (_, verification) => {
+    const parts = [[1, 1, 3], [1, 2, 2]].map((samples, index) => {
+      const confirmed = verification.confirmed.get(index);
+      if (confirmed) return confirmed[0];
+      const speech = Int16Array.of(samples[calls[index]++]);
+      verification.observe(index, speech);
+      return speech[0];
+    });
+    return Uint8Array.from(parts);
+  });
+  assert.deepEqual(calls, [2, 3], 'independently confirm each phrase, even when their first samples agree');
+  assert.equal(phrases.renderHashes.length, 3, 'the complete assembly still has to repeat');
+  assert.deepEqual(phrases.wav, Uint8Array.of(1, 2));
 
   // Exercise the human-control probe with a local PCM fixture and a
   // known transcript. Inserting "the" has only one possible location.
