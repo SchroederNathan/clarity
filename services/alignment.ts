@@ -142,6 +142,33 @@ type Token = {
 
 type TimedToken = Token & { startMs: number; endMs: number; reranked: boolean };
 
+// A recognizer can time only part of a transcript. Never reassemble that
+// subset as a complete reading or mix tokens from overlapping clocks.
+function appendFinal(
+  saved: TimedToken[], transcript: string, tokens: Token[], start: number, reranked: boolean,
+) {
+  if (saved.length + tokens.length - start > 256) return false;
+  const words = transcript.split(/\s+/).map(normalizeToken).filter(Boolean);
+  if (words.length !== tokens.length || words.some((word, i) => word !== tokens[i].norm)) return false;
+  for (let i = start; i < tokens.length; i++) {
+    const token = tokens[i];
+    const { startMs, endMs } = token;
+    if (startMs == null || endMs == null || !Number.isFinite(endMs) || !(endMs > startMs) ||
+        startMs < (saved.at(-1)?.endMs ?? 0)) return false;
+    saved.push({ ...token, startMs, endMs, reranked });
+  }
+  return true;
+}
+
+function timedTranscript(tokens: TimedToken[]) {
+  return {
+    transcript: tokens.map(t => t.raw).join(' '),
+    segments: tokens.map(t => ({
+      segment: t.raw, startTimeMillis: t.startMs, endTimeMillis: t.endMs, confidence: t.confidence,
+    })),
+  };
+}
+
 type MatchKind = 'exact' | 'fuzzy' | 'prefix';
 
 type AlignmentMatch = {
@@ -1314,28 +1341,14 @@ export class PassageAligner {
         event.wordAlternatives?.size || event.hesitations?.length)) ||
         (start > 0 && (start !== this.anchorTokens.length || this.anchorTokens.some((t, i) =>
           t.norm !== tokens[i].norm || t.startMs !== tokens[i].startMs || t.endMs !== tokens[i].endMs ||
-          t.confidence !== tokens[i].confidence))) ||
-        saved.length + tokens.length - start > 256) {
-      this.finalTokens = null;
-      return;
-    }
-    // Native timings sometimes cover only part of the transcript. Do
-    // not treat that subset as a complete reading, even if it fits.
-    const words = event.transcript.split(/\s+/).map(normalizeToken).filter(Boolean);
-    if (words.length !== tokens.length || words.some((word, i) => word !== tokens[i].norm)) {
+          t.confidence !== tokens[i].confidence)))) {
       this.finalTokens = null;
       return;
     }
     const boundary = saved.length;
-    for (let i = start; i < tokens.length; i++) {
-      const token = tokens[i];
-      const { startMs, endMs } = token;
-      if (startMs == null || endMs == null || !Number.isFinite(endMs) || !(endMs > startMs) ||
-          startMs < (saved.at(-1)?.endMs ?? 0)) {
-        this.finalTokens = null;
-        return;
-      }
-      saved.push({ ...token, startMs, endMs, reranked: !!event.nativeTop });
+    if (!appendFinal(saved, event.transcript, tokens, start, !!event.nativeTop)) {
+      this.finalTokens = null;
+      return;
     }
     if (boundary && saved.length > boundary) this.finalBoundaries.push(boundary);
     // Alternative offsets refer to normalized tokens in this phrase, even
@@ -1562,11 +1575,8 @@ export class PassageAligner {
     if (gapStart == null && !contrasts?.size && !extra && !stranded && !boundaryHesitation) return this;
     const joined = new PassageAligner(this.tokenized);
     joined.handleEvent({
-      isFinal: true, atActiveMs: tokens.at(-1)!.endMs, transcript: tokens.map(t => t.raw).join(' '),
+      isFinal: true, atActiveMs: tokens.at(-1)!.endMs, ...timedTranscript(tokens),
       hesitations, wordAlternatives: this.finalAlternatives,
-      segments: tokens.map(t => ({
-        segment: t.raw, startTimeMillis: t.startMs, endTimeMillis: t.endMs, confidence: t.confidence,
-      })),
     });
     if (gapStart != null && !joined.committedInsertions.length && joined.matchedCount === tokens.length &&
         tokens.every((t, i) => {
