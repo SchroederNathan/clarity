@@ -582,6 +582,7 @@ export function usePracticeSession(passage: Passage): PracticeSession {
     const base = {
       tokenized,
       statuses,
+      timeline: [...aligner.timeline],
       insertions: [...aligner.committedInsertions],
       paceWpm,
       targetWpm: passage.targetWpm,
@@ -597,14 +598,13 @@ export function usePracticeSession(passage: Passage): PracticeSession {
     };
 
     const fallback = buildLiveFallbackResult(base);
-    const assessmentTimeline = [...aligner.timeline];
     const activeStartMs = [...m.segmentActiveStartMs];
     // Stop always saves basic results. Only Results can request paid assessment;
     // abandoned reads and restarts never run it.
     const assess: NonNullable<SessionResult['assess']> = async (context) => {
       if (!audioUri || !(new File(audioUri).exists)) throw new PremiumError('recording_unavailable', 'That recording is no longer available. Start another practice session.');
       let remainingPreviewMs = context.grantId ? PREVIEW_MS : Infinity;
-      const chunks = buildChunks(tokenized, assessmentTimeline, segmentDurations, activeStartMs, base.insertions)
+      const chunks = buildChunks(tokenized, base.timeline, segmentDurations, activeStartMs, base.insertions)
         .flatMap(chunk => {
           const duration = Math.min(chunk.endMs - chunk.startMs, remainingPreviewMs);
           remainingPreviewMs -= duration;

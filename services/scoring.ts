@@ -372,6 +372,8 @@ function insertionSpliceMap(
 export type ResultBuildParams = {
   tokenized: TokenizedPassage;
   statuses: RefWordStatus[];
+  /** Final live matches, indexed by matchable word, when available. */
+  timeline?: readonly (WordCommit | null)[];
   insertions: CommittedInsertion[];
   /** Live-derived pace, used when Azure supplied no word timings. */
   paceWpm: number;

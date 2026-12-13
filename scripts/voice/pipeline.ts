@@ -38,6 +38,7 @@ export function practice(take: Take | Recording, speech: LiveRecognitionHypothes
   applyRecognition(aligner, [speech], true, durationMs);
   const base: ResultBuildParams = {
     tokenized, durationMs, targetWpm: take.targetWpm,
+    timeline: aligner.timeline,
     ...liveProgress(aligner, durationMs),
     ...pauseStats(aligner.timeline, [0], aligner.committedInsertions),
     audioPauses: wav ? audioPauses(wav) : undefined,
