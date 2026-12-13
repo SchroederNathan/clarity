@@ -765,6 +765,28 @@ export function buildAzureResult(
   };
 }
 
+// In short words a single edit can change the word itself. Only
+// distinguish these spellings when the live transcript has independent,
+// timed support. This says nothing about which sound the reader made.
+function differentWord(expected: string, heard: string): boolean {
+  if (expected === heard) return false;
+  const short = /^[bcdfghjklmnprstvwz][aeiou][a-z]{1,3}$/;
+  if (short.test(expected) && short.test(heard) && expected.slice(1) === heard.slice(1)) {
+    // Some initial spellings are interchangeable (cell/sell, cat/kat).
+    return !/^(ck|kc|cs|sc|gj|jg)$/.test(expected[0] + heard[0]);
+  }
+  // Initial consonant clusters such as "play" and "pray".
+  const cluster = /^[bcfgp][lr][aeiou][a-z]{1,3}$/;
+  if (cluster.test(expected) && cluster.test(heard) &&
+      expected[0] === heard[0] && expected.slice(2) === heard.slice(2)) return true;
+
+  // A short i and an ee/ea spelling before the same voiceless ending
+  // ("sit" and "seat"). Avoid reductions like "been" and "bin".
+  const [a, b] = expected.length < heard.length ? [expected, heard] : [heard, expected];
+  return /^[bcdfghjklmnprstvwz]{1,2}i(?:p|t|ff|ss|st|ft|sh|ch)$/.test(a) &&
+    (a.replace('i', 'ee') === b || a.replace('i', 'ea') === b);
+}
+
 // Following the cursor through “turn light here” is useful even when the
 // passage says “turn right here”. Basic feedback should still distinguish
 // those words. Preserve the original attempt for pace and detailed scoring.
@@ -783,11 +805,7 @@ function basicStatuses({ tokenized, statuses, timeline, insertions }: ResultBuil
     const word = timeline[i];
     if (status !== 'matched' || word?.matchKind !== 'fuzzy' || !reliable(word, 0.75)) return status;
     const expected = ref(i), heard = word.heardNorm;
-    const short = /^[bcdfghjklmnprstvwz][aeiou][a-z]{1,3}$/;
-    if (!heard || !short.test(expected) || !short.test(heard) || expected === heard ||
-        expected.slice(1) !== heard.slice(1)) return status;
-    // Some initial spellings are interchangeable (cell/sell, cat/kat).
-    if (/^(ck|kc|cs|sc|gj|jg)$/.test(expected[0] + heard[0]) ||
+    if (!heard || !differentWord(expected, heard) ||
         [-2, -1, 1, 2].some(k => ref(i + k) === heard)) return status;
     const left = timeline[i - 1], right = timeline[i + 1];
     if (left?.matchKind !== 'exact' || right?.matchKind !== 'exact' ||

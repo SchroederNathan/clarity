@@ -492,7 +492,7 @@ section('punctuation has a display verdict only');
     'the coach still sees the extra spoken word');
 }
 
-section('basic word matching keeps confident consonant changes separate from cursor progress');
+section('basic word matching keeps confident word changes separate from cursor progress');
 {
   function attempt(expected: string, heard: string, confidence = 0.75, after = 'again') {
     const tokenized = tokenizePassage('Say ' + expected + ' ' + after);
@@ -516,6 +516,21 @@ section('basic word matching keeps confident consonant changes separate from cur
   assertEq(take.timeline[1]?.heardNorm, 'right', 'retain the actual attempt for detailed assessment');
   const match = (input: typeof take) => buildLiveFallbackResult(input).words.filter(w => w.status !== 'inserted')[1].status;
   assertEq(match(attempt('could', 'would')), 'omitted', 'the mismatch does not depend on a drill vocabulary');
+  for (const [first, second] of [['pray', 'play'], ['fresh', 'flesh'], ['sit', 'seat'], ['slip', 'sleep']]) {
+    for (const [expected, heard] of [[first, second], [second, first]]) {
+      const input = attempt(expected, heard);
+      assertEq(input.timeline[1]?.matchKind, 'fuzzy', 'the cursor can follow ' + heard);
+      assertEq(match(input), 'omitted', 'distinguish ' + expected + ' from ' + heard);
+      assertEq(match(attempt(expected, heard, 0.749)), 'good', 'uncertain difference in ' + heard);
+      Object.assign(input.timeline[1]!, { alternativeOnly: true });
+      assertEq(match(input), 'good', 'an alternative alone cannot establish ' + heard);
+    }
+  }
+  assertEq(match(attempt('been', 'bin')), 'good', 'allow a common vowel reduction');
+  assertEq(match(attempt('seat', 'sit', 0.98, 'then sit')), 'good', 'an echo could explain the vowel');
+  const separated = attempt('pray', 'play');
+  Object.assign(separated.timeline[2]!, { startMsInSegment: 2100, endMsInSegment: 2400 });
+  assertEq(match(separated), 'good', 'a pause interrupts the supporting phrase');
   assertEq(match(attempt('light', 'right', 0.749)), 'good', 'low confidence keeps spelling tolerance');
   assertEq(match(attempt('light', 'right', 1.1)), 'good', 'unusable confidence');
   assertEq(match(attempt('cell', 'sell')), 'good', 'different spellings for the same sound');
