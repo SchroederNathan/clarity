@@ -537,6 +537,50 @@ section('one changed word between two phrases after a skip');
   }
 }
 
+section('a cumulative final repeats the same reading after a skip and a word change');
+{
+  function read(mode: 'stable' | 'ambiguous' | 'revision' | 'timing' | 'confidence' | 'partial') {
+    const gap = mode === 'ambiguous' ? 'in the shade and waited' : 'in the shade for lunch';
+    const live = new PassageAligner(tokenizePassage(
+      'We rested ' + gap + ' and watched the birds near the river before closing the garden gate again.',
+    ));
+    let clock = 0;
+    const all: NonNullable<AlignerEvent['segments']> = [];
+    const phrases = ['we rested', 'and watched', 'the birds near', 'the river', 'before opening', 'the garden gate', 'again'];
+    for (const [i, phrase] of phrases.entries()) {
+      const next = phrase.split(' ').map(segment => ({
+        segment, startTimeMillis: clock, endTimeMillis: clock += 280, confidence: 0.95,
+      }));
+      all.push(...next);
+      const segments = all.slice();
+      if (i === phrases.length - 1) {
+        if (mode === 'partial') segments.splice(0, segments.length - next.length);
+        if (mode === 'revision') segments[0] = { ...segments[0], segment: 'they' };
+        if (mode === 'timing') segments[0] = { ...segments[0], endTimeMillis: 270 };
+        if (mode === 'confidence') segments[0] = { ...segments[0], confidence: 0.94 };
+      }
+      live.handleEvent(ev(segments.map(t => t.segment).join(' '), true, clock, segments));
+    }
+    return live;
+  }
+  const live = read('stable');
+  const initial = live.timeline.slice();
+  const scored = live.forScoring();
+  assertEq(scored.refWordStatuses(), [
+    'matched', 'matched', ...Array(5).fill('skipped'), ...Array(8).fill('matched'),
+    'skipped', ...Array(4).fill('matched'),
+  ], 'keep the gap and the separate changed word visible in a cumulative final');
+  assertEq(scored.timeline[7]?.startMsInSegment, 560, 'restore the first resumed word at its own time');
+  assertEq(scored.committedInsertions.map(t => [t.norm, t.substitutionMatchableIndex, t.startMsInSegment]),
+    [['opening', 15, 2800]], 'count the attempt once without accepting it as closing');
+  assertEq(live.forScoring().timeline, scored.timeline, 'repeated scoring preserves the same times');
+  assertEq(live.timeline, initial, 'only the final feedback changes');
+  for (const mode of ['ambiguous', 'revision', 'timing', 'confidence', 'partial'] as const) {
+    const a = read(mode);
+    assert(a.forScoring() === a, 'keep the original placement for an ambiguous or unstable reading, ' + mode);
+  }
+}
+
 section('the last live match belongs to a later occurrence of the same word');
 {
   const prompt = 'We decided before the meeting began everyone must draw a coat before leaving for lunch.';

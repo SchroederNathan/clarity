@@ -1495,9 +1495,16 @@ export class PassageAligner {
   }
 
   private recoverAfterGap(joined: PassageAligner, tokens: TimedToken[]): PassageAligner | null {
-    if (this.cumulativeFinal || joined.matchedCount < this.matchedCount + 2 ||
+    if (joined.matchedCount < this.matchedCount + 2 ||
         this.fillerCount !== joined.fillerCount || this.discourseMarkerCount || joined.discourseMarkerCount ||
         tokens.some((t, i) => i && t.startMs - tokens[i - 1].endMs >= PAUSE_MIN_MS)) return null;
+    // A cumulative final can repeat the complete reading unchanged.
+    // rememberFinal has checked every prior word, time and confidence.
+    // Only restore a gap around one separate attempt if the final
+    // contains the whole reading and confirms both phrases on its own.
+    if (this.cumulativeFinal) {
+      return this.anchorTokens.length === tokens.length ? this.recoverAroundAttempt(joined, tokens) : null;
+    }
     if (this.rejoinsAfterGap(joined, tokens)) return joined;
     return this.recoverAroundAttempt(joined, tokens) ?? this.recoverRepeatedAnchor(joined, tokens);
   }
@@ -1614,6 +1621,9 @@ export class PassageAligner {
     const start = words.findIndex((w, i) => w !== this.refForms[i]);
     const end = start + gap;
     if (start < 2 || words[start - 1] === this.refForms[end - 1]) return null;
+    // Repeating the same word inside the gap could mean the reader
+    // skipped two shorter phrases with one spoken word between them.
+    if (this.cumulativeFinal && this.refForms.slice(start, end).includes(words[start])) return null;
     const at = words.findIndex((w, i) => i >= start && w !== this.refForms[i + gap]);
     const index = at + gap;
     if (at < start + 2 || at + 2 >= words.length || this.timeline[index] ||
