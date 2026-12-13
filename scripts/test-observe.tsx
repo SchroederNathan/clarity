@@ -157,12 +157,6 @@ check(!['secret-key', 'secret-grant', 'Private provider', 'Private coaching'].so
 mock.module('expo-router', () => ({ router: {} }));
 mock.module('expo-haptics', () => ({ selectionAsync() {} }));
 mock.module('@hugeicons/react-native', () => ({ HugeiconsIcon: 'Icon' }));
-mock.module('@hugeicons-pro/core-stroke-rounded', () => ({
-  AiSparklesIcon: 'AiSparklesIcon',
-  AlertCircleIcon: 'AlertCircleIcon',
-  Mic01Icon: 'Mic01Icon',
-  Refresh01Icon: 'Refresh01Icon',
-}));
 mock.module('../components/loading-spinner', () => ({ LoadingSpinner: () => null }));
 mock.module('../components/metrics', () => ({ TickBar: () => null }));
 mock.module('../hooks/use-theme', () => ({ useTheme: () => ({ colors: {}, scheme: 'light' }) }));
