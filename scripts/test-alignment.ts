@@ -242,6 +242,17 @@ section('fuzzy substitution recovery');
 }
 
 // ---------------------------------------------------------------------------
+section('committed evidence distinguishes hearing a word from tracking a near match');
+{
+  const a = new PassageAligner(tokenizePassage('The quiet night fell.'));
+  a.handleEvent(ev('the quiet nite fell', false, 1300));
+  assert(a.timeline.every(t => t === null), 'no evidence is committed for an interim');
+  a.handleEvent(ev('The quiet nite fell.', true, 1500));
+  assertEq(a.timeline.map(t => [t?.matchKind, t?.heardNorm]), [
+    ['exact', 'the'], ['exact', 'quiet'], ['fuzzy', 'nite'], ['exact', 'fell'],
+  ], 'the timeline preserves the normalized words that actually matched');
+}
+
 section('expanded pronoun contractions in speech recognition');
 {
   const a = new PassageAligner(tokenizePassage("If I'd been delayed, we'd have missed it."));

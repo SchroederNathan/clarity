@@ -69,6 +69,10 @@ export type WordCommit = {
   matchableIndex: number;
   /** Index into the tokenized passage's display words. */
   displayIndex: number;
+  /** Exact wording (including equivalent formatting) or approximate alignment. */
+  matchKind?: 'exact' | 'fuzzy';
+  /** First normalized recognizer token supporting this match. */
+  heardNorm?: string;
   /** Recording segment (pause/resume cycle) this word was heard in. */
   segmentIndex: number;
   /** Ms offset within that segment's audio, when the recognizer provided timings. */
@@ -695,6 +699,8 @@ export class PassageAligner {
         this.timeline[m.refIdx] = {
           matchableIndex: m.refIdx,
           displayIndex: this.refDisplay[m.refIdx],
+          matchKind: m.kind,
+          heardNorm: m.token.norm,
           segmentIndex: this.segmentIndex,
           startMsInSegment: m.token.startMs,
           endMsInSegment: m.token.endMs,
