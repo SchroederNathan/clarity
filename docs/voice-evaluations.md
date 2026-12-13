@@ -21,6 +21,7 @@ Run from the repository root after `bun install --frozen-lockfile`.
 | `bun run eval:voice --audio --paired-omissions --sessions 10` | Give each voice five clean passages and five versions with matching short words skipped. |
 | `bun run eval:voice --audio --speaker sarah --session 5 --seed 42` | Regenerate just one take. |
 | `bun run eval:voice --retranscribe <directory>` | Run Apple recognition again on the identical saved audio. |
+| `bun run eval:voice --replay <audio run or take> --phrases` | Compare basic results from each saved Apple callback with the complete transcript. |
 | `bun run eval:voice:human` | Fetch and verify ten LibriSpeech controls on first use, then run Apple recognition locally. |
 | `bun scripts/voice/probe-omissions.ts <human run directory> [--seed N]` | Test skipped words locally using the saved human hypotheses. |
 | `bun scripts/voice/probe-stream.ts <scripted run or take> [--seed N]` | Split a saved script into timed recognition updates and check the final feedback offline. |
@@ -110,6 +111,21 @@ when the input directory includes previous detailed assessments.
 Use `--strict` to exit with status 1 on any judgment discrepancy. Exploration
 reports discrepancies without failing by default. Setup and processing errors
 always fail.
+
+For recordings with saved Apple alternatives, `--replay <directory> --phrases`
+prints two sets of basic results. `whole` uses the assembled transcript.
+`streamed` feeds the stored final phrases to Practice in order. The output
+includes changed reference judgments, differences in events or timing, and
+counts for empty recordings and untimed callbacks. Both sides use the same
+WAV and skip Azure even on a detailed archive. `--strict` checks the streamed
+judgments against the labels. Use `--compare` separately to compare a
+saved report with current scoring.
+
+File recognition records no interim results or callback arrival times.
+Replay estimates arrival from the last timed word or, for an untimed phrase,
+its relative position in the recording. Word times are never filled in from
+those estimates. This isolates phrase handling and does not reproduce
+microphone conditions, interruptions or mobile recognition latency.
 
 For a new failure, compare the script to the recognition result and listen to
 the WAV. A discrepancy that reproduces with the intended transcript can be

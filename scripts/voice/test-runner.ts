@@ -104,6 +104,10 @@ try {
     fixed: 0, regressed: 0, reclassified: 0, changes: [],
   });
   assert.match(cli('--compare').stderr, /requires --replay/);
+  assert.match(cli('--phrases').stderr, /requires --replay/);
+  assert.match(cli('--replay', folder, '--phrases', '--compare').stderr, /without --compare/);
+  assert.match(cli('--replay', folder, '--phrases').stderr, /Expected saved Apple phrases/);
+  assert.notEqual(cli('--replay', folder, '--phrases', '--azure').status, 0);
   assert.notEqual(cli('--compare', '--replay', folder, '--azure').status, 0);
   assert.equal(summary.totals.pairedTargets, null);
   const paired = cli('--seed', '42', '--contrasts');
@@ -318,6 +322,36 @@ try {
   assert.match(annotatedReplay.stdout, /"injectedFillers": 1/);
   assert.match(cli('--reassess', reader, '--azure', '--max-requests', '0').stderr, /requires saved synthetic audio/);
   assert.match(probe().stderr, /Expected clean human controls/);
+  const firstPart = timed('we', 0, 300);
+  const secondPart = timed('agree now', 450, 1150);
+  const captured = {
+    ...annotated, recognition: { transcript: 'we agree now', confidence: 0.9,
+      segments: [...firstPart.segments, ...secondPart.segments] },
+    recognizer: { phrases: [[firstPart, { transcript: 'we uh', confidence: 0.35 }], [secondPart]] },
+  };
+  writeFileSync(join(reader, 'case.json'), JSON.stringify(captured));
+  const phraseReplay = cli('--replay', controls, '--phrases');
+  assert.equal(phraseReplay.status, 0, phraseReplay.stderr);
+  const callbacks = JSON.parse(phraseReplay.stdout);
+  assert.equal(callbacks.callbacks, 2);
+  assert.equal(callbacks.untimed, 0);
+  assert.equal(callbacks.streamed.fillerEvents.matched, 1, 'a hesitation between callbacks survives scoring');
+  assert.deepEqual(callbacks.whole, callbacks.streamed);
+  assert.deepEqual(callbacks.changes, []);
+  assert.equal(cli('--replay', reader, '--phrases').stdout, phraseReplay.stdout);
+  writeFileSync(join(reader, 'case.json'), JSON.stringify({ ...captured, recognition: annotated.recognition }));
+  assert.match(cli('--replay', reader, '--phrases').stderr, /do not match/);
+  const empty = { ...annotated, recognition: { transcript: '', confidence: 0, segments: [] }, recognizer: { phrases: [] } };
+  writeFileSync(join(reader, 'case.json'), JSON.stringify(empty));
+  const silent = cli('--replay', reader, '--phrases', '--strict');
+  assert.equal(silent.status, 1);
+  assert.equal(JSON.parse(silent.stdout).empty, 1, 'an empty transcription stays in the denominator');
+  const synthetic = { ...input, recognizer: { phrases: [[input.recognition]] } };
+  writeFileSync(join(reader, 'case.json'), JSON.stringify(synthetic));
+  const savedDetailed = cli('--replay', reader, '--phrases');
+  assert.equal(savedDetailed.status, 0, savedDetailed.stderr);
+  assert.equal(JSON.parse(savedDetailed.stdout).streamed.coverage, null, 'ignore assessment data even on Azure cases');
+  assert.equal(readFileSync(join(reader, 'case.json'), 'utf8'), JSON.stringify(synthetic));
   fixture('red fox');
   assert.deepEqual(JSON.parse(probe().stdout), {
     seed: 42, recordings: 1, trials: 10, skipsFound: 10, newFalseFlags: 0, baselineFalseFlags: 0, errors: [],
@@ -330,6 +364,7 @@ try {
   writeFileSync(join(reader, 'recording.wav'), wav.slice(0, -2));
   assert.match(probe().stderr, /Changed recording/);
   assert.match(paceProbe().stderr, /Changed recording/);
+  assert.match(cli('--replay', controls, '--phrases').stderr, /Changed recording/);
   writeFileSync(join(reader, 'case.json'), JSON.stringify(input));
   assert.match(probe().stderr, /Expected clean human controls/);
 

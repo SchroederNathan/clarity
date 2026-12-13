@@ -3,10 +3,10 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from
 import { basename, join, resolve } from 'node:path';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import type { LiveRecognitionHypothesis } from '@/services/live-recognition';
-import { captureApple, compileApple, selectAppleRecognition, type AppleRecognizer } from './voice/apple';
+import { appleUpdates, captureApple, compileApple, selectAppleRecognition, type AppleRecognizer } from './voice/apple';
 import { azureAssessor, azureConfig, requestBudget } from './voice/azure';
 import { loadCorpus, recordingTranscript, type Recording } from './voice/corpus';
-import { assess, judge, practice, recognitionEdits, scriptedSpeech } from './voice/pipeline';
+import { assess, judge, practice, practiceUpdates, recognitionEdits, scriptedSpeech } from './voice/pipeline';
 import { measureAudio, renderTake, verifyRender } from './voice/render';
 import { historyRecord, summarize, wordChanges, type Finding } from './voice/report';
 import {
@@ -23,12 +23,13 @@ const { values } = parseArgs({
     reassess: { type: 'string' }, retranscribe: { type: 'string' }, 'max-requests': { type: 'string' },
     contrasts: { type: 'boolean' }, 'varied-contrasts': { type: 'boolean' }, 'paired-omissions': { type: 'boolean' },
     'verify-render': { type: 'boolean' }, 'rotate-voices': { type: 'boolean' }, compare: { type: 'boolean' },
+    phrases: { type: 'boolean' },
   },
 });
 if (values.help) {
   console.log(`bun run eval:voice [--seed N] [--speaker ID] [--sessions N | --session N] [--audio] [--azure] [--strict]
 bun run eval:voice --corpus <manifest.json> [--strict]
-bun run eval:voice --replay <run or take directory> [--compare] [--strict]
+bun run eval:voice --replay <run or take directory> [--compare | --phrases] [--strict]
 bun run eval:voice --retranscribe <audio directory> [--strict]
 bun run eval:voice --reassess <synthetic audio directory> --azure --max-requests N
 
@@ -41,6 +42,7 @@ Default: fresh seed, five transcript sessions per speaker.
 --paired-omissions  Pair a clean read with the same skipped words across all voices.
 --corpus  Run local recognition on labeled human WAV recordings.
 --compare  Print saved and replayed totals and every changed word as one JSON document.
+--phrases  Compare basic feedback for saved Apple callbacks and the full transcript offline.
 --retranscribe  Run Apple recognition on saved WAVs locally in a new directory.
 --azure   Also submit synthesized speech to Azure (billable, requires --audio).
 --reassess  Reuse saved synthetic WAVs, recognition and matching assessments in a new run.
@@ -72,6 +74,7 @@ type Input = {
 
 const limit = values['max-requests'];
 if (values.compare && !values.replay) throw new Error('--compare requires --replay');
+if (values.phrases && (!values.replay || values.compare)) throw new Error('--phrases requires --replay without --compare');
 if (limit !== undefined && !values.azure) throw new Error('--max-requests requires --azure');
 const budget = requestBudget(limit === undefined ? Infinity : number(limit, 0));
 
@@ -121,6 +124,24 @@ async function evaluate(input: Input, path: string, wav?: Uint8Array, replay = f
 }
 
 type Evaluation = Awaited<ReturnType<typeof evaluate>>;
+
+async function comparePhrases(input: Input, path: string, wav?: Uint8Array) {
+  const { take, recognition, recognizer } = input;
+  if (!wav || !recognition || !recognizer?.phrases) throw new Error('Expected saved Apple phrases in ' + path);
+  // Both sides use the same basic scoring, even on an Azure archive.
+  // New phrase boundaries can change which audio slices would be assessed.
+  const { row: whole, details } = await evaluate({ ...input, azure: false }, path, wav, true);
+  const { updates, untimed } = appleUpdates(recognition, recognizer.phrases, details.audio!.durationMs);
+  const { base, result } = practiceUpdates(take, updates, wav);
+  const judgment = judge(take, result, details.audio, base.insertions);
+  const streamed: Finding = { ...whole, judgment, record: historyRecord(take, result, judgment) };
+  const words = wordChanges(details.result, result, judgment);
+  const events = !isDeepStrictEqual(whole.judgment.events, judgment.events);
+  const pace = whole.record.paceWpm !== result.paceWpm;
+  const pauses = whole.record.pauseCount !== result.pauseCount || whole.record.longestPauseMs !== result.longestPauseMs;
+  const changes = words.length || events || pace || pauses ? [{ path, words, events, pace, pauses }] : [];
+  return { whole, streamed, callbacks: updates.length, untimed, changes };
+}
 
 function compareSaved({ take }: Input, { row, details }: Evaluation) {
   const { path } = row;
@@ -216,6 +237,7 @@ function plan() {
 async function main() {
   const rows: Finding[] = [];
   const comparisons: ReturnType<typeof compareSaved>[] = [];
+  const phrases: Awaited<ReturnType<typeof comparePhrases>>[] = [];
   let output: string | undefined;
   const reassess = values.reassess !== undefined;
   const retranscribe = values.retranscribe !== undefined;
@@ -228,7 +250,7 @@ async function main() {
       }
     } else {
       const action = retranscribe ? 'retranscribe' : 'replay';
-      const options = retranscribe ? ['strict'] : ['strict', 'compare'];
+      const options = retranscribe ? ['strict'] : ['strict', 'compare', 'phrases'];
       if (!replay || Object.keys(values).some(k => k !== action && !options.includes(k))) {
         throw new Error(`--${action} requires a take or run directory and accepts only --${options.join(' and --')}`);
       }
@@ -250,6 +272,12 @@ async function main() {
     const binary = retranscribe && output && compileApple(output);
     for (const original of paths) {
       const { input, wav } = loadSaved(original, reassess);
+      if (values.phrases) {
+        const result = await comparePhrases(input, original, wav);
+        phrases.push(result);
+        rows.push(result.streamed);
+        continue;
+      }
       const path = output ? join(output, basename(resolve(original))) : original;
       if (output) {
         mkdirSync(path);
@@ -306,7 +334,15 @@ async function main() {
   const summary = summarize(rows);
   if (values.azure) console.log(`New Azure requests: ${budget.used}`);
   if (output) save(join(output, 'summary.json'), summary);
-  if (values.compare) {
+  if (values.phrases) {
+    console.log(JSON.stringify({
+      callbacks: phrases.reduce((sum, r) => sum + r.callbacks, 0),
+      untimed: phrases.reduce((sum, r) => sum + r.untimed, 0),
+      empty: phrases.filter(r => !r.callbacks).length,
+      whole: summarize(phrases.map(r => r.whole)).totals, streamed: summary.totals,
+      changes: phrases.flatMap(r => r.changes),
+    }, null, 2));
+  } else if (values.compare) {
     const changes = comparisons.flatMap(c => c.changes);
     const count = (outcome: string) => changes.filter(c => c.outcome === outcome).length;
     console.log(JSON.stringify({

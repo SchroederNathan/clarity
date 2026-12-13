@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { tokenizePassage } from '@/lib/passage-text';
 import { PassageAligner } from '@/services/alignment';
 import {
@@ -40,6 +41,22 @@ export function captureApple(binary: string, file: string, reference: string) {
   // Save Apple's top result separately so raw WER never benefits from
   // comparison with the passage. Save the alternatives for offline replay.
   return { recognition: combine(phrases.map(row => row[0])), recognizer: { locale, hints, phrases } };
+}
+
+/** Replay one final callback per saved phrase. The recognizer does not
+ * expose callback arrival times for files, so use the last timed word.
+ * Count any estimates separately. Never invent a word timestamp. */
+export function appleUpdates(raw: Hypothesis, phrases: Hypothesis[][], durationMs: number) {
+  if (phrases.some(row => !row.length) || !isDeepStrictEqual(combine(phrases.map(row => row[0])), raw)) {
+    throw new Error('Saved Apple phrases do not match the original recognition');
+  }
+  let untimed = 0;
+  const updates = phrases.map((hypotheses, i) => {
+    const end = hypotheses[0].segments?.at(-1)?.endTimeMillis;
+    if (end == null) untimed++;
+    return { hypotheses, isFinal: true, atActiveMs: end ?? (i + 1) * durationMs / phrases.length };
+  });
+  return { updates, untimed };
 }
 
 /** SpeechTranscriber supplies alternatives per final phrase. Use the same
