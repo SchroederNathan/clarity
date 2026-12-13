@@ -599,6 +599,31 @@ section('scoring: a long ambiguous word needs independent evidence of the next p
   ]) {
     assertEq(test.text, 'We saw the hall.', 'a stop, skip or unrelated speech cannot add two sentences');
   }
+
+  // The timing span can be attached to the shared connector instead
+  // of the last word. Check that it is continuous with the fuzzy ending.
+  const compressed = (middle = 'Near the hill.', gap = 0, extended = 2100) => {
+    const passage = tokenizePassage('We saw the hall. ' + middle + ' Bridge and stone. Keep walking.');
+    const a = new PassageAligner(passage);
+    const start = 1000 + extended + gap;
+    const segments = [
+      { segment: 'we saw', startTimeMillis: 0, endTimeMillis: 1000 },
+      { segment: 'the', startTimeMillis: 1000, endTimeMillis: 1000 + extended },
+      { segment: 'hill', startTimeMillis: start, endTimeMillis: start + 500 },
+      { segment: 'bristol stone', startTimeMillis: start + 500, endTimeMillis: start + 2300 },
+    ];
+    a.handleEvent({ transcript: 'we saw the hill bristol stone', isFinal: true,
+      atActiveMs: start + 2400, segments });
+    const chunks = buildChunks(passage, a.timeline, [start + 2400], [0], a.committedInsertions);
+    return { a, chunk: chunks[0] };
+  };
+  const full = compressed();
+  assertEq(full.chunk.referenceText, expected, 'retain a phrase absorbed into a shared connector');
+  assertEq(full.chunk.endMs, 5500, 'include the independently heard final word');
+  assertEq(full.a.timeline.filter(Boolean).length, 4, 'do not turn extra duration into matches');
+  for (const test of [compressed('Near a hill.'), compressed(undefined, 1800), compressed(undefined, 0, 900)]) {
+    assertEq(test.chunk.referenceText, 'We saw the hall.', 'a different connector, gap or short span cannot extend coverage');
+  }
 }
 
 section('scoring: include uncertain final audio when deciding where to split');

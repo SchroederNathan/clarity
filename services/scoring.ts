@@ -213,17 +213,24 @@ export function buildChunks(
         final.norm.length >= 4 && final.norm === expected.at(-1) && !previous.includes(final.norm);
       let expected = sentenceWords(1);
       let index = last.matchableIndex + reserved;
+      const prior = timeline[last.matchableIndex - 1];
       if (!unfinished && !supports(expected) && last.matchKind === 'fuzzy' && last.heardNorm &&
           last.heardNorm.length >= 4 && last.heardNorm === expected.at(-1) &&
           !previous.includes(last.heardNorm) && !expected.includes(final.norm) &&
           expected.length >= 2 && expected.length <= 4 &&
           last.startMsInSegment != null && last.startMsInSegment >= 0) {
-        // A single long token can span a short sentence and end with its
-        // exact final word. Require independent evidence of what follows
-        // and enough time for the sentence at the neighbouring phrase's
-        // rate. Keep this assessment boundary on the original audio span.
+        // A single long token can absorb a short sentence. Sometimes the
+        // recognizer attaches that time to a connector shared by both
+        // endings. Require an exact, immediately adjacent connector and
+        // independent evidence of the phrase that follows.
         const following = sentenceWords(2);
-        const span = last.endMs - last.startMsInSegment;
+        const shared = prior?.matchKind === 'exact' && !prior.alternativeOnly &&
+          prior.segmentIndex === last.segmentIndex && prior.displayIndex >= lastSentence.start &&
+          prior.heardNorm && prior.heardNorm.length <= 3 && prior.heardNorm === expected.at(-2) &&
+          prior.startMsInSegment != null && prior.startMsInSegment >= 0 &&
+          prior.endMsInSegment === last.startMsInSegment
+          ? last.startMsInSegment - prior.startMsInSegment : 0;
+        const span = Math.max(shared, last.endMs - last.startMsInSegment);
         const tailMs = final.endMsInSegment - first.startMsInSegment;
         if (supports(following) && span >= Math.max(PAUSE_MIN_MS, tailMs * expected.length / following.length)) {
           index += expected.length;
@@ -231,7 +238,6 @@ export function buildChunks(
           expected = following;
         }
       }
-      const prior = timeline[last.matchableIndex - 1];
       const finalClauses = !unfinished && sentenceIndex + 2 === tokenized.sentences.length &&
         last.matchKind === 'exact' && !last.alternativeOnly && prior?.matchKind === 'exact' &&
         !prior.alternativeOnly && prior.segmentIndex === last.segmentIndex &&
