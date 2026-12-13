@@ -569,6 +569,25 @@ section('detailed scoring cross-checks recognition and sound evidence');
     'an uncertain replacement cannot establish a specific change from unnamed sounds');
   assertEq(result('Say sin again', [thin], tokenized, 0.9).words[1].status, 'mispronounced',
     'a confident direct replacement can corroborate the weak sound');
+  const consonant = (expected: string, heard: string, scores: number[], confidence = 0.9) =>
+    result('Say ' + heard + ' again', [{ ...unnamed, Word: expected,
+      Phonemes: scores.map(AccuracyScore => ({ AccuracyScore })) }],
+    tokenizePassage('Say ' + expected + ' again.'), confidence).words[1].status;
+  for (const [first, second, scores] of [
+    ['seat', 'sheet', [36, 100, 100]], ['right', 'light', [78, 100, 100]],
+    ['berry', 'very', [57, 81, 92, 80]],
+  ] as [string, string, number[]][]) {
+    for (const [written, spoken] of [[first, second], [second, first]]) {
+      assertEq(consonant(written, spoken, scores), 'mispronounced', 'a confirmed change in the initial sound');
+      assertEq(consonant(written, spoken, scores.map(() => 100)), 'good', 'spelling alone gives no evidence');
+      assertEq(consonant(written, written, scores), 'good', 'the matching clean control stays clear');
+    }
+  }
+  assertEq(consonant('seat', 'sheet', [43, 66, 100]), 'good', 'the vowel also needs support');
+  assertEq(consonant('seat', 'sheep', [43, 100, 100]), 'good', 'two changed consonants');
+  assertEq(consonant('beat', 'beet', [100, 40, 100]), 'good', 'overlapping vowel spellings');
+  assertEq(consonant('seat', 'sheet', [100, 100, 32]), 'good', 'a weak final sound cannot confirm an onset');
+  assertEq(consonant('right', 'light', [33, 60, 100, 100]), 'good', 'unexpected phone count');
   const fan = tokenizePassage('Say fan again.');
   const van = (scores: number[], confidence?: number, first?: string) =>
     result('Say van again', [{ ...unnamed, Word: 'fan',

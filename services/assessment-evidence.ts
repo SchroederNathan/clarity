@@ -9,11 +9,11 @@ function soundSlots(word: string) {
     .replace(/ch/g, 'tʃ').replace(/sh/g, 'ʃ').replace(/th/g, 'θ')
     .replace(/c(?=[aou])/g, 'k').replace(/j/g, 'dʒ').replace(/r/g, 'ɹ')
     .replace(/([^aeiou])\1/g, '$1').replace(/([^aeiou])e$/, '$1')
-    .match(/dʒ|tʃ|[aeiou]+|./g) ?? [];
+    .match(/dʒ|tʃ|igh(?=t)|[aeiou]+|./g) ?? [];
 }
 
 const vowelSymbols: Record<string, readonly string[]> = {
-  a: ['æ', 'ɑ', 'eɪ'], e: ['ɛ', 'e'], i: ['ɪ', 'aɪ'], o: ['ɑ', 'ɒ', 'oʊ'],
+  a: ['æ', 'ɑ', 'eɪ'], e: ['ɛ', 'e'], i: ['ɪ', 'aɪ'], igh: ['aɪ'], o: ['ɑ', 'ɒ', 'oʊ'],
   u: ['ʌ', 'ʊ', 'u'], ee: ['i', 'iː'], ea: ['i', 'iː', 'ɛ'], oa: ['oʊ', 'əʊ'],
 };
 
@@ -26,7 +26,13 @@ function supportsContrast(
   const right = soundSlots(heard);
   if (left.length !== right.length || left.length !== word.soundScores?.length) return false;
   const slot = left.findIndex((s, i) => s !== right[i]);
-  if (slot < 0 || left.some((s, i) => i !== slot && s !== right[i])) return false;
+  if (slot < 0) return false;
+  // An initial consonant contrast can share a long E despite different
+  // spelling (seat/sheet). Require support for the unchanged vowel.
+  const sharedVowel = slot === 0 && !vowelSymbols[left[0]] && !vowelSymbols[right[0]] &&
+    ((left[1] === 'ee' && right[1] === 'ea') || (left[1] === 'ea' && right[1] === 'ee')) &&
+    (word.soundScores[1] ?? 0) >= 80;
+  if (left.some((s, i) => i !== slot && !(i === 1 && sharedVowel) && s !== right[i])) return false;
   const from = left[slot];
   const to = right[slot];
   // Named N-best candidates can confirm a change even when Azure gives
@@ -48,7 +54,7 @@ function supportsContrast(
   if (score == null || score >= 80) return false;
   const families = [
     ['p', 'b'], ['t', 'd'], ['k', 'g'], ['f', 'v'], ['s', 'z', 'ʃ'], ['tʃ', 'dʒ'],
-    ['l', 'ɹ'], ['v', 'w'], ['θ', 's', 't', 'f'],
+    ['l', 'ɹ'], ['v', 'w'], ['v', 'b'], ['θ', 's', 't', 'f'],
   ];
   const consonant = families.some(group => group.includes(from) && group.includes(to));
   if (tentative) {
