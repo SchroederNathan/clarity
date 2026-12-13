@@ -26,6 +26,7 @@ export type Take = {
   voice: string;
   locale: string;
   rotatedVoice?: true;
+  pairedOmissions?: true;
   passageId: string;
   reference: string;
   targetWpm: number;
@@ -149,6 +150,38 @@ export function generateRotatedTake(speaker: Speaker, seed: number, session: num
   const index = speakers.findIndex(s => s.id === speaker.id);
   const { voice, locale } = speakers[(index + seed + session - 1) % speakers.length];
   return { ...take, voice, locale, rotatedVoice: true };
+}
+
+/** All voices read the same passage at the same requested pace. Restore
+ * skipped words for odd sessions without changing other word durations. */
+export function generateOmissionPair(speaker: Speaker, seed: number, session: number): Take {
+  const pair = Math.ceil(session / 2);
+  const profile = speakers.find(s => s.id === 'alex')!;
+  const base = generateTake(profile, seed, pair);
+  const { words, norms, matchableIndices } = tokenizePassage(base.reference);
+  const omitted = session % 2 ? [] : [...base.omitted];
+  if (session % 2 === 0 && !omitted.length) {
+    // An ordinary read can have a perfect day. A paired test needs a
+    // difference or the two identical takes would be a false control.
+    const candidates = matchableIndices.slice(1, -1).filter(i =>
+      norms[i].length <= 4 && norms[i] !== norms[i - 1] && norms[i] !== norms[i + 1]);
+    if (!candidates.length) throw new Error('No interior word available for the omission pair');
+    const random = randomFor('omission', seed, pair);
+    omitted.push(candidates[Math.floor(random() * candidates.length)]);
+  }
+  const durations = new Map(base.tokens.map(t => [t.index, t.endMs - t.startMs]));
+  let clock = 0;
+  const tokens: Take['tokens'] = [];
+  for (const index of matchableIndices) {
+    if (omitted.includes(index)) continue;
+    const startMs = clock;
+    clock += durations.get(index) ?? Math.round(60_000 / base.wpm);
+    tokens.push({ text: words[index], kind: 'word', index, pauseBeforeMs: 0, startMs, endMs: clock });
+  }
+  return {
+    ...base, session, speaker: speaker.id, voice: speaker.voice, locale: speaker.locale,
+    pairedOmissions: true, tokens, omitted,
+  };
 }
 
 // Vary place, manner, voicing and vowel quality across all ten voices. Use

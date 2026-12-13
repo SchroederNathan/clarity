@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
 import { tokenizePassage } from '@/lib/passage-text';
-import { generateContrast, generateRotatedTake, generateTake, speakers } from './speakers';
+import { generateContrast, generateOmissionPair, generateRotatedTake, generateTake, speakers } from './speakers';
 
 assert.equal(new Set(speakers.map((speaker) => speaker.id)).size, 10);
 for (const seed of [0, 42, 2 ** 32 - 1]) {
@@ -94,4 +94,32 @@ for (const speaker of speakers) {
     assert.equal(token.startMs, original.startMs);
   }
 }
-console.log('Voice profiles passed (10 speakers, 1,000 seeded takes and 10 contrast pairs).');
+let perfectReads = 0;
+for (let pair = 1; pair <= 100; pair++) {
+  const original = generateTake(speakers[0], 1337, pair);
+  if (!original.omitted.length) perfectReads++;
+  const altered = generateOmissionPair(speakers[0], 1337, pair * 2);
+  if (original.omitted.length) {
+    assert.deepEqual(altered.omitted, original.omitted);
+    assert.deepEqual(altered.tokens, original.tokens);
+  } else assert.equal(altered.omitted.length, 1);
+  for (const speaker of speakers) {
+    const first = generateOmissionPair(speaker, 1337, pair * 2 - 1);
+    const second = generateOmissionPair(speaker, 1337, pair * 2);
+    assert.deepEqual(first.omitted, []);
+    assert.deepEqual(second.omitted, altered.omitted);
+    assert.equal(first.voice, speaker.voice);
+    assert.equal(second.locale, speaker.locale);
+    assert.equal(first.reference, original.reference);
+    assert.equal(second.reference, first.reference);
+    assert.equal(first.wpm, original.wpm);
+    assert.equal(second.wpm, first.wpm);
+    assert.deepEqual(second.tokens, altered.tokens);
+    const durations = (take: typeof first) => take.tokens.filter(t => !second.omitted.includes(t.index))
+      .map(t => [t.index, t.text, t.endMs - t.startMs]);
+    assert.deepEqual(durations(first), durations(second));
+    assert.deepEqual(first.tokens.map(t => t.index), tokenizePassage(first.reference).matchableIndices);
+  }
+}
+assert.ok(perfectReads > 0, 'exercise the fallback for an unaltered script');
+console.log('Voice profiles passed (10 speakers, 1,000 seeded takes, 10 contrast pairs and 1,000 omission pairs).');
