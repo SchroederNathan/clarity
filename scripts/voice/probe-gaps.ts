@@ -10,7 +10,7 @@ const phrases = [
 ].map(text => text.split(' '));
 
 function counts() {
-  return { trials: 0, complete: 0, skippedWords: 0, detected: 0, baselineFlags: 0,
+  return { trials: 0, complete: 0, skippedWords: 0, detected: 0, baselineFlags: 0, editedFlags: 0,
     newBefore: 0, newAfter: 0, trialsWithNewAfter: 0, cleared: 0 };
 }
 
@@ -39,8 +39,10 @@ for (const control of controls) {
     const missed = omitted.filter(i => !altered.has(i));
     // Compare the same original display positions on both sides of the gap.
     const before: number[] = [], after: number[] = [], cleared: number[] = [];
+    const editedFlags: number[] = [];
     for (const i of matchableIndices) {
       const flagged = altered.has(i < index ? i : i + phrase.length);
+      if (flagged) editedFlags.push(i);
       if (flagged && !baseline.has(i)) (i < index ? before : after).push(i);
       if (!flagged && baseline.has(i)) cleared.push(i);
     }
@@ -49,11 +51,12 @@ for (const control of controls) {
     stats.skippedWords += omitted.length;
     stats.detected += omitted.length - missed.length;
     stats.baselineFlags += baseline.size;
+    stats.editedFlags += editedFlags.length;
     stats.newBefore += before.length;
     stats.newAfter += after.length;
     if (after.length) stats.trialsWithNewAfter++;
     stats.cleared += cleared.length;
-    return { missed, before, after, cleared };
+    return { missed, baselineFlags: [...baseline], editedFlags, before, after, cleared };
   }
   trials.push({
     name, phrase: phrase.join(' '), omitted, whole: compare(whole, score.whole),

@@ -430,6 +430,8 @@ try {
   const swapped = JSON.parse(contrastResult.stdout);
   assert.equal(contrastResult.status, 1, 'forgiving a real swap is a finding');
   assert.equal(swapped.whole.neither, 1, 'preserve indistinguishable targets in the denominator');
+  assert.deepEqual(swapped.trials[0].whole.baselineFlags, []);
+  assert.deepEqual(swapped.trials[0].whole.editedFlags, []);
   assert.deepEqual(swapped.whole, swapped.streamed);
   assert.equal(swapped.trials[0].index, 2, 'report display positions across punctuation');
   assert.equal(swapped.trials[0].replacement, 'right');
@@ -439,11 +441,19 @@ try {
   const distinct = swaps();
   assert.equal(distinct.status, 0, distinct.stderr || distinct.stdout);
   assert.equal(JSON.parse(distinct.stdout).whole.alteredOnly, 1);
+  assert.equal(JSON.parse(distinct.stdout).whole.editedFlags, 0, 'exclude the swapped position');
   assert.equal(JSON.parse(distinct.stdout).streamed, null, 'no invented callbacks on legacy recordings');
   contrast('think', 'a sink again');
   assert.equal(JSON.parse(swaps().stdout).whole.cleanOnly, 1);
   contrast('think', 'a horse again');
   assert.equal(JSON.parse(swaps().stdout).whole.both, 1, 'a flag on both readings earns no credit');
+  contrast('think', 'a think');
+  const truncated = JSON.parse(swaps().stdout);
+  assert.deepEqual(truncated.trials[0].whole.baselineFlags, [3]);
+  assert.deepEqual(truncated.trials[0].whole.editedFlags, [3], 'show a preexisting error on both readings');
+  assert.equal(truncated.whole.baselineFlags, 1);
+  assert.equal(truncated.whole.editedFlags, 1);
+  assert.equal(truncated.whole.newFalseFlags, 0);
   assert.match(swaps(controls, '-1').stderr, /Usage/);
   const gapFixture = (transcript: string, phrases = true, reference = 'Red — fox jumps very high.') => {
     const speech = timed(transcript, 0, 1200);
@@ -462,6 +472,7 @@ try {
   assert.equal(gap.omitted.length, gap.phrase.split(' ').length);
   assert.equal(gapResult.whole.detected, gap.omitted.length);
   assert.equal(gapResult.whole.complete, 1, 'flag only the unspoken phrase');
+  assert.equal(gapResult.whole.editedFlags, 0, 'exclude the entire injected gap');
   assert.equal(gapRun.status, 0);
   assert.equal(gaps(reader).stdout, gapRun.stdout);
   assert.equal(readFileSync(join(reader, 'case.json'), 'utf8'), gapInput);
@@ -474,6 +485,10 @@ try {
   gapFixture('red fox jumps');
   const lostEnding = JSON.parse(gaps().stdout);
   assert.equal(lostEnding.whole.baselineFlags, 2);
+  assert.equal(lostEnding.whole.editedFlags, 3);
+  assert.deepEqual(lostEnding.trials[0].whole.baselineFlags, [4, 5]);
+  assert.deepEqual(lostEnding.trials[0].whole.editedFlags, [3, 4, 5],
+    'count all unchanged words in the original coordinates, including existing flags');
   assert.deepEqual(lostEnding.trials[0].whole.after, [3],
     'only the newly lost word counts, at its original display position');
   assert.equal(lostEnding.whole.trialsWithNewAfter, 1);

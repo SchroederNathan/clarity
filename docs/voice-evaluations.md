@@ -448,6 +448,12 @@ positions. `cleared` lists original flags that disappeared. All positions
 start at zero and include punctuation-only tokens. An incomplete trial
 in either whole or streamed scoring exits with status 1.
 
+In both the substitution and gap probes, `baselineFlags` and `editedFlags`
+list every flagged **unchanged** word in the original display positions.
+The summaries count those flags. Compare each list across revisions.
+For example, fixing a flag only in the original passage makes the same
+flag look new in the edited trial even if its judgment stayed the same.
+
 All three human reference probes reject duplicate WAVs within a batch.
 Recognition and its original vocabulary hints stay fixed. These trials
 measure reference matching. The recordings provide no expert pronunciation labels.

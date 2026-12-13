@@ -20,7 +20,8 @@ for (const [a, b] of [
 }
 
 function counts() {
-  return { targets: 0, alteredOnly: 0, cleanOnly: 0, both: 0, neither: 0, newFalseFlags: 0 };
+  return { targets: 0, alteredOnly: 0, cleanOnly: 0, both: 0, neither: 0,
+    baselineFlags: 0, editedFlags: 0, newFalseFlags: 0 };
 }
 
 const { seed, recordings, controls } = humanControls('probe-substitutions.ts');
@@ -53,11 +54,15 @@ for (const control of controls) {
     const before = flags(take.reference), after = flags(reference);
     const clean = before.has(index), altered = after.has(index);
     const outcome = altered ? clean ? 'both' : 'alteredOnly' : clean ? 'cleanOnly' : 'neither';
-    const extra = [...after].filter(i => i !== index && !before.has(i));
+    const baselineFlags = [...before].filter(i => i !== index);
+    const editedFlags = [...after].filter(i => i !== index);
+    const extra = editedFlags.filter(i => !before.has(i));
     stats.targets++;
     stats[outcome]++;
+    stats.baselineFlags += baselineFlags.length;
+    stats.editedFlags += editedFlags.length;
     stats.newFalseFlags += extra.length;
-    return { outcome, extra };
+    return { outcome, baselineFlags, editedFlags, extra };
   };
   const score = referenceFlags(control);
   trials.push({
