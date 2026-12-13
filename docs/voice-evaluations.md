@@ -15,6 +15,7 @@ Run from the repository root after `bun install --frozen-lockfile`.
 | `bun run eval:voice --seed 42 --sessions 50 --strict` | Reproducible 500-session check. |
 | `bun run test:voice:audio` | Check noise, silence, timing and a fixed clean take through Apple recognition. |
 | `bun run eval:voice --audio --seed 1337` | Synthesize and transcribe 50 WAV files. |
+| `bun run eval:voice --audio --contrasts` | Give each of ten voices a clean read and a second read with five similar-sounding words swapped. |
 | `bun run eval:voice --audio --speaker sarah --session 5 --seed 42` | Regenerate just one take. |
 | `bun run eval:voice --retranscribe <directory>` | Run Apple recognition again on the identical saved audio. |
 | `bun run eval:voice:human` | Fetch and verify ten LibriSpeech controls on first use, then run Apple recognition locally. |
@@ -114,6 +115,13 @@ then replay the original batch and try a fresh seed.
   result. `basicFlaggedAlternates` shows what the live transcript flagged
   on the same takes, including in detailed runs. Basic alignment accepts some
   similar spellings, so only detailed runs fail for a missed alternate.
+- **Paired targets** compare each swapped position with the same position in
+  the clean read. Odd sessions are controls. The next even session uses the
+  same voice, words, requested rate and planned timings with five changes.
+  Only `alteredOnly` flags distinguish the swap correctly. `both` catches a
+  judge that flags the same target regardless of what was said. `cleanOnly`
+  and `neither` record the other two outcomes. Incomplete pairs do not
+  contribute to this metric. Synthesis can vary between the two recordings.
 - **Assessment coverage** reports the fraction of reference positions
   mapped to Azure word results. Positions that kept live fallback judgments
   count as missing. Unanchored provider words are counted separately.

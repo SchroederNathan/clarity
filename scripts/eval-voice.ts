@@ -97,6 +97,8 @@ async function evaluate(input: Input, path: string, wav?: Uint8Array, replay = f
   if (!replay) save(join(path, 'report.json'), details);
   const row: Finding = {
     speaker: take.speaker, session: take.session, judgment, recognition: edits, path,
+    contrastPair: !('recording' in take) && take.passageId === 'drill-contrast'
+      ? JSON.stringify([take.seed, take.speaker, Math.ceil(take.session / 2), take.reference]) : undefined,
     basic: details.basic, coverage: details.coverage,
     record: historyRecord(take, result, judgment),
   };

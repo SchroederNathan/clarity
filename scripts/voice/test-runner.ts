@@ -53,6 +53,15 @@ try {
   const replay = cli('--replay', folder, '--strict');
   assert.equal(replay.status, 0, replay.stderr);
   assert.deepEqual(JSON.parse(replay.stdout), summary.totals);
+  assert.equal(summary.totals.pairedTargets, null);
+  const paired = cli('--seed', '42', '--contrasts');
+  assert.equal(paired.status, 0, paired.stderr);
+  const pairedFolder = paired.stdout.match(/output\/voice-eval\/scripted-contrasts-42-\w+/)![0];
+  const metrics = JSON.parse(readFileSync(join(dir, pairedFolder, 'summary.json'), 'utf8')).totals;
+  assert.deepEqual(metrics.pairedTargets, {
+    targets: 50, alteredOnly: metrics.flaggedAlternates, cleanOnly: 0, both: 0, neither: 50 - metrics.flaggedAlternates,
+  });
+  assert.deepEqual(JSON.parse(cli('--replay', pairedFolder).stdout), metrics);
   assert.match(cli('--retranscribe', folder).stderr, /requires saved audio/);
   assert.match(cli('--retranscribe', folder, '--azure').stderr, /accepts only --strict/);
   assert.match(cli('--retranscribe', folder, '--replay', folder).stderr, /accepts only --strict/);

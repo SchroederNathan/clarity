@@ -9,6 +9,7 @@ import type { Take } from './speakers';
 export type Finding = {
   speaker: string;
   session: number;
+  contrastPair?: string;
   path: string;
   judgment: Judgment;
   basic?: Judgment;
@@ -29,6 +30,29 @@ export function historyRecord(take: Take | Recording, result: SessionResult, { c
     pauseCount: result.pauseCount ?? undefined, longestPauseMs: result.longestPauseMs ?? undefined,
     source: result.source, wordCounts: coach.wordCounts, challengingWords: coach.challengingWords,
   };
+}
+
+// A flag on both recordings is not evidence of detecting the change. Count
+// both halves, keyed by speaker, seed, pair and reference, even on replay.
+export function pairedTargets(rows: Pick<Finding, 'contrastPair' | 'session' | 'judgment'>[]) {
+  const controls = new Map(rows.filter(r => r.contrastPair && r.session % 2 === 1)
+    .map(r => [r.contrastPair, r.judgment]));
+  const counts = { targets: 0, alteredOnly: 0, cleanOnly: 0, both: 0, neither: 0 };
+  for (const row of rows) {
+    if (!row.contrastPair || row.session % 2 !== 0) continue;
+    const control = controls.get(row.contrastPair);
+    if (!control) continue;
+    for (const { index, verdict } of row.judgment.alternateVerdicts) {
+      const clean = control.falseFlags.some(f => f.index === index);
+      const altered = verdict !== 'good';
+      counts.targets++;
+      if (clean && altered) counts.both++;
+      else if (clean) counts.cleanOnly++;
+      else if (altered) counts.alteredOnly++;
+      else counts.neither++;
+    }
+  }
+  return counts.targets ? counts : null;
 }
 
 function totals(rows: Finding[]) {
@@ -81,6 +105,7 @@ function totals(rows: Finding[]) {
     fillerEvents: eventTotals('fillers'), markerEvents: eventTotals('markers'),
     injectedAlternates: sum(j => j.expected.alternates),
     flaggedAlternates: sum(flaggedAlternates),
+    pairedTargets: pairedTargets(rows),
     basicFlaggedAlternates: basic.every(j => j !== undefined)
       ? basic.reduce((n, j) => n + flaggedAlternates(j), 0) : null,
     missedAlternates: rows.every(r => r.record.source === 'azure') ? sum(j => j.missedAlternates!.length) : null,
