@@ -423,6 +423,13 @@ function nonExactCost(
     return { cost: SUBSTITUTION_COST, kind: null };
   }
 
+  // A long auxiliary makes "should" and "shouldn't" close enough for
+  // fuzzy spelling. The missing negative changes what was said.
+  if ((reference.endsWith("n't") && contractedForm(token.norm, 'not') === reference) ||
+      (token.norm.endsWith("n't") && contractedForm(reference, 'not') === token.norm)) {
+    return { cost: SUBSTITUTION_COST, kind: null };
+  }
+
   const distance = editDistance(token.norm, reference);
   const ratio = distance / Math.max(token.norm.length, reference.length, 1);
   if (ratio <= 0.34) {
@@ -713,6 +720,19 @@ export class PassageAligner {
           }
           if (spoken[i] === joinedWritten[j] || spoken[i] === contractions[j]) {
             update(i + 1, j + 2, cell.cost - credit, i, j, { kind: 'match', matchKind: 'exact', pair: 'written' });
+          }
+          // "We really are ready" can come back as "we're ready". Keep
+          // the omitted word visible without losing both halves of the
+          // contraction. Do not move a valid adjacent match across a gap.
+          if (isFinal && first.norm.includes("'") && j + 2 < written.length &&
+              contractions[j] !== first.norm && first.norm === contractedForm(written[j], written[j + 2]) &&
+              ((i > 0 && spoken[i - 1] === written[j - 1]) ||
+                (i + 1 < spoken.length && spoken[i + 1] === written[j + 3])) &&
+              this.refDisplay[this.anchorRef + j + 2] === this.refDisplay[this.anchorRef + j] + 2 &&
+              !/[.!?,;:]$/.test(this.tokenized.words[this.refDisplay[this.anchorRef + j]]) &&
+              !/[.!?,;:]$/.test(this.tokenized.words[this.refDisplay[this.anchorRef + j + 1]])) {
+            update(i + 1, j + 3, cell.cost + DELETION_COST - credit, i, j,
+              { kind: 'match', matchKind: 'exact', pair: 'written', skipAt: 1 });
           }
           // Initialisms can arrive as one token on either side of the
           // alignment. Require every letter in order, without fuzzy joins.

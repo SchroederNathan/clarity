@@ -415,6 +415,31 @@ section('expanded pronoun contractions in speech recognition');
   assertEq(separated.refWordStatuses()[0], 'skipped', 'do not cross a pause to make a contraction');
 }
 
+section('a contracted word cannot hide a skip or reverse a negative');
+{
+  const read = (reference: string, transcript: string) => {
+    const a = new PassageAligner(tokenizePassage(reference));
+    a.handleEvent(ev(transcript, true, 2000));
+    return a.refWordStatuses();
+  };
+  assertEq(read('We really are ready.', "We're ready."), ['matched', 'skipped', 'matched', 'matched'],
+    'preserve both spoken words around one omitted word');
+  assertEq(read('Yes they still are.', "Yes they're."), ['matched', 'matched', 'skipped', 'matched'],
+    'a preceding anchor can locate the contraction');
+  assertEq(read('We are are ready.', "We're ready."), ['matched', 'matched', 'skipped', 'matched'],
+    'an adjacent contraction keeps its original position');
+  for (const reference of ['We stopped. Are they ready?', 'We still — are ready.', 'We still truly are ready.']) {
+    const states = read(reference, "We're ready.");
+    assert(states[0] !== 'matched' || states[2] !== 'matched', 'no unsafe jump across ' + reference);
+  }
+  for (const [first, second] of [["shouldn't", 'should'], ["wouldn't", 'would'], ["can't", 'can']]) {
+    for (const [written, heard] of [[first, second], [second, first]]) {
+      assertEq(read('We ' + written + ' wait.', 'we ' + heard + ' wait')[1], 'skipped',
+        'do not accept ' + heard + ' for ' + written);
+    }
+  }
+}
+
 section('joined and separated initials');
 {
   const a = new PassageAligner(tokenizePassage('Check the L. C. D. screen.'));
