@@ -227,11 +227,18 @@ of at least 0.75. A pause, a filler, a discourse marker or an ambiguous
 ending blocks this correction. The recovered times can anchor an
 assessment. Words already in the right positions keep their timing.
 
-With a less complete reading and the cursor still at the start, Stop
-can instead locate the reader using two
-nonoverlapping pairs of unique, literal first-choice words. Each pair
-needs a word of at least four letters and both confidences must reach
-0.75. Each recovered word must keep its original start and end times.
+If just the last word has low confidence, the preceding words can
+still locate the phrase. At least four strong words must come before
+it and establish a unique ending on their own. The last word must still
+match the text literally and have a positive confidence score. Stop
+preserves its usual verdict, including a match established by replaying
+the completed transcript. An unmatched last word keeps its original
+timing and remains unmatched.
+
+With a less complete reading and the cursor still at the start, Stop can
+instead use two nonoverlapping pairs of unique, literal first-choice words.
+Each pair needs a word of at least four letters and both confidences must
+reach 0.75. Each recovered word must keep its original start and end times.
 A fuzzy match between the pairs stays unmatched.
 
 An unrelated alternative at the start can prevent that alignment
