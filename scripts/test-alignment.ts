@@ -169,6 +169,29 @@ section('a repeated phrase after a recognition dropout');
   assertEq(b.committedInsertions.map(i => i.norm), ['sorry', 'we', 'then'], 'the aside remains extra speech');
 }
 
+section('a final phrase can corroborate a longer recognition gap');
+{
+  const gap = 'I have a quiet little house near the lake where my children play every summer.';
+  const ending = 'Wind stirs the trees. Daylight returns at dawn.';
+  const read = (reference: string, spoken: string, isFinal = true) => {
+    const a = new PassageAligner(tokenizePassage('We begin. ' + reference));
+    a.handleEvent(ev('we begin', true, 500));
+    a.beginSegment(1);
+    a.handleEvent(ev(spoken, isFinal, 3900));
+    return a;
+  };
+  const full = gap + ' ' + ending;
+  const a = read(full, ending);
+  assert(a.isComplete, 'a unique ending supported by a second phrase bridges a long dropout');
+  assertEq(a.matchedCount, 10, 'only the two heard portions count');
+  assert(a.refWordStatuses().slice(2, 17).every(s => s === 'skipped'), 'all fifteen missing positions stay skipped');
+  assert(!read(full, ending, false).isComplete, 'an interim does not trigger the longer lookahead');
+  assertEq(read(full, 'returns at dawn').currentWordIndex, 2, 'a lone ending is insufficient');
+  assertEq(read(full, 'Wind stirs the trees daylight and the').currentWordIndex, 2, 'common words do not extend the search');
+  assertEq(read(ending + ' ' + full, ending).currentWordIndex, 10, 'a repeated ending stays at its first occurrence');
+  assertEq(read(gap + ' ' + full, ending).currentWordIndex, 2, 'the extended search is bounded');
+}
+
 section('a noisy repeated clause without any late exact bigram');
 {
   const first = 'Peter Piper picked a peck of pickled peppers. A peck of pickled peppers Peter Piper picked.';

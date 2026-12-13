@@ -170,6 +170,27 @@ function lastPhraseEnd(spoken: string[], written: string[]): number {
   return -1;
 }
 
+// Recognition sometimes compresses a whole clause into one or two words.
+// Probe one extra lookahead window, and open it only up to a unique exact
+// ending supported by an earlier nearby phrase. A reader stopping early or
+// repeating the same ending must not jump to a later occurrence.
+function extendedPhraseEnd(spoken: string[], written: string[], start: number, end: number): number | null {
+  if (end >= written.length || spoken.length < 5) return null;
+  const tail = spoken.slice(-3);
+  if (!tail.some(word => word.length >= 4)) return null;
+  const limit = Math.min(written.length, end + ALIGNMENT_LOOKAHEAD);
+  let found: number | null = null;
+  for (let i = start; i + tail.length <= limit; i++) {
+    if (!tail.every((word, j) => written[i + j] === word)) continue;
+    if (i + tail.length <= end || found != null) return null;
+    found = i;
+  }
+  if (found == null) return null;
+  const before = spoken.slice(-tail.length - ALIGNMENT_LOOKAHEAD, -tail.length);
+  const context = written.slice(Math.max(start, found - 2 * ALIGNMENT_LOOKAHEAD), found);
+  return lastPhraseEnd(before, context) >= 0 ? found + tail.length : null;
+}
+
 // Noisy speech can lose every exact bigram in a repeated passage. Look for
 // a longer sequence beyond the last one. Five of six words must agree,
 // including two exact words and a distinctive exact ending. Only allow a
@@ -523,21 +544,25 @@ export class PassageAligner {
 
   private alignPending(tokens: Token[], isFinal: boolean): AlignmentResult {
     const pendingTokens = tokens.slice(this.pendingStart(tokens));
-    const referenceEnd = Math.min(
+    const spoken = pendingTokens.map(t => spokenForm(t.raw, t.norm));
+    const normalEnd = Math.min(
       this.refNorms.length,
       this.anchorRef + pendingTokens.length + ALIGNMENT_LOOKAHEAD,
     );
+    const extension = isFinal ? extendedPhraseEnd(spoken, this.refForms, this.anchorRef, normalEnd) : null;
+    const referenceEnd = extension ?? normalEnd;
     const references = this.refNorms.slice(this.anchorRef, referenceEnd);
     const written = this.refForms.slice(this.anchorRef, referenceEnd);
     const joinedWritten = written.slice(0, -1).map((word, j) => word + written[j + 1]);
-    const spoken = pendingTokens.map(t => spokenForm(t.raw, t.norm));
     const exactEnd = lastPhraseEnd(spoken, written);
-    const noisyEnd = isFinal ? lastNoisyPhraseEnd(spoken, written, exactEnd) : -1;
-    const phraseEnd = Math.max(exactEnd, noisyEnd);
+    const recoveredEnd = extension != null ? spoken.length - 1
+      : isFinal ? lastNoisyPhraseEnd(spoken, written, exactEnd) : -1;
+    const phraseEnd = Math.max(exactEnd, recoveredEnd);
     // In a corroborated span, let a match offset one dropped reference
     // position. This only chooses a path. Missing words stay skipped and
     // the extra credit is reversed before comparing native alternatives.
-    const recoveryCredit = (i: number) => i > exactEnd && i <= noisyEnd ? DELETION_COST : 0;
+    const recoveryStart = extension != null ? spoken.length - 2 * ALIGNMENT_LOOKAHEAD : exactEnd + 1;
+    const recoveryCredit = (i: number) => i >= recoveryStart && i <= recoveredEnd ? DELETION_COST : 0;
     const insertionCosts = spoken.map((_, i) => i <= phraseEnd ? ANCHORED_INSERTION_COST : INSERTION_COST);
     const rows = pendingTokens.length + 1;
     const columns = references.length + 1;
