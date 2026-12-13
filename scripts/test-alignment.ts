@@ -537,6 +537,40 @@ section('one changed word between two phrases after a skip');
   }
 }
 
+section('short words before a distinctive phrase after a skip');
+{
+  function read({ weak = '', pause = false, reranked = false, gap = 'at the end of the day' } = {}) {
+    const a = new PassageAligner(tokenizePassage(
+      'How on earth ' + gap + ' are we to know where the last bus turns into our street?',
+    ));
+    let time = 0;
+    for (const [i, text] of ['how on earth are we to', 'know where', 'the last buzz', 'turns into our street'].entries()) {
+      if (pause && i === 2) time += 1500;
+      const segments = text.split(' ').map(segment => ({
+        segment, startTimeMillis: time, endTimeMillis: time += 300, confidence: segment === weak ? 0.6 : 0.93,
+      }));
+      a.handleEvent({ ...ev(text, true, time, segments),
+        ...(reranked && i === 1 ? { nativeTop: { transcript: 'no where' } } : {}) });
+    }
+    return a;
+  }
+  const a = read();
+  const live = a.timeline.slice();
+  const scored = a.forScoring();
+  assertEq(scored.timeline.map(t => t?.startMsInSegment ?? null),
+    [0, 300, 600, ...Array(6).fill(null), 900, 1200, 1500, 1800, 2100, 2400, 2700, null, 3300, 3600, 3900, 4200],
+    'the later phrase locates “are we to” without crediting the gap or the wrong word');
+  assertEq(scored.committedInsertions.map(t => [t.norm, t.substitutionMatchableIndex, t.startMsInSegment]),
+    [['buzz', 16, 3000]], 'keep the separate attempt at bus');
+  assertEq(liveProgress(scored, 6000).paceWpm, 150, 'count all fifteen attempts once');
+  assertEq(a.timeline, live, 'scoring leaves the live cursor in place');
+  for (const b of [
+    ...['are', 'we', 'to', 'know', 'buzz'].map(weak => read({ weak })),
+    read({ pause: true }), read({ reranked: true }), read({ gap: 'just we to know where the last bus' }),
+  ]) assert(!b.forScoring().committedInsertions.some(t => t.norm === 'buzz' && t.substitution),
+    'an uncertain start, interrupted phrase or ambiguous gap cannot place the attempt');
+}
+
 section('a spoken hesitation stays between two phrases after a skip');
 {
   function read({ hesitation = 'um', weak = '', pause = false, rerank = false } = {}) {

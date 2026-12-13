@@ -1575,16 +1575,25 @@ export class PassageAligner {
     // If the first difference could itself be the changed word and
     // the skip could come later, neither interpretation is unique. An
     // uncertain word cannot resolve that ambiguity on its own.
-    const context = words.slice(start + 1, uncertain ? at : at + 1);
-    if (context.every((w, k) => w === this.refForms[start + 1 + k])) return null;
+    const ambiguous = words.slice(start + 1, at).every((w, k) => w === this.refForms[start + 1 + k]);
+    if (ambiguous && (uncertain || words[at] === this.refForms[at])) return null;
     const attempt = this.committedInsertions.find(t => t.startMsInSegment === spoken.startMs &&
       t.endMsInSegment === spoken.endMs && t.norm === spoken.norm);
     if (!attempt) return null;
 
     const confirmed = joined.confirmedWords(tokens, 'resume');
-    if (!confirmed.has(end) || !confirmed.has(end + 1) ||
-        ![...confirmed].some(i => i > index && confirmed.has(i + 1) &&
-          (this.refForms[i].length >= 4 || this.refForms[i + 1].length >= 4))) return null;
+    // In “are we to know”, the first distinctive pair can occur a
+    // little later. Only bridge literal, confident short words before
+    // that pair. The disputed word cannot help locate this opening.
+    let first = end;
+    while (!confirmed.has(first) || !confirmed.has(first + 1)) {
+      const t = tokens[first - gap];
+      if (uncertain || ambiguous || first - end >= 3 || first + 2 >= index ||
+          t.norm.length > 3 || t.confidence == null || !(t.confidence >= 0.75 && t.confidence <= 1)) return null;
+      first++;
+    }
+    if (![...confirmed].some(i => i > index && confirmed.has(i + 1) &&
+        (this.refForms[i].length >= 4 || this.refForms[i + 1].length >= 4))) return null;
     // Two independently timed phrases can locate the surrounding words
     // without identifying the sound between them. Leave it unassigned.
     if (uncertain && (attempt.substitution ||
