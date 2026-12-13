@@ -68,9 +68,15 @@ function supportsContrast(
       !vowelSymbols[from].some(s => vowelSymbols[to].includes(s)));
 }
 
-function clearSoundConflict(word: MappedWord) {
+function clearSoundConflict(word: MappedWord, confident: boolean) {
   return word.phonemes?.some(p => {
     const best = p.heard?.[0];
+    // The stressed and unstressed rhotic vowels differ in stress. In a
+    // multisyllabic word that alone need not mean a different sound.
+    if (confident && (word.syllables?.length ?? 0) > 1 &&
+        ((p.phoneme === 'ɝ' && best?.phoneme === 'ɚ') || (p.phoneme === 'ɚ' && best?.phoneme === 'ɝ'))) {
+      return false;
+    }
     const expected = p.heard?.find(c => c.phoneme === p.phoneme);
     return best && best.score >= 80 && best.score - (expected?.score ?? 0) >= 40;
   });
@@ -139,8 +145,9 @@ export function reconcileAssessment(
         live.segmentIndex === chunk.segmentIndex && live.heardNorm === norms[display] &&
         (live.confidence == null || live.confidence === -1 || (live.confidence >= 0.5 && live.confidence <= 1)) &&
         word.score != null && word.score >= 30 && scores && scores.length >= 2 &&
-        scores.some(s => s != null && s >= (confident ? 50 : 70)) && !scores.some(s => s == null || s < 15) &&
-        !clearSoundConflict(word)) {
+        !scores.some(s => s == null || s < 15) && !clearSoundConflict(word, confident) &&
+        (scores.some(s => s != null && s >= (confident ? 50 : 70)) ||
+         (confident && word.score >= 40 && scores.every(s => s != null && s >= 40)))) {
       // Avoid a categorical correction for a marginal rating contradicted
       // by exact recognition. Keep the original score and all sound detail.
       mapped.words.set(display, { ...word, verdict: 'good' });

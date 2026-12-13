@@ -564,6 +564,37 @@ section('detailed scoring cross-checks recognition and sound evidence');
     'an exact transcript cannot dismiss a severe pronunciation rating');
   assertEq(result('Say ship again', [{ ...even, Phonemes: [{ AccuracyScore: 0 }, ...even.Phonemes.slice(1)] }],
     ship, 0.99).words[1].status, 'mispronounced', 'a failed sound remains visible');
+  const uniform = { ...marginal, AccuracyScore: 44,
+    Phonemes: [44, 44, 44].map(AccuracyScore => ({ AccuracyScore })) };
+  assertEq(result('Say ship again', [uniform], ship, 0.98).words[1].status, 'good',
+    'independent recognition and consistent support across all sounds');
+  assertEq(result('Say ship again', [uniform], ship, 0.83).words[1].status, 'mispronounced',
+    'uniform scores alone are inconclusive');
+  assertEq(result('Say ship again', [uniform], ship, 0.98, 'Say shop again').words[1].status, 'mispronounced',
+    'reference-aware reranking cannot supply independent recognition');
+  const uneven = { ...uniform, Phonemes: [44, 24, 44].map(AccuracyScore => ({ AccuracyScore })) };
+  assertEq(result('Say ship again', [uneven], ship, 0.98).words[1].status, 'mispronounced',
+    'a localized weak sound remains visible');
+  const energy = tokenizePassage('Say energy again.');
+  const rhotic = { ...marginal, Word: 'energy', AccuracyScore: 40,
+    Syllables: ['en', 'er', 'gy'].map(Grapheme => ({ Grapheme, AccuracyScore: 50 })),
+    Phonemes: [
+      { Phoneme: 'ɛ', AccuracyScore: 90 }, { Phoneme: 'n', AccuracyScore: 40 },
+      { Phoneme: 'ɝ', AccuracyScore: 35, NBestPhonemes: [{ Phoneme: 'ɚ', Score: 99 }] },
+      { Phoneme: 'dʒ', AccuracyScore: 95 }, { Phoneme: 'i', AccuracyScore: 50 },
+    ] };
+  const reduced = result('Say energy again', [rhotic], energy, 0.98).words[1];
+  assertEq(reduced.status, 'good', 'a reduced rhotic vowel in a multisyllabic word');
+  assertEq(reduced.phonemes?.[2].heard?.[0].phoneme, 'ɚ', 'keep the measured vowel');
+  assertEq(reduced.score, 40, 'the numeric rating is unchanged');
+  assertEq(result('Say energy again', [rhotic], energy, 0.6).words[1].status, 'mispronounced',
+    'weak live support cannot dismiss a sound conflict');
+  assertEq(result('Say energy again', [{ ...rhotic, Syllables: [{ Grapheme: 'energy' }] }],
+    energy, 0.98).words[1].status, 'mispronounced', 'missing evidence of multiple syllables');
+  const conflict = { ...rhotic, Phonemes: [...rhotic.Phonemes.slice(0, -1),
+    { Phoneme: 'i', AccuracyScore: 40, NBestPhonemes: [{ Phoneme: 'ɪ', Score: 99 }] }] };
+  assertEq(result('Say energy again', [conflict], energy, 0.98).words[1].status, 'mispronounced',
+    'a second, unrelated sound conflict still matters');
   const thin = { ...unnamed, Word: 'thin', Phonemes: [65, 100, 100].map(AccuracyScore => ({ AccuracyScore })) };
   assertEq(result('Say sin again', [thin], tokenized, 0.05).words[1].status, 'good',
     'an uncertain replacement cannot establish a specific change from unnamed sounds');
