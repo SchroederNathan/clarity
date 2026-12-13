@@ -89,7 +89,10 @@ export function PrimaryButton({
           {body}
         </GlassView>
       ) : secondary ? (
-        <View style={[shape, { backgroundColor: colors.card, borderColor: colors.divider, borderWidth: buttons.borderWidth, opacity: disabled ? buttons.pressedOpacity : 1 }]}>
+        // Keep the icon and label under one native parent when opacity
+        // changes as sign-in unmounts. Android Fabric can otherwise try
+        // to attach the Google image twice in the same commit.
+        <View collapsable={false} style={[shape, { backgroundColor: colors.card, borderColor: colors.divider, borderWidth: buttons.borderWidth, opacity: disabled ? buttons.pressedOpacity : 1 }]}>
           {body}
         </View>
       ) : (
