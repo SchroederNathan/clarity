@@ -569,6 +569,21 @@ section('detailed scoring cross-checks recognition and sound evidence');
     'an uncertain replacement cannot establish a specific change from unnamed sounds');
   assertEq(result('Say sin again', [thin], tokenized, 0.9).words[1].status, 'mispronounced',
     'a confident direct replacement can corroborate the weak sound');
+  const fan = tokenizePassage('Say fan again.');
+  const van = (scores: number[], confidence?: number, first?: string) =>
+    result('Say van again', [{ ...unnamed, Word: 'fan',
+      Phonemes: scores.map(AccuracyScore => ({ AccuracyScore })) }], fan, confidence, first).words[1].status;
+  assertEq(van([60, 72, 100], 0.42), 'mispronounced',
+    'two independent anchors and a uniquely weak consonant support a tentative change');
+  assertEq(van([60, 72, 100], 0.42, 'They van again'), 'good',
+    'a rescored neighbour cannot anchor a tentative change');
+  assertEq(van([60, 72, 100]), 'good', 'absent confidence is not a measured fuzzy choice');
+  assertEq(van([60, 60, 100], 0.42), 'good', 'a tied minimum is not localized');
+  assertEq(van([60, 55, 100], 0.42), 'good', 'a below-average sound alone is insufficient');
+  assertEq(van([65, 90, 100], 0.42), 'good', 'a moderately supported sound needs a stronger live word');
+  const weakVowel = { ...unnamed, Phonemes: [90, 20, 100].map(AccuracyScore => ({ AccuracyScore })) };
+  assertEq(result('Say sheep again', [weakVowel], ship, 0.42).words[1].status,
+    'good', 'a uniquely weak vowel cannot confirm a tentative spelling');
   assertEq(check('sheep', marginal).status, 'mispronounced', 'fuzzy matches cannot clear flags');
   assertEq(check('ship', { ...marginal, Phonemes: assessed.Phonemes }).status, 'mispronounced', 'clear acoustic conflict remains');
   assertEq(check('ship', { ...marginal, AccuracyScore: 18 }).status, 'mispronounced', 'severe score remains');

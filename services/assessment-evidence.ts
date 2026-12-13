@@ -17,7 +17,10 @@ const vowelSymbols: Record<string, readonly string[]> = {
   u: ['ʌ', 'ʊ', 'u'], ee: ['i', 'iː'], ea: ['i', 'iː', 'ɛ'], oa: ['oʊ', 'əʊ'],
 };
 
-function supportsContrast(word: MappedWord, expected: string, heard: string, tentative: boolean) {
+function supportsContrast(
+  word: MappedWord, expected: string, heard: string,
+  { tentative, anchoredFuzzy }: { tentative: boolean; anchoredFuzzy: boolean },
+) {
   if (expected.length < 3 || heard.length < 3 || !/^[a-z]+$/.test(expected + heard)) return false;
   const left = soundSlots(expected);
   const right = soundSlots(heard);
@@ -42,12 +45,19 @@ function supportsContrast(word: MappedWord, expected: string, heard: string, ten
   // contrast if the disputed sound itself is weak. Silence, additions and
   // changed spelling alone are not evidence of a pronunciation problem.
   const score = word.soundScores[slot];
-  if (tentative || score == null || score >= 80) return false;
+  if (score == null || score >= 80) return false;
   const families = [
     ['p', 'b'], ['t', 'd'], ['k', 'g'], ['f', 'v'], ['s', 'z', 'ʃ'], ['tʃ', 'dʒ'],
     ['l', 'ɹ'], ['v', 'w'], ['θ', 's', 't', 'f'],
   ];
-  return families.some(group => group.includes(from) && group.includes(to)) ||
+  const consonant = families.some(group => group.includes(from) && group.includes(to));
+  if (tentative) {
+    // Without IPA a tentative live change needs a consonant contrast at
+    // the single weakest sound. A tie cannot pinpoint the change.
+    return anchoredFuzzy && consonant && score < 65 && left.length >= 2 &&
+      word.soundScores.every((other, i) => i === slot || (other != null && other > score));
+  }
+  return consonant ||
     (!!vowelSymbols[from] && !!vowelSymbols[to] &&
       !vowelSymbols[from].some(s => vowelSymbols[to].includes(s)));
 }
@@ -116,7 +126,8 @@ export function reconcileAssessment(
     // sound. Only lower the peak requirement when the native first choice
     // independently supports the word and both neighbours. Keep severe
     // word scores, individual sound failures and named conflicts intact.
-    const confident = anchored && !timeline[m - 1]?.alternativeOnly && !timeline[m + 1]?.alternativeOnly &&
+    const independentAnchors = anchored && !timeline[m - 1]?.alternativeOnly && !timeline[m + 1]?.alternativeOnly;
+    const confident = independentAnchors &&
       live?.confidence != null && live.confidence >= 0.9 && live.confidence <= 1;
     if (word.verdict === 'mispronounced' && live?.matchKind === 'exact' && !live.alternativeOnly &&
         live.segmentIndex === chunk.segmentIndex && live.heardNorm === norms[display] &&
@@ -130,13 +141,15 @@ export function reconcileAssessment(
       continue;
     }
     // A fuzzy spelling alone is particularly unreliable in continuous
-    // reading. Without a confident live word require a clear named change.
+    // reading. Unknown confidence still requires a clear named change.
     const tentative = live?.matchKind === 'fuzzy'
       ? live.alternativeOnly || !(live.confidence != null && live.confidence >= 0.75 && live.confidence <= 1)
       : substitute?.confidence != null && substitute.confidence !== -1 &&
         !(substitute.confidence >= 0.5 && substitute.confidence <= 1);
+    const anchoredFuzzy = independentAnchors && live?.matchKind === 'fuzzy' &&
+      live.confidence != null && live.confidence >= 0 && live.confidence < 0.75;
     if (word.verdict === 'good' && heard && anchored &&
-        supportsContrast(word, norms[display], heard, tentative)) {
+        supportsContrast(word, norms[display], heard, { tentative, anchoredFuzzy })) {
       mapped.words.set(display, { ...word, verdict: 'mispronounced' });
       continue;
     }
