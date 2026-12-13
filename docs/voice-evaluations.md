@@ -331,6 +331,14 @@ Every word after the gap needs confidence of at least 0.5, with two at
 for every spoken word at its original time and preserve the entire gap.
 These checks leave the live reading cursor alone.
 
+If the recognizer preferred “Eva” but Clarity selected “Ava” near the
+start, a later skip can still be resolved. Both versions need valid
+timing. The two words before the skip must be first choices with
+confidence of at least 0.75, and the entire ending must consist of
+first choices that pass the checks above. Every earlier word keeps its
+original reading, timing and alternatives. A hesitation blocks this
+correction.
+
 The same check can resolve an apparent aside inside that ending.
 For example, “like” in “swim like a fish” belongs to the passage.
 Each word initially counted as an aside or filler and its immediate
@@ -341,11 +349,18 @@ alternative still blocks this correction.
 In a reading with a separate mistake, a short callback can also put
 “at” inside the skip before the reader finishes “time at which”. The
 ordinary complete transcript must find two unchanged exact matches before
-the gap and two distinct, confidently timed word pairs after it. The first
-pair must immediately follow the gap. A word can move only into a confirmed
-pair at its original time. Each newly matched word must be literal, and
-other matches keep their positions. Pauses, fillers, discourse markers
-and reranked phrases block this correction.
+the gap and two distinct, confidently timed word pairs after it. A word
+can move only into a confirmed pair at its original time. Each newly
+matched word must be literal, and other matches keep their positions.
+Pauses, fillers, discourse markers and reranked phrases block this
+correction.
+
+The first pair normally follows the skip immediately. In a reading
+with one separate, confident word change, up to three short words can
+come first, as in “are we to know where”. Each must match literally,
+have at most three letters and reach 0.75 confidence. The skip must
+have a unique location even without the changed word. Both words of
+the first pair must come before that change.
 
 For three- and four-digit numbers, the aligner checks complete English
 readings such as “four hundred seventeen”, “four hundred seventeenth”
