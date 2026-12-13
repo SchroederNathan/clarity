@@ -36,6 +36,9 @@ export function normalizeToken(token: string): string {
   return token
     .toLowerCase()
     .normalize('NFKD')
+    // Treat typographic apostrophes inside a word like the straight
+    // apostrophes in a transcript. Surrounding quotation marks still drop.
+    .replace(/([a-z])[’ʼ](?=[a-z])/g, "$1'")
     .replace(/[^a-z0-9']/g, '');
 }
 

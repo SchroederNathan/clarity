@@ -378,6 +378,41 @@ section('expanded pronoun contractions in speech recognition');
   const b = new PassageAligner(tokenizePassage("I'd been delayed."));
   b.handleEvent(ev('i am been delayed', true, 2000));
   assertEq(b.refWordStatuses()[0], 'skipped', 'a different auxiliary cannot satisfy the contraction');
+
+  for (const [compact, full] of [
+    ['we’re', 'we are'], ["it's", 'it is'], ["there's", 'there is'], ["they'll", 'they will'],
+    ["could've", 'could have'], ["mustn't", 'must not'], ["won't", 'will not'], ["can't", 'can not'],
+    ['gonna', 'going to'], ['wanna', 'want to'], ['dunno', "don't know"],
+  ]) {
+    for (const [reference, transcript] of [[compact, full], [full, compact]]) {
+      const c = new PassageAligner(tokenizePassage('Say ' + reference + ' again.'));
+      c.handleEvent(ev('say ' + transcript + ' again', true, 2000));
+      assertEq(c.matchedCount, c.totalMatchable, reference + ' matches ' + transcript);
+      assertEq(c.committedInsertions.length, 0, 'no extra words in ' + transcript);
+    }
+  }
+  assertEq(tokenizePassage('‘We’re’ here').norms, ["we're", 'here'], 'preserve only the internal apostrophe');
+  const compact = new PassageAligner(tokenizePassage('We are ready'));
+  compact.handleEvent(ev("we're ready", true, 1600, [
+    { segment: "we're", startTimeMillis: 0, endTimeMillis: 800 },
+    { segment: 'ready', startTimeMillis: 800, endTimeMillis: 1600 },
+  ]));
+  assertEq(compact.timeline.map(w => w?.endMsInSegment), [400, 800, 1600], 'contracted timing spans both words');
+  for (const [reference, transcript] of [
+    ['We are ready', "we've ready"], ['We do not agree', 'we do agree'],
+    ['They could have waited', 'they could wait'], ['We are here', "we'd here"],
+    ['going. To hear', 'gonna hear'], ['going — to hear', 'gonna hear'],
+  ]) {
+    const c = new PassageAligner(tokenizePassage(reference));
+    c.handleEvent(ev(transcript, true, 2500));
+    assert(c.matchedCount < c.totalMatchable, 'preserve the missing word in ' + reference);
+  }
+  const separated = new PassageAligner(tokenizePassage('Gonna stay.'));
+  separated.handleEvent(ev('going to stay', true, 3000, [
+    { segment: 'going', startTimeMillis: 0, endTimeMillis: 500 },
+    { segment: 'to stay', startTimeMillis: 2100, endTimeMillis: 3000 },
+  ]));
+  assertEq(separated.refWordStatuses()[0], 'skipped', 'do not cross a pause to make a contraction');
 }
 
 section('joined and separated initials');

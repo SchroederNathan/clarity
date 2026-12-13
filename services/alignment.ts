@@ -341,20 +341,31 @@ function spokenForm(raw: string, norm: string): string {
   return ordinal.endsWith(suffix) ? ordinal : norm;
 }
 
-// A recognizer may expand a written pronoun contraction into two words.
-function contractedForm(first: Token, next: Token): string | null {
-  if (!/^(i|you|he|she|it|we|they)$/.test(first.norm)) return null;
-  switch (next.norm) {
-    case 'would':
-    case 'had': return first.norm + "'d";
-    case 'will': return first.norm + "'ll";
-    case 'have': return first.norm + "'ve";
-    case 'are': return first.norm + "'re";
-    case 'am': return first.norm + "'m";
-    case 'is':
-    case 'has': return first.norm + "'s";
-    default: return null;
+// Either the passage or the recognizer can expand a contraction. Compare
+// whole forms only. A bare verb is never evidence of the missing auxiliary.
+function contractedForm(first: string, next: string): string | null {
+  if (next === 'not') {
+    if (first === 'will') return "won't";
+    if (first === 'can') return "can't";
+    if (/^(is|are|was|were|do|does|did|have|has|had|could|would|should|must|need)$/.test(first)) {
+      return first + "n't";
+    }
   }
+  if (first === 'want' && next === 'to') return 'wanna';
+  if (first === 'going' && next === 'to') return 'gonna';
+  if (first === "don't" && next === 'know') return 'dunno';
+  if (next === 'have' && /^(could|should|would|might|must)$/.test(first)) return first + "'ve";
+  if ((next === 'is' || next === 'has') && /^(he|she|it|that|there|what|who|where|when|how)$/.test(first)) {
+    return first + "'s";
+  }
+  if (next === 'am' && first === 'i') return "i'm";
+  if (next === 'are' && /^(you|we|they)$/.test(first)) return first + "'re";
+  if (next === 'have' && /^(i|you|we|they)$/.test(first)) return first + "'ve";
+  if (/^(i|you|he|she|it|we|they)$/.test(first)) {
+    if (next === 'would' || next === 'had') return first + "'d";
+    if (next === 'will') return first + "'ll";
+  }
+  return null;
 }
 
 // Keep the case signal on the compact side. An ordinary word such as
@@ -625,6 +636,11 @@ export class PassageAligner {
     const references = this.refNorms.slice(this.anchorRef, referenceEnd);
     const written = this.refForms.slice(this.anchorRef, referenceEnd);
     const joinedWritten = written.slice(0, -1).map((word, j) => word + written[j + 1]);
+    const contractions = written.slice(0, -1).map((word, j) => {
+      const d = this.refDisplay[this.anchorRef + j];
+      if (this.refDisplay[this.anchorRef + j + 1] !== d + 1 || /[.!?,;:]$/.test(this.tokenized.words[d])) return null;
+      return contractedForm(word, written[j + 1]);
+    });
     const exactEnd = lastPhraseEnd(spoken, written);
     const recoveredEnd = extension != null ? spoken.length - 1
       : isFinal ? lastNoisyPhraseEnd(spoken, written, exactEnd) : -1;
@@ -673,7 +689,7 @@ export class PassageAligner {
       const next = pendingTokens[i + 1];
       const adjacent = next && (next.startMs == null || first.endMs == null ||
         next.startMs - first.endMs < PAUSE_MIN_MS);
-      const contraction = adjacent ? contractedForm(first, next) : null;
+      const contraction = adjacent && !/[.!?,;:]$/.test(first.raw) ? contractedForm(first.norm, next.norm) : null;
       const joined = adjacent ? spoken[i] + spoken[i + 1] : null;
       const acronym = first ? compactInitials(first.raw) : '';
       const letters = first?.norm.length === 1 ? spokenInitials(pendingTokens, i) : '';
@@ -695,7 +711,7 @@ export class PassageAligner {
           if (contraction === references[j] || joined === written[j]) {
             update(i + 2, j + 1, cell.cost - credit, i, j, { kind: 'match', matchKind: 'exact', pair: 'spoken' });
           }
-          if (spoken[i] === joinedWritten[j]) {
+          if (spoken[i] === joinedWritten[j] || spoken[i] === contractions[j]) {
             update(i + 1, j + 2, cell.cost - credit, i, j, { kind: 'match', matchKind: 'exact', pair: 'written' });
           }
           // Initialisms can arrive as one token on either side of the
