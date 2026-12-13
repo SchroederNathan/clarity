@@ -15,7 +15,7 @@ import { loadCorpus, recordingTranscript } from './corpus';
 import { judge, practice, scriptedSpeech } from './pipeline';
 import { EmptySpeechError, verifyRender } from './render';
 import {
-  generateGapPair, generateOmissionPair, generateRotatedTake, generateTake, generateVariedContrast, speakers,
+  generateGapPair, generateOmissionPair, generateRotatedTake, generateSingleContrast, generateTake, generateVariedContrast, speakers,
 } from './speakers';
 
 // Apple reported "UMU" and a lower-confidence, timed "UM you" over the
@@ -133,6 +133,14 @@ try {
   const variedMetrics = JSON.parse(readFileSync(join(dir, variedFolder, 'summary.json'), 'utf8')).totals;
   assert.equal(variedMetrics.pairedTargets.targets, 20);
   assert.deepEqual(JSON.parse(cli('--replay', variedFolder).stdout), variedMetrics);
+  const single = cli('--seed', '42', '--single-contrasts', '--speaker', 'alex', '--sessions', '48', '--strict');
+  assert.equal(single.status, 0, single.stderr);
+  const singleFolder = single.stdout.match(/output\/voice-eval\/scripted-single-contrasts-42-\w+/)![0];
+  const singleMetrics = JSON.parse(readFileSync(join(dir, singleFolder, 'summary.json'), 'utf8')).totals;
+  assert.equal(singleMetrics.unchangedReadings.sessions, 24);
+  assert.deepEqual(singleMetrics.pairedTargets, { targets: 24, alteredOnly: 24, both: 0, cleanOnly: 0, neither: 0 });
+  assert.deepEqual(JSON.parse(cli('--replay', singleFolder).stdout), singleMetrics);
+  assert.match(cli('--single-contrasts', '--varied-contrasts').stderr, /cannot be combined/);
   const mixedReadings = cli('--seed', '42', '--paired-mixed', '--speaker', 'alex');
   assert.equal(mixedReadings.status, 0, mixedReadings.stderr);
   const mixedFolder = mixedReadings.stdout.match(/output\/voice-eval\/scripted-mixed-42-\w+/)![0];
@@ -797,6 +805,12 @@ try {
   writeFileSync(file, JSON.stringify(challengeInput));
   assert.match(retry().stderr, /Stopped at --max-requests/);
   writeFileSync(file, JSON.stringify({ ...challengeInput, take: { ...challenge, variedContrasts: undefined } }));
+  assert.match(retry().stderr, /requires saved synthetic audio/);
+  const isolated = generateSingleContrast(speakers[1], 42, 2);
+  const isolatedInput = { ...input, take: isolated, recognition: scriptedSpeech(isolated) };
+  writeFileSync(file, JSON.stringify(isolatedInput));
+  assert.match(retry().stderr, /Stopped at --max-requests/);
+  writeFileSync(file, JSON.stringify({ ...isolatedInput, take: { ...isolated, singleContrast: undefined } }));
   assert.match(retry().stderr, /requires saved synthetic audio/);
   const skip = generateOmissionPair(speakers[1], 1337, 2);
   const omissionInput = { ...input, take: skip, recognition: scriptedSpeech(skip) };

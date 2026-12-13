@@ -11,7 +11,7 @@ import { measureAudio, renderTake, verifyRender } from './voice/render';
 import { historyRecord, summarize, wordChanges, type Finding } from './voice/report';
 import {
   generateContrast, generateEndingPair, generateGapPair, generateOmissionPair, generateRotatedTake, generateTake,
-  generateMixedReading, generateVariedContrast, speakers, type Take,
+  generateMixedReading, generateSingleContrast, generateVariedContrast, speakers, type Take,
 } from './voice/speakers';
 
 const root = 'output/voice-eval';
@@ -25,7 +25,7 @@ const { values } = parseArgs({
     contrasts: { type: 'boolean' }, 'varied-contrasts': { type: 'boolean' }, 'paired-omissions': { type: 'boolean' },
     'paired-gaps': { type: 'boolean' }, 'paired-endings': { type: 'boolean' }, 'paired-mixed': { type: 'boolean' },
     'verify-render': { type: 'boolean' }, 'rotate-voices': { type: 'boolean' }, compare: { type: 'boolean' },
-    phrases: { type: 'boolean' }, cached: { type: 'boolean' },
+    phrases: { type: 'boolean' }, cached: { type: 'boolean' }, 'single-contrasts': { type: 'boolean' },
   },
 });
 if (values.help) {
@@ -41,6 +41,7 @@ Default: fresh seed, five transcript sessions per speaker.
 --rotate-voices  Cycle each reading profile through all ten voices across audio sessions.
 --contrasts  Pair each voice's clean read with five similar-sounding word swaps.
 --varied-contrasts  Test different words and sentences. Eight sessions cover all 20 contrasts per voice.
+--single-contrasts  Change one word per sentence. 48 sessions cover all 24 contrasts per voice.
 --paired-omissions  Pair a clean read with the same skipped words across all voices.
 --paired-gaps  Pair a clean read with a version missing three to eight consecutive words.
 --paired-endings  Pair a clean sentence with a skip just before its last three to five words.
@@ -210,7 +211,8 @@ function loadSaved(path: string, reassess: boolean) {
   if (reassess) {
     const { take } = input;
     const profile = speakers.find(s => s.id === take.speaker);
-    const generate = 'variedContrasts' in take && take.variedContrasts ? generateVariedContrast
+    const generate = 'singleContrast' in take && take.singleContrast ? generateSingleContrast
+      : 'variedContrasts' in take && take.variedContrasts ? generateVariedContrast
       : take.passageId === 'drill-contrast' ? generateContrast
       : 'pairedOmissions' in take && take.pairedOmissions === 'mixed' ? generateMixedReading
       : 'pairedOmissions' in take && take.pairedOmissions === 'ending' ? generateEndingPair
@@ -241,8 +243,10 @@ function plan() {
   const mixed = values['paired-mixed'];
   const endings = values['paired-endings'];
   const varied = values['varied-contrasts'];
+  const single = values['single-contrasts'];
   const modes = [
-    'paired-mixed', 'paired-endings', 'paired-gaps', 'varied-contrasts', 'paired-omissions', 'contrasts', 'rotate-voices',
+    'paired-mixed', 'paired-endings', 'paired-gaps', 'single-contrasts', 'varied-contrasts',
+    'paired-omissions', 'contrasts', 'rotate-voices',
   ] as const;
   const selected = modes.filter(mode => values[mode]);
   if (selected.length > 1) {
@@ -253,13 +257,14 @@ function plan() {
   if (values.sessions !== undefined && values.session !== undefined) throw new Error('Use either --session or --sessions');
   const seed = values.seed === undefined ? randomInt(2 ** 32) : number(values.seed, 0, 2 ** 32 - 1);
   const first = number(values.session ?? '1');
-  const paired = values.contrasts || pairedOmissions || varied || gaps || endings;
+  const paired = values.contrasts || pairedOmissions || varied || single || gaps || endings;
   const count = values.session !== undefined ? 1 : number(values.sessions ?? (mixed ? '4' : paired ? '2' : '5'));
   const profiles = speakers.filter(s => values.speaker === undefined || s.id === values.speaker);
   if (!profiles.length) throw new Error('Unknown speaker. Use --help to list profiles.');
   const engine = values.azure ? 'azure' : values.audio ? 'apple' : 'scripted';
   const [mode, generator] = values.contrasts ? ['-contrasts-', generateContrast] as const
     : varied ? ['-varied-contrasts-', generateVariedContrast] as const
+    : single ? ['-single-contrasts-', generateSingleContrast] as const
     : mixed ? ['-mixed-', generateMixedReading] as const
     : endings ? ['-endings-', generateEndingPair] as const
     : gaps ? ['-gaps-', generateGapPair] as const

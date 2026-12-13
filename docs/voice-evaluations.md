@@ -18,6 +18,7 @@ Run from the repository root after `bun install --frozen-lockfile`.
 | `bun run eval:voice --audio --rotate-voices --sessions 10` | Test every reading profile with each of the ten synthetic voices. |
 | `bun run eval:voice --audio --contrasts` | Give each of ten voices a clean read and a second read with five similar-sounding words swapped. |
 | `bun run eval:voice --audio --varied-contrasts --sessions 8` | Check 20 different word pairs in four sentence patterns per voice. |
+| `bun run eval:voice --audio --verify-render --single-contrasts --sessions 48` | Compare 240 pairs of recordings with one changed word per sentence. |
 | `bun run eval:voice --audio --paired-omissions --sessions 10` | Give each voice five clean passages and five versions with matching short words skipped. |
 | `bun run eval:voice --audio --paired-gaps --sessions 12` | Give each voice six pairs of readings with three to eight consecutive words missing from the second reading. |
 | `bun run eval:voice --paired-endings --sessions 36` | Test each skip length with three, four and five words left to read. Add `--audio` for local speech recognition. |
@@ -50,7 +51,7 @@ the original profile. Use the same seed without the flag to compare the
 usual voices. Rotated summaries group results by both profile (`speakers`)
 and synthesizer (`voices`). Paired runs already exercise every voice
 and keep the same voice on both sides. Choose just one of `--rotate-voices`,
-`--contrasts`, `--varied-contrasts`, `--paired-omissions`, `--paired-gaps`,
+`--contrasts`, `--varied-contrasts`, `--single-contrasts`, `--paired-omissions`, `--paired-gaps`,
 `--paired-endings` and `--paired-mixed`.
 
 Use `--varied-contrasts` to check a change on different words from the
@@ -58,6 +59,21 @@ original `--contrasts` drill. Each eight-session block contains four clean
 readings and four changed readings with five swaps apiece. Each voice
 covers the 20 pairs once per block. The seed changes order, direction,
 timing and sentence assignment. Both drills report `pairedTargets`.
+
+Use `--single-contrasts` to isolate one changed word. Odd sessions are
+controls. The next session keeps the same reference, voice, requested rate
+and planned word timings. Only one interior word changes. Each 48-session
+block covers 24 pairs per voice in 12 sentence patterns. Every pair runs
+in both directions across the ten voices, with five voices per direction.
+The seed shuffles the words, sentences and direction assignments.
+
+Without `--audio`, the runner feeds the intended words and times straight
+to the scorer. With local audio, use `--replay <directory> --phrases` to
+check how final Apple phrases affect the same recordings. Look at
+`pairedTargets.alteredOnly` alongside the false flags on unchanged words.
+A pair flagged on both takes cannot show that the scorer distinguished the
+change. These pairs exercise initial consonant clusters and final consonants.
+They do not measure every type of pronunciation error.
 
 Paired modes default to two sessions per voice, except for the four
 readings in `--paired-mixed`. With `--paired-omissions`, all ten voices read
