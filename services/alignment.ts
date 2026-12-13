@@ -1494,13 +1494,18 @@ export class PassageAligner {
       (!t.alternativeOnly || (s.alternativeOnly && s.afterMatchableIndex === t.afterMatchableIndex))));
   }
 
+  private recoverAfterGap(joined: PassageAligner, tokens: TimedToken[]): PassageAligner | null {
+    if (this.cumulativeFinal || joined.matchedCount < this.matchedCount + 2 ||
+        this.fillerCount !== joined.fillerCount || this.discourseMarkerCount || joined.discourseMarkerCount ||
+        tokens.some((t, i) => i && t.startMs - tokens[i - 1].endMs >= PAUSE_MIN_MS)) return null;
+    if (this.rejoinsAfterGap(joined, tokens)) return joined;
+    return this.recoverAroundAttempt(joined, tokens);
+  }
+
   // A short final can put “at” inside a skip before we hear the rest
   // of “time at which”. Look for two independent phrases in the ordinary
   // whole reading, starting immediately after that gap.
   private rejoinsAfterGap(joined: PassageAligner, tokens: TimedToken[]): boolean {
-    if (this.cumulativeFinal || joined.matchedCount < this.matchedCount + 2 ||
-        this.fillerCount !== joined.fillerCount || this.discourseMarkerCount || joined.discourseMarkerCount ||
-        tokens.some((t, i) => i && t.startMs - tokens[i - 1].endMs >= PAUSE_MIN_MS)) return false;
     const end = joined.timeline.findIndex((hit, i) => hit && !this.timeline[i]);
     if (end < 4) return false;
     let start = end;
@@ -1546,6 +1551,74 @@ export class PassageAligner {
     return joined.committedInsertions.every(t => this.committedInsertions.some(u =>
       u.norm === t.norm && u.startMsInSegment === t.startMsInSegment && u.endMsInSegment === t.endMsInSegment &&
       (u.substitutionMatchableIndex === t.substitutionMatchableIndex || u.afterMatchableIndex >= start - 1)));
+  }
+
+  // A misplaced short word can also pull later matches back into the
+  // wrong phrase. Resolve the complete reading only when one bounded
+  // skip and a separate attempt explain every timestamp through the end.
+  private recoverAroundAttempt(joined: PassageAligner, tokens: TimedToken[]): PassageAligner | null {
+    const gap = this.totalMatchable - tokens.length;
+    if (gap < 2 || gap > ALIGNMENT_LOOKAHEAD || tokens.length < this.matchedCount + 3 ||
+        this.fillerCount || joined.committedInsertions.length > 1) return null;
+
+    const words = tokens.map(spokenToken);
+    const start = words.findIndex((w, i) => w !== this.refForms[i]);
+    const end = start + gap;
+    if (start < 2 || words[start - 1] === this.refForms[end - 1]) return null;
+    const at = words.findIndex((w, i) => i >= start && w !== this.refForms[i + gap]);
+    const index = at + gap;
+    // If the first difference could itself be the changed word and
+    // the skip could come later, neither interpretation is unique.
+    if (at < start + 2 || at + 2 >= words.length || this.timeline[index] ||
+        words.slice(start + 1, at + 1).every((w, k) => w === this.refForms[start + 1 + k]) ||
+        words[at] === words[at - 1] || words[at] === words[at + 1]) return null;
+    const spoken = tokens[at];
+    if (spoken.confidence == null || !(spoken.confidence >= 0.75 && spoken.confidence <= 1)) return null;
+    const attempt = this.committedInsertions.find(t => t.startMsInSegment === spoken.startMs &&
+      t.endMsInSegment === spoken.endMs && t.norm === spoken.norm);
+    if (!attempt) return null;
+
+    const confirmed = joined.confirmedWords(tokens, 'resume');
+    if (!confirmed.has(end) || !confirmed.has(end + 1) ||
+        ![...confirmed].some(i => i > index && confirmed.has(i + 1) &&
+          (this.refForms[i].length >= 4 || this.refForms[i + 1].length >= 4))) return null;
+    const positions = new Map<number, number>();
+    for (const [i, t] of tokens.entries()) {
+      if (i === at) continue;
+      const j = i < start ? i : i + gap;
+      const hit = joined.timeline[j];
+      if (hit?.matchKind !== 'exact' || words[i] !== this.refForms[j] || hit.heardNorm !== t.norm ||
+          hit.startMsInSegment !== t.startMs || hit.endMsInSegment !== t.endMs) return null;
+      if (i < start && this.timeline[i]?.startMsInSegment !== t.startMs) return null;
+      positions.set(t.startMs, j);
+    }
+    for (const [i, prior] of this.timeline.entries()) {
+      if (!prior) continue;
+      if (prior.startMsInSegment == null) return null;
+      const j = positions.get(prior.startMsInSegment);
+      if (j == null || joined.timeline[j]?.endMsInSegment !== prior.endMsInSegment ||
+          (i !== j && (j < i || !confirmed.has(j)))) return null;
+    }
+
+    // Keep the original attempt for pace and assessment. Even if the
+    // spelling is close, it cannot earn new credit from the correction.
+    const hit = joined.timeline[index];
+    if (!hit) {
+      const [replacement] = joined.committedInsertions;
+      return replacement?.substitutionMatchableIndex === index && replacement.startMsInSegment === spoken.startMs &&
+        replacement.endMsInSegment === spoken.endMs ? joined : null;
+    }
+    if (hit.matchKind !== 'fuzzy' || hit.startMsInSegment !== spoken.startMs ||
+        hit.endMsInSegment !== spoken.endMs || joined.committedInsertions.length) return null;
+    const recovered = joined.copyForScoring();
+    recovered.timeline[index] = null;
+    recovered.committed[index] = 'skipped';
+    recovered.committedMatched--;
+    recovered.committedInsertions.push({
+      ...attempt, afterMatchableIndex: index - 1, substitution: true, substitutionMatchableIndex: index,
+      firstChoiceReplacement: true, alternatives: hit.alternatives,
+    });
+    return recovered;
   }
 
   // A short final update can match the first word after a skip to an
@@ -2003,7 +2076,8 @@ export class PassageAligner {
     if (requireEnd) return this;
     if ((stranded || boundaryHesitation) && this.recoversPhrase(joined, boundaryHesitation)) return joined;
     if (stranded && !extra && !contrasts?.size) {
-      if (gapStart == null && this.rejoinsAfterGap(joined, tokens)) return joined;
+      const recovered = gapStart == null && this.recoverAfterGap(joined, tokens);
+      if (recovered) return recovered;
       return this.matchedCount ? this.recoverLiteralPhrases(tokens) : this.recoverStart(joined, tokens);
     }
     if (contrasts?.size) {

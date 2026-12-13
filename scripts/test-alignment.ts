@@ -461,6 +461,53 @@ section('locate a displaced word after a skip without clearing a separate mistak
   }
 }
 
+section('one changed word between two phrases after a skip');
+{
+  function read({
+    lead = 'we had', gap = 'in the morning', last = 'carried it|across the garden', heard = 'look',
+    weak = '', pause = false, resumed = false, rerank = false,
+  } = {}) {
+    const passage = lead + ' ' + gap + ' caught the book and carried it across the garden';
+    const a = new PassageAligner(tokenizePassage(passage));
+    let time = 0;
+    for (const [i, text] of [lead + ' caught the', heard + ' and', ...last.split('|')].entries()) {
+      if (pause && i === 1) time += 1500;
+      if (resumed && i === 1) a.beginSegment(1);
+      const segments = text.split(' ').map(segment => ({
+        segment, startTimeMillis: time, endTimeMillis: time += 280, confidence: segment === weak ? 0.74 : 0.95,
+      }));
+      a.handleEvent({ ...ev(text, true, time, segments),
+        ...(rerank && i === 1 ? { nativeTop: { transcript: 'book and' } } : {}) });
+    }
+    return a;
+  }
+  for (const heard of ['look', 'fish']) {
+    const a = read({ heard });
+    const live = a.timeline.slice();
+    const s = a.forScoring();
+    assertEq(s.timeline.map(t => t?.startMsInSegment ?? null),
+      [0, 280, null, null, null, 560, 840, null, 1400, 1680, 1960, 2240, 2520, 2800],
+      'the complete reading locates both copies of “the”');
+    assertEq(s.committedInsertions.map(t => [t.norm, t.substitution, t.substitutionMatchableIndex, t.startMsInSegment]),
+      [[heard, true, 7, 1120]], 'an approximate spelling still leaves the disputed word uncredited');
+    assertEq(s.matchedCount, 10, 'count only the words heard at their own times');
+    assertEq(liveProgress(s, 5500).paceWpm, 120, 'count the separate attempt exactly once for pace');
+    assertEq(a.forScoring().timeline, s.timeline, 'scoring is repeatable');
+    assertEq(a.timeline, live, 'the live cursor keeps its original matches');
+  }
+  for (const options of [
+    { weak: 'caught' }, { weak: 'look' }, { weak: 'the' }, { pause: true }, { resumed: true },
+    { rerank: true }, { lead: 'we caught the ball' }, { gap: 'before we had' }, { gap: 'saw the look' },
+    { last: 'carried it' }, { last: 'carried it|across the forest' }, { heard: 'um look' },
+  ]) {
+    const live = read(options);
+    const scored = live.forScoring();
+    assert(!scored.committedInsertions.some(t => t.norm === 'look' && t.substitution &&
+      t.substitutionMatchableIndex === (options.lead ?? 'we had').split(' ').length + 5),
+      'an interruption, ambiguous skip or incomplete ending cannot relocate the disputed word');
+  }
+}
+
 section('a spoken hesitation stays between two phrases after a skip');
 {
   function read({ hesitation = 'um', weak = '', pause = false, rerank = false } = {}) {
