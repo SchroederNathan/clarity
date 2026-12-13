@@ -79,7 +79,17 @@ export function buildChunks(
   segmentActiveStartMs: number[],
   insertions: readonly CommittedInsertion[] = [],
 ): SentenceChunk[] {
-  const anchors = timeline.flatMap(commit => {
+  // A replacement after a resume belongs to the new recording even when
+  // its preceding match is in the old one. Use its position to split the
+  // audio and reference, leaving the live verdict and timeline untouched.
+  const attempts = timeline.slice();
+  for (const word of insertions) {
+    const index = word.substitutionMatchableIndex;
+    const prior = timeline[word.afterMatchableIndex];
+    if (index == null || attempts[index] || !prior || prior.segmentIndex === word.segmentIndex) continue;
+    attempts[index] = { ...word, matchableIndex: index, displayIndex: tokenized.matchableIndices[index] };
+  }
+  const anchors = attempts.flatMap(commit => {
     if (!commit) return [];
     const segmentStart = segmentActiveStartMs[commit.segmentIndex] ?? 0;
     const arrival = Math.max(0, commit.atActiveMs - segmentStart);

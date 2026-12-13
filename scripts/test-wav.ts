@@ -299,6 +299,28 @@ section('scoring: pausing mid-sentence keeps the words in each recording');
     'punctuation excluded, real omission retained, unread sentence excluded');
 }
 
+section('scoring: resumed speech can begin with a replacement');
+{
+  for (const text of ['Fresh apples taste sweet.', 'Fresh apples. Taste sweet.']) {
+    const tokenized = tokenizePassage(text);
+    const a = new PassageAligner(tokenized);
+    for (const [segmentIndex, transcript] of ['fresh', 'oranges taste sweet'].entries()) {
+      a.beginSegment(segmentIndex);
+      a.handleEvent({
+        transcript, isFinal: true, atActiveMs: segmentIndex ? 3500 : 1000,
+        segments: [{ startTimeMillis: 0, endTimeMillis: segmentIndex ? 2500 : 1000, segment: transcript }],
+      });
+    }
+    const chunks = buildChunks(tokenized, a.timeline, [1000, 2500], [0, 1000], a.committedInsertions);
+    assertEq(chunks.map(c => [c.segmentIndex, c.referenceText]), [
+      [0, 'Fresh'], [1, tokenized.words.slice(1).join(' ')],
+    ], 'the reference for the replacement accompanies the recording that contains it');
+    assertEq(chunks.map(c => [c.matchableStart, c.matchableEnd]), [[0, 1], [1, 4]],
+      'a replacement has exactly one reference position');
+    assertEq(a.timeline[1], null, 'chunking does not turn an attempt into a match');
+  }
+}
+
 section('scoring: a long unpunctuated sentence is assessed through its last word');
 {
   const words = Array.from({ length: 65 }, (_, i) => 'word' + i);
