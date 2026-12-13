@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { normalizeToken, tokenizePassage } from '@/lib/passage-text';
 import {
   generateContrast, generateEndingPair, generateGapPair, generateOmissionPair, generateRotatedTake, generateTake,
-  generateMixedReading, generateOpeningPair, generateSingleContrast, generateVariedContrast, readingPairs, speakers,
+  generateMixedOpening, generateMixedReading, generateOpeningPair, generateSingleContrast, generateVariedContrast, readingPairs, speakers,
 } from './speakers';
 
 assert.equal(new Set(speakers.map((speaker) => speaker.id)).size, 10);
@@ -301,24 +301,40 @@ for (const speaker of speakers) {
     assert.equal(combinations.size, 18);
   }
 }
-for (const speaker of speakers) {
+function checkMixedReadings(speaker: (typeof speakers)[number], generate: typeof generateMixedReading) {
   for (const seed of [0, 42, 2 ** 32 - 1]) {
     const lengths = new Set<number>();
     for (let group = 0; group < 6; group++) {
-      const readings = Array.from({ length: 4 }, (_, i) => generateMixedReading(speaker, seed, 4 * group + i + 1));
+      const readings = Array.from({ length: 4 }, (_, i) => generate(speaker, seed, 4 * group + i + 1));
       const [clean, change, skip, both] = readings;
-      const { words, matchableIndices } = tokenizePassage(clean.reference);
+      const { words, norms, matchableIndices } = tokenizePassage(clean.reference);
       const swaps = both.tokens.filter(t => t.kind === 'substitution');
       assert.equal(swaps.length, 1);
       const target = swaps[0];
       const gapEnd = both.omitted.at(-1)! + 1;
+      const atStart = generate === generateMixedOpening;
+      const start = atStart ? 0 : 3;
+      assert.deepEqual(both.omitted, Array.from({ length: gapEnd - start }, (_, i) => start + i));
+      if (atStart) {
+        assert(!norms.slice(0, gapEnd).includes(norms[gapEnd]));
+        const interior = generateMixedReading(speaker, seed, both.session);
+        assert.equal(interior.wpm, both.wpm);
+        assert.equal(interior.omitted.length, both.omitted.length);
+        const other = interior.tokens.find(t => t.kind === 'substitution')!;
+        assert.equal(other.index, target.index);
+        assert.equal(other.text, target.text);
+        assert.equal(other.endMs - other.startMs, target.endMs - target.startMs);
+        assert.equal(tokenizePassage(interior.reference).norms[target.index], norms[target.index]);
+      }
       assert(target.index >= gapEnd + 3 && target.index < words.length - 2);
       assert(readingPairs.some(pair => pair.includes(words[target.index]) && pair.includes(target.text)));
       assert.notEqual(words[target.index], target.text);
       lengths.add(both.omitted.length);
       for (const take of readings) {
-        assert.deepEqual(take, generateMixedReading(speaker, seed, take.session));
+        assert.deepEqual(take, generate(speaker, seed, take.session));
         assert.equal(take.reference, clean.reference);
+        assert.equal(take.pairedOmissions, 'mixed');
+        assert.equal(take.mixedOpening, atStart ? true : undefined);
         assert.equal(take.voice, speaker.voice);
         assert.equal(take.wpm, clean.wpm);
         assert.deepEqual(take.omitted, take === clean || take === change ? [] : skip.omitted);
@@ -336,4 +352,8 @@ for (const speaker of speakers) {
     assert.deepEqual([...lengths].sort(), [3, 4, 5, 6, 7, 8]);
   }
 }
-console.log('Voice profiles passed (10 speakers, 1,000 seeded takes, 1,440 single changes, 10 contrast, 1,000 omission, 600 gap, 720 opening and 540 ending pairs, 180 mixed groups).');
+for (const speaker of speakers) {
+  checkMixedReadings(speaker, generateMixedReading);
+  checkMixedReadings(speaker, generateMixedOpening);
+}
+console.log('Voice profiles passed (10 speakers, 1,000 seeded takes, 1,440 single changes, 10 contrast, 1,000 omission, 600 gap, 720 opening and 540 ending pairs, 360 mixed groups).');

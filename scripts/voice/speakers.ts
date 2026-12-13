@@ -27,6 +27,7 @@ export type Take = {
   locale: string;
   rotatedVoice?: true;
   pairedOmissions?: true | 'phrase' | 'opening' | 'ending' | 'mixed';
+  mixedOpening?: true;
   variedContrasts?: true;
   singleContrast?: true;
   passageId: string;
@@ -321,6 +322,13 @@ const leadIns = [
   'while the other children found seats', 'as the group settled into their seats',
   'until the room was quiet enough to hear',
 ];
+// Match the six interior lengths without repeating the first word of
+// any frame. Both versions use the same target, voice and pace per seed.
+const openingLeadIns = [
+  'One early morning,', 'Just before lessons began,', 'In a quiet study room,',
+  'After a few minutes of silence,', 'Once everyone was ready for another example,',
+  'While a few more students found empty seats,',
+];
 const readingFrames = [
   ['The teacher paused', 'and then wrote', 'on the board.'],
   ['My friend waited', 'and read the word', 'from the last card.'],
@@ -331,18 +339,29 @@ const readingFrames = [
 /** Four recordings of one prompt isolate the effect of a skip on a
  * later word change. Choose every randomized detail before either edit. */
 export function generateMixedReading(speaker: Speaker, seed: number, session: number): Take {
+  return mixedReading(speaker, seed, session, false);
+}
+
+export function generateMixedOpening(speaker: Speaker, seed: number, session: number): Take {
+  return mixedReading(speaker, seed, session, true);
+}
+
+function mixedReading(speaker: Speaker, seed: number, session: number, atStart: boolean): Take {
   const group = Math.floor((session - 1) / 4);
   const order = randomFor('mixed-order/' + speaker.id, seed, 0);
-  const phrase = leadIns[(group + Math.floor(order() * leadIns.length)) % leadIns.length];
+  const phrases = atStart ? openingLeadIns : leadIns;
+  const phrase = phrases[(group + Math.floor(order() * phrases.length)) % phrases.length];
   const random = randomFor('mixed/' + speaker.id, seed, group);
   const [opening, bridge, ending] = readingFrames[Math.floor(random() * readingFrames.length)];
   const context = tokenizePassage([opening, phrase, bridge, ending].join(' ')).norms;
   const choices = readingPairs.filter(pair => pair.every(word => !context.includes(word)));
   const pair = choices[Math.floor(random() * choices.length)];
   const side = Math.floor(random() * 2);
-  const reference = [opening, phrase, bridge, pair[side], ending].join(' ');
+  const prefix = atStart ? [phrase, opening.toLowerCase()] : [opening, phrase];
+  const reference = [...prefix, bridge, pair[side], ending].join(' ');
   const take = gapReading(speaker, seed, session, { reference, passageId: 'drill-mixed', targetWpm: 150 },
-    opening.split(' ').length, phrase.split(' ').length, 'mixed', random);
+    atStart ? 0 : opening.split(' ').length, phrase.split(' ').length, 'mixed', random);
+  if (atStart) take.mixedOpening = true;
   if (session % 2 === 0) {
     const target = take.tokens.find(t => t.text === pair[side])!;
     target.text = pair[1 - side];
