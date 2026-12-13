@@ -826,6 +826,18 @@ function differentWord(expected: string, heard: string): boolean {
     // Some initial spellings are interchangeable (cell/sell, cat/kat).
     return !/^(ck|kc|cs|sc|gj|jg)$/.test(expected[0] + heard[0]);
   }
+  // Keep the rest of a consonant cluster fixed, e.g. "brick"/"trick".
+  const blend = /^[bcdfgpt][lr][aeiou][a-z]{1,3}$/;
+  if (blend.test(expected) && blend.test(heard) && expected.slice(1) === heard.slice(1)) return true;
+
+  // Short words can differ at the end too, e.g. "bud"/"bun" or
+  // "bag"/"bad" with different stops. A voicing change alone is
+  // ambiguous, as is a change between the two nasal endings.
+  const cvc = /^[bcdfghjklmnprstvwz][aeiou][bdgkmnpt]$/;
+  if (cvc.test(expected) && cvc.test(heard) && expected.slice(0, 2) === heard.slice(0, 2)) {
+    return !['bp', 'dt', 'gk', 'mn'].some(group => group.includes(expected[2]) && group.includes(heard[2]));
+  }
+
   // Initial consonant clusters such as "play" and "pray".
   const cluster = /^[bcfgp][lr][aeiou][a-z]{1,3}$/;
   if (cluster.test(expected) && cluster.test(heard) &&

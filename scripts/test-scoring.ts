@@ -564,6 +564,8 @@ section('basic word matching keeps confident word changes separate from cursor p
   for (const [first, second] of [
     ['pray', 'play'], ['fresh', 'flesh'], ['sit', 'seat'], ['slip', 'sleep'],
     ['sock', 'shock'], ['tin', 'thin'],
+    ['brick', 'trick'], ['flame', 'blame'], ['brave', 'grave'],
+    ['bud', 'bun'], ['fin', 'fit'], ['map', 'mat'], ['bad', 'bag'],
   ]) {
     for (const [expected, heard] of [[first, second], [second, first]]) {
       const input = attempt(expected, heard);
@@ -574,11 +576,18 @@ section('basic word matching keeps confident word changes separate from cursor p
       assertEq(match(input), 'good', 'an alternative alone cannot establish ' + heard);
     }
   }
-  for (const [first, second] of [['sure', 'shure'], ['tom', 'thom'], ['thai', 'tai'], ['whey', 'wey']]) {
+  for (const [first, second] of [
+    ['sure', 'shure'], ['tom', 'thom'], ['thai', 'tai'], ['whey', 'wey'],
+    ['cup', 'cap'], ['pen', 'pin'], ['cab', 'cap'], ['bad', 'bat'], ['sum', 'sun'],
+  ]) {
     assertEq(match(attempt(first, second)), 'good', 'keep spelling tolerance for ' + second);
     assertEq(match(attempt(second, first)), 'good', 'keep spelling tolerance for ' + first);
   }
   assertEq(match(attempt('tin', 'thin', 0.98, 'then thin')), 'good', 'a neighbouring word can explain thin');
+  assertEq(match(attempt('map', 'mat', 0.97, 'a mat')), 'good', 'a nearby repeat can explain a final consonant');
+  const finalStop = attempt('bag', 'bad');
+  Object.assign(finalStop.timeline[0]!, { confidence: 0.49 });
+  assertEq(match(finalStop), 'good', 'an uncertain neighbour cannot confirm a different ending');
   const untimed = attempt('sock', 'shock');
   Object.assign(untimed.timeline[1]!, { endMsInSegment: null });
   assertEq(match(untimed), 'good', 'the initial consonant needs its own timing');
