@@ -537,6 +537,61 @@ section('one changed word between two phrases after a skip');
   }
 }
 
+section('the last live match belongs to a later occurrence of the same word');
+{
+  const prompt = 'We decided before the meeting began everyone must draw a coat before leaving for lunch.';
+  const words = ['we decided', 'everyone should draw', 'a coat before', 'leaving for lunch'];
+  function read({ reference = prompt, parts = words, weak = '', pause = false, rerank = false } = {}) {
+    const a = new PassageAligner(tokenizePassage(reference));
+    let time = 0;
+    for (const [i, text] of parts.entries()) {
+      if (pause && i === 2) time += 1500;
+      const segments = text.split(' ').map(segment => ({
+        segment, startTimeMillis: time, endTimeMillis: time += 300, confidence: segment === weak ? 0.42 : 0.95,
+      }));
+      a.handleEvent({ ...ev(text, true, time, segments),
+        ...(rerank && i === 2 ? { nativeTop: { transcript: 'a goat before' } } : {}) });
+    }
+    return a;
+  }
+  const a = read();
+  const live = a.timeline.slice();
+  const b = a.forScoring();
+  assertEq(live[2]?.startMsInSegment, 2100, 'the live cursor placed “before” at the first occurrence');
+  assertEq(b.timeline.map(t => t?.startMsInSegment ?? null),
+    [0, 300, ...Array(6).fill(null), 1200, 1500, 1800, 2100, 2400, 2700, 3000],
+    '“draw a coat” locates the later “before” without assigning the two preceding attempts');
+  assertEq(b.committedInsertions.map(t => [t.norm, t.afterMatchableIndex]), [['everyone', 1], ['should', 1]],
+    'the uncertain location and the disputed word get no new credit');
+  assertEq(b.matchedCount, 9, 'count the displaced match only once');
+  assertEq(a.timeline, live, 'scoring leaves the live times untouched');
+  assertEq(a.forScoring().timeline, b.timeline, 'stopping again preserves the same matches');
+  for (const c of [
+    read({ weak: 'before' }), read({ weak: 'a' }), read({ pause: true }), read({ rerank: true }),
+    read({ parts: words.slice(0, 3) }), read({ parts: [...words, 'um'] }),
+    read({ reference: prompt.replace('the meeting began', 'we decided') }),
+  ]) assertEq(c.forScoring().timeline[2], c.timeline[2], 'keep the original match without independent timed speech');
+  const early = read({ parts: ['we decided', 'before the meeting began', 'everyone should draw', 'a coat', 'leaving for lunch'] });
+  assertEq(early.forScoring().timeline[11], null, 'a real skip of the second occurrence stays visible');
+
+  const date = read({
+    reference: 'We met on the ninth of April eighteen sixty five and visited the local museum with our friends.',
+    parts: ['we met', 'on 9 April', '1865 and', 'visited the local museum', 'with our friends'],
+  });
+  assert(date.timeline[3] != null, 'the first “the” matched before resolving the date');
+  assertEq(date.forScoring().timeline[3], date.timeline[3], 'a formatted date can absorb spoken words before a repeated article');
+
+  const twice = read({
+    reference: 'We agreed before work started on Monday the children should finish their homework before the sun set in winter.',
+    parts: ['we agreed', 'the children', 'should finish their', 'homework before sun', 'sat in', 'winter'],
+  }).forScoring();
+  assertEq(twice.timeline.map(t => t?.startMsInSegment ?? null),
+    [0, 300, ...Array(5).fill(null), 600, 900, 1200, 1500, 1800, 2100, 2400, null, 2700, null, 3300, 3600],
+    'restore the earlier phrase without losing “sun”, filling either skip or approving “sat” for “set”');
+  assertEq(twice.committedInsertions.map(t => [t.norm, t.afterMatchableIndex]), [['sat', 15]],
+    'preserve the separate attempt after the second skip');
+}
+
 section('short words before a distinctive phrase after a skip');
 {
   function read({ weak = '', pause = false, reranked = false, gap = 'at the end of the day' } = {}) {

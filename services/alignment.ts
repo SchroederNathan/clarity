@@ -1499,7 +1499,56 @@ export class PassageAligner {
         this.fillerCount !== joined.fillerCount || this.discourseMarkerCount || joined.discourseMarkerCount ||
         tokens.some((t, i) => i && t.startMs - tokens[i - 1].endMs >= PAUSE_MIN_MS)) return null;
     if (this.rejoinsAfterGap(joined, tokens)) return joined;
-    return this.recoverAroundAttempt(joined, tokens);
+    return this.recoverAroundAttempt(joined, tokens) ?? this.recoverRepeatedAnchor(joined, tokens);
+  }
+
+  // A late "before" can attach to the first occurrence and strand the
+  // words leading up to it. Move just the last match, at its original
+  // time, if an independent earlier phrase also locates the gap.
+  private recoverRepeatedAnchor(joined: PassageAligner, tokens: TimedToken[]): PassageAligner | null {
+    const start = this.lastCommittedMatch;
+    const prior = this.timeline[start];
+    if (start < 2 || prior?.matchKind !== 'exact' || joined.timeline[start] ||
+        this.timeline[start - 1]?.matchKind !== 'exact' || this.timeline[start - 2]?.matchKind !== 'exact' ||
+        this.fillerCount || this.finalHesitations.size ||
+        // Formatted dates and fractions can stand for several words.
+        // Do not infer a skip across those unassigned timestamps.
+        this.committedInsertions.some(t => t.substitution || t.afterMatchableIndex < start - 1 ||
+          (t.afterMatchableIndex < start && /\d/.test(t.raw))) ||
+        !this.timeline.slice(0, start).every((w, k) => !w || sameMatch(w, joined.timeline[k]))) return null;
+    const end = joined.timeline.findIndex((hit, k) => k > start && hit);
+    const later = joined.timeline.findIndex(hit => sameMatch(prior, hit));
+    if (end < start + 2 || end - start > ALIGNMENT_LOOKAHEAD || later < end + 2 ||
+        this.refForms[start] === this.refForms[end] || this.refForms[start - 1] === this.refForms[end - 1]) return null;
+    const confirmed = joined.confirmedWords(tokens, 'resume');
+    if (![later - 2, later - 1, later].some(k => k >= end &&
+        confirmed.has(k) && confirmed.has(k + 1) && confirmed.has(k + 2))) return null;
+
+    // Keep any ending the ordinary scoring pass could already recover.
+    // No other match may be displaced, even one found only at Stop.
+    const baseline = this.recoverLiteralPhrases(tokens).recoverEnding(tokens);
+    if (baseline.timeline.slice(start + 1, later + 1).some(Boolean)) return null;
+    const copy = baseline.copyForScoring();
+    copy.timeline[start] = null;
+    copy.timeline[later] = { ...prior, matchableIndex: later, displayIndex: this.refDisplay[later] };
+    copy.committed.fill('skipped', start, later);
+    copy.committed[later] = 'matched';
+    copy.lastCommittedMatch = Math.max(later, copy.lastCommittedMatch);
+    copy.anchorRef = Math.max(later + 1, copy.anchorRef);
+    for (const t of baseline.committedInsertions) {
+      copy.committedInsertions.push(t.afterMatchableIndex === start ? { ...t, afterMatchableIndex: later } : t);
+    }
+    const scored = copy.recoverLiteralPhrases(tokens);
+    if (scored.matchedCount < this.matchedCount + 4 || scored.timeline.slice(start, end).some(Boolean)) return null;
+    let earlierPair = false;
+    for (let k = end; k < scored.timeline.length; k++) {
+      const hit = scored.timeline[k];
+      if (!hit) continue;
+      if (!sameMatch(hit, joined.timeline[k])) return null;
+      if (k + 1 < later && scored.timeline[k + 1] && confirmed.has(k) && confirmed.has(k + 1) &&
+          (this.refForms[k].length >= 4 || this.refForms[k + 1].length >= 4)) earlierPair = true;
+    }
+    return earlierPair ? scored : null;
   }
 
   // A short final can put “at” inside a skip before we hear the rest
