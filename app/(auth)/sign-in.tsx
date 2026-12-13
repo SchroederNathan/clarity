@@ -250,6 +250,7 @@ export default function SignInScreen() {
           ) : null}
           {Platform.OS === 'ios' ? (
             <PrimaryButton
+              multiline={fontScale >= onboarding.accessibilityFontScale}
               title="Continue with Apple"
               icon={AppleIcon}
               disabled={busy}
@@ -257,6 +258,7 @@ export default function SignInScreen() {
             />
           ) : null}
           <PrimaryButton
+            multiline={fontScale >= onboarding.accessibilityFontScale}
             title="Continue with Google"
             iconImage={require('@/assets/brand/google-g.png')}
             variant="secondary"

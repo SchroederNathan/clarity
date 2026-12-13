@@ -87,7 +87,7 @@ export function OnboardingScreen({
   }));
   const actions = (
     <>
-      <PrimaryButton title={ctaTitle} onPress={onContinue} disabled={ctaDisabled} />
+      <PrimaryButton title={ctaTitle} onPress={onContinue} disabled={ctaDisabled} multiline={scrollActions} />
       {footer}
     </>
   );
