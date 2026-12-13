@@ -129,11 +129,12 @@ its relative position in the recording. Word times are never filled in from
 those estimates. This isolates phrase handling and does not reproduce
 microphone conditions, interruptions or mobile recognition latency.
 
-At Stop, scoring can recover a pair of consecutive words that an earlier
-recognition gap left out of the passage. The pair must be unique in the
-passage and in the timed transcript. Both words need confident first
-choices, even if the selector preferred another alternative elsewhere.
-This recovery leaves the live reading cursor alone.
+At Stop, scoring can recover two to four consecutive words that an earlier
+recognition gap left out of the passage. The phrase must be unique in the
+passage and in the timed transcript. Both ends need confident first choices.
+A short connector such as “and” can have lower confidence inside a longer
+phrase. Recovery preserves existing matches and the positions of hesitations,
+and leaves the live reading cursor alone.
 
 For a new failure, compare the script to the recognition result and listen to
 the WAV. A discrepancy that reproduces with the intended transcript can be

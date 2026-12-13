@@ -329,6 +329,7 @@ section('recover first-choice phrases after a dropout without replacing other fi
   const reference = 'Every morning we walk to the office and meet our friends there.';
   function read(parts: string[], options: {
     passage?: string; pause?: number; interrupt?: number; rerank?: number; confidence?: number | null;
+    weakAt?: number[];
   } = {}) {
     const live = new PassageAligner(tokenizePassage(options.passage ?? reference));
     let clock = 0;
@@ -337,7 +338,8 @@ section('recover first-choice phrases after a dropout without replacing other fi
       if (i === options.interrupt) live.beginSegment(1);
       const segments = text.split(' ').map(segment => ({
         segment, startTimeMillis: clock, endTimeMillis: clock += 250,
-        confidence: i !== 1 ? 0.98 : options.confidence === null ? undefined : options.confidence ?? 0.75,
+        confidence: !(options.weakAt ?? [1]).includes(i) ? 0.98 :
+          options.confidence === null ? undefined : options.confidence ?? 0.75,
       }));
       const reranked = i === 0 || i === options.rerank;
       live.handleEvent({ ...ev(text, true, clock, segments),
@@ -368,6 +370,47 @@ section('recover first-choice phrases after a dropout without replacing other fi
     read(pair, { pause: 1 }), read(pair, { pause: 2 }), read(pair, { interrupt: 2 }), read(pair, { rerank: 1 }),
     read(pair, { passage: reference + ' The office and street are empty.' }),
   ]) assert(a.forScoring() === a, 'require an unambiguous first-choice phrase inside a single uninterrupted gap');
+
+  const clause = ['office', 'and', 'meet'];
+  const weakLink = { weakAt: [2], confidence: 0.42 };
+  const resumed = read(clause, weakLink);
+  const scored = resumed.forScoring();
+  assertEq(scored.refWordStatuses().slice(2, 9), [
+    'skipped', 'skipped', 'skipped', 'skipped', 'matched', 'matched', 'matched',
+  ], 'two confident words locate a weaker literal connector without filling in the skipped clause');
+  assertEq(scored.timeline[7]?.confidence, 0.42, 'preserve the lower native confidence');
+  assertEq(scored.timeline[7]?.endMsInSegment, 1000, 'the connector keeps its timestamp');
+  assertEq(resumed.matchedCount, 2, 'the live cursor does not jump when scoring restores a phrase');
+  const long = read(['office', 'and', 'our', 'friends'], {
+    passage: reference.replace('meet ', ''), weakAt: [2, 3], confidence: 0.55,
+  }).forScoring();
+  assertEq(long.matchedCount, 6, 'a four-word first choice can locate two weaker words');
+  const repetition = read(['office', 'meet', 'us', 'at', 'school'], {
+    passage: 'Every morning we walk to the office, meet us at at school.',
+  }).forScoring();
+  assertEq(repetition.refWordStatuses().slice(6), ['matched', 'matched', 'matched', 'skipped', 'matched', 'matched'],
+    'keep unambiguous pairs on both sides of a repeated word without counting it twice');
+  for (const extra of ['um', 'well']) {
+    const stopped = read([extra, ...clause], { weakAt: [3], confidence: 0.4 });
+    const restored = stopped.forScoring();
+    assertEq(restored.matchedCount, 5, 'resume after a separately recognized ' + extra);
+    assertEq(restored.committedInsertions, stopped.committedInsertions.slice(0, 1),
+      'restore only later speech without relocating ' + extra);
+    assertEq([restored.fillerCount, restored.discourseMarkerCount], [stopped.fillerCount, stopped.discourseMarkerCount],
+      'keep event classification and totals');
+  }
+  for (const a of [
+    read(clause, { ...weakLink, confidence: null }), read(clause, { ...weakLink, confidence: -1 }),
+    read(clause, { ...weakLink, confidence: 2 }), read(clause, { ...weakLink, weakAt: [1, 2] }),
+    ...['bag', 'back', 'not'].map(word => read(['office', word, 'meet'], {
+      ...weakLink, passage: reference.replace('and', word),
+    })),
+    read(clause, { ...weakLink, rerank: 2 }), read(clause, { ...weakLink, pause: 2 }),
+    read(clause, { ...weakLink, interrupt: 3 }), read(['office', 'or', 'meet'], weakLink),
+    read(clause, { ...weakLink, passage: reference + ' We pass the office and meet again.' }),
+    read([...clause, 'um'], weakLink), read([...clause, 'well'], weakLink),
+    read(['office', 'and', 'meet', 'office', 'and', 'meet'], { weakAt: [2, 5], confidence: 0.42 }),
+  ]) assert(a.forScoring() === a, 'do not use uncertain, repeated, interrupted or relabeled evidence');
 }
 
 section('a timed filler at a final phrase boundary');

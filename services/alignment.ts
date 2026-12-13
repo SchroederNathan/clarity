@@ -196,14 +196,30 @@ function lastPhraseEnd(spoken: string[], written: string[]): number {
   return -1;
 }
 
-// Keep a location only when the pair identifies one place in the reading.
-function uniquePairs(words: string[]) {
-  const pairs = new Map<string, number>();
-  for (let i = 0; i + 1 < words.length; i++) {
-    const key = words[i] + ' ' + words[i + 1];
-    pairs.set(key, pairs.has(key) ? -1 : i);
+// Keep a location only when a phrase identifies one place in the reading.
+function uniquePhrases(words: string[], width: number) {
+  const phrases = new Map<string, number>();
+  for (let i = 0; i + width <= words.length; i++) {
+    const key = words.slice(i, i + width).join(' ');
+    phrases.set(key, phrases.has(key) ? -1 : i);
   }
-  return pairs;
+  return phrases;
+}
+
+const SHORT_CONNECTORS = new Set('a an and as at by for in of on or our the to'.split(' '));
+
+// A weaker word between two confident words ("office and meet") must
+// still have its own literal first choice and its original clock.
+function confirmedPhrase(tokens: TimedToken[], i: number, extras: CommittedInsertion[], k: number, width: number) {
+  for (let n = 0; n < width; n++) {
+    const token = tokens[i + n], extra = extras[k + n];
+    const score = token.confidence;
+    if (token.reranked || score == null || !(score > 0 && score <= 1) ||
+        token.startMs !== extra.startMsInSegment || token.endMs !== extra.endMsInSegment) return false;
+    // Short content words are often the actual contrast being practised.
+    if (score < 0.75 && (n === 0 || n === width - 1 || !SHORT_CONNECTORS.has(token.norm))) return false;
+  }
+  return true;
 }
 
 // Recognition sometimes compresses a whole clause into one or two words.
@@ -1381,45 +1397,64 @@ export class PassageAligner {
       (!t.alternativeOnly || (s.alternativeOnly && s.afterMatchableIndex === t.afterMatchableIndex))));
   }
 
-  // One dropout can strand the rest of the reading as extras. Even when
-  // other phrases were reranked, two consecutive, confident first choices
-  // can still identify a unique phrase in an otherwise empty gap.
-  private recoverLiteralPairs(tokens: TimedToken[]): PassageAligner {
-    if (this.cumulativeFinal || this.committedInsertions.length < 2) return this;
+  // One dropout can strand the rest of the reading as extras. Keep earlier
+  // decisions and only restore first choices in an otherwise empty gap.
+  private recoverLiteralPhrases(tokens: TimedToken[]): PassageAligner {
+    const extras = this.committedInsertions;
+    if (this.cumulativeFinal || extras.length < 2) return this;
     const blocked = new Set<number>();
-    for (const [k, t] of this.committedInsertions.entries()) {
+    const lastEvent = new Map<number, number>();
+    for (const [k, t] of extras.entries()) {
       const after = t.afterMatchableIndex;
       const anchor = this.timeline[after];
-      const prior = this.committedInsertions[k - 1];
+      const prior = extras[k - 1];
       const end = prior?.afterMatchableIndex === after ? prior.endMsInSegment : anchor?.endMsInSegment;
-      if (anchor?.matchKind !== 'exact' || anchor.alternativeOnly ||
-          t.filler || t.discourseMarker || t.substitution || t.alternativeOnly ||
-          t.startMsInSegment == null || end == null || t.startMsInSegment - end >= PAUSE_MIN_MS) blocked.add(after);
+      if (anchor?.matchKind !== 'exact' || anchor.alternativeOnly || t.substitution || t.alternativeOnly ||
+          t.startMsInSegment == null || end == null || t.startMsInSegment < end ||
+          t.startMsInSegment - end >= PAUSE_MIN_MS) blocked.add(after);
+      if (t.filler || t.discourseMarker) lastEvent.set(after, k);
     }
-    const written = uniquePairs(this.refNorms);
-    const spoken = uniquePairs(tokens.map(t => t.norm));
+    if (extras.every(t => blocked.has(t.afterMatchableIndex))) return this;
+    const heard = tokens.map(t => t.norm);
     const moves = new Map<CommittedInsertion, number>();
-    const credible = (extra: CommittedInsertion, word: TimedToken) =>
-      !word.reranked && word.confidence != null && word.confidence >= 0.75 && word.confidence <= 1 &&
-      word.startMs === extra.startMsInSegment && word.endMs === extra.endMsInSegment;
-    let last = -1;
-    for (let k = 1; k < this.committedInsertions.length; k++) {
-      const a = this.committedInsertions[k - 1], b = this.committedInsertions[k];
-      const after = a.afterMatchableIndex;
-      if (after !== b.afterMatchableIndex || blocked.has(after) ||
-          a.norm === b.norm || Math.max(a.norm.length, b.norm.length) < 4 || !/^[a-z']+$/.test(a.norm + b.norm)) continue;
-      const key = a.norm + ' ' + b.norm;
-      const i = spoken.get(key), j = written.get(key);
-      if (i == null || i < 0 || j == null || j <= after || j - after > ALIGNMENT_LOOKAHEAD + 1 ||
-          !credible(a, tokens[i]) || !credible(b, tokens[i + 1]) ||
-          this.timeline.slice(after + 1, j + 2).some(Boolean)) continue;
-      // Overlapping pairs must agree, and disjoint pairs must stay in order.
-      if (moves.has(a) ? moves.get(a) !== j : j <= last) return this;
-      moves.set(a, j);
-      moves.set(b, j + 1);
-      last = j + 1;
+    for (let width = 2; width <= Math.min(4, extras.length); width++) {
+      const written = uniquePhrases(this.refNorms, width);
+      const spoken = uniquePhrases(heard, width);
+      for (let k = 0; k + width <= extras.length; k++) {
+        const after = extras[k].afterMatchableIndex;
+        if (blocked.has(after) || extras[k + width - 1].afterMatchableIndex !== after) continue;
+        // Never relocate a hesitation or a discourse marker. Only a longer
+        // phrase can establish a new position after one.
+        const event = lastEvent.get(after);
+        if (event != null && (width === 2 || k <= event)) continue;
+        const words = extras.slice(k, k + width).map(t => t.norm);
+        if (words.some(w => !/^[a-z']+$/.test(w)) || new Set(words).size !== width ||
+            words.filter(w => w.length >= 4).length < (width === 2 ? 1 : 2)) continue;
+        const key = words.join(' ');
+        const i = spoken.get(key), j = written.get(key);
+        if (i == null || i < 0 || j == null || j <= after || j - after > ALIGNMENT_LOOKAHEAD + 1 ||
+            !confirmedPhrase(tokens, i, extras, k, width) ||
+            this.timeline.slice(after + 1, j + width).some(Boolean)) continue;
+        // Extending a confident pair to the edge of a repetition can
+        // assign the same token to both copies ("at at school").
+        if (width > 2 && (words[0] === this.refNorms[j - 1] || words.at(-1) === this.refNorms[j + width] ||
+            words[0] === heard[i - 1] || words.at(-1) === heard[i + width])) continue;
+        // Multiple windows may confirm a word, but must agree on its slot.
+        for (let n = 0; n < width; n++) {
+          const prior = moves.get(extras[k + n]);
+          if (prior != null && prior !== j + n) return this;
+          moves.set(extras[k + n], j + n);
+        }
+      }
     }
     if (!moves.size) return this;
+    let last = -1;
+    for (const extra of extras) {
+      const index = moves.get(extra);
+      if (index == null) continue;
+      if (index <= last) return this;
+      last = index;
+    }
     const recovered = new PassageAligner(this.tokenized);
     recovered.committed = this.committed.slice();
     recovered.committedMatched = this.committedMatched + moves.size;
@@ -1455,7 +1490,7 @@ export class PassageAligner {
     if (!tokens || this.interim || !this.finalBoundaries.length) return this;
     const stranded = this.matchedCount < this.totalMatchable &&
       this.committedInsertions.some(t => !t.filler && !t.substitution);
-    if (tokens.some(t => t.reranked)) return stranded ? this.recoverLiteralPairs(tokens) : this;
+    if (tokens.some(t => t.reranked)) return stranded ? this.recoverLiteralPhrases(tokens) : this;
     const contrasts = tokens.length === this.totalMatchable ? this.splitContrasts(tokens) : null;
     const extra = tokens.length > this.totalMatchable && this.hasSplitExtra(tokens);
     const hesitations = Array.from(this.finalHesitations, ([index, form]) => ({ index, form }))
@@ -1472,7 +1507,7 @@ export class PassageAligner {
       })),
     });
     if ((stranded || boundaryHesitation) && this.recoversPhrase(joined, boundaryHesitation)) return joined;
-    if (stranded && !extra && !contrasts?.size) return this.recoverLiteralPairs(tokens);
+    if (stranded && !extra && !contrasts?.size) return this.recoverLiteralPhrases(tokens);
     if (contrasts?.size) {
       // Keep every unrelated match and previously localized replacement.
       const prior = new Map(this.committedInsertions.map(i => [i.substitutionMatchableIndex, i.norm]));
