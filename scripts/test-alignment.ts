@@ -303,8 +303,13 @@ section('recognizer formatting preserves passage positions and timing');
   c.handleEvent(ev('the nineteenth flight carried one thousand passengers', true));
   assertEq(c.matchedCount, c.totalMatchable, 'digits in the reference also accept written numbers');
 
+  const wrapped = new PassageAligner(tokenizePassage('Read (3) aloud. I paid $5 today.'));
+  wrapped.handleEvent(ev('read 3 aloud i paid 5 today', true));
+  assertEq(wrapped.matchedCount, 7, 'parentheses and a currency symbol keep equal digits matched');
+
   for (const [written, spoken] of [
     ['42', '43'], ['two', '2nd'], ['nineteenth', '19'], ['twenty', '2.0'], ['twenty', '020'],
+    ['(3)', '03'], ['$5', '0.5'], ['2001', '20.01'], ['(20)', '$2.0'],
   ]) {
     const d = new PassageAligner(tokenizePassage(`read ${written} aloud`));
     d.handleEvent(ev(`read ${spoken} aloud`, true));

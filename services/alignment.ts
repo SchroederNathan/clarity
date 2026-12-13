@@ -236,11 +236,13 @@ const ORDINAL = 'zeroth first second third fourth fifth sixth seventh eighth nin
 
 function spokenForm(raw: string, norm: string): string {
   if (!/^\d/.test(norm)) return norm;
-  // Only whole numbers. Don't read IDs, decimals or leading zeros as counts.
-  const match = /^(0|[1-9]\d{0,4}|[1-9]\d?,000)(st|nd|rd|th|s)?[.!?,:;]*$/i.exec(raw);
-  if (!match) return norm;
+  // Strip only wrappers. Falling back to normalizeToken here would also
+  // erase decimal points (20.01 and 2001 would become identical).
+  const literal = raw.replace(/^[([{"“‘$£€¥]+|[)\]}"”’.!?,:;]+$/g, '').toLowerCase();
+  const match = /^(0|[1-9]\d{0,4}|[1-9]\d?,000)(st|nd|rd|th|s)?$/.exec(literal);
+  if (!match) return literal;
   const value = Number(match[1].replace(',', ''));
-  const suffix = match[2]?.toLowerCase();
+  const suffix = match[2];
   const scale = value && value % 1000 === 0 ? 1000 : value && value % 100 === 0 ? 100 : 1;
   const n = value / scale;
   if (n >= 100 || (scale > 1 && suffix)) return norm;
