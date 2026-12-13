@@ -84,6 +84,8 @@ export type MappedWord = {
   /** Merged accuracy, absent when Azure scored none of the parts. */
   score?: number;
   phonemes?: ResultPhoneme[];
+  /** Named sound where both the live word and the assessment disagree. */
+  contrastIndex?: number;
   syllables?: ResultSyllable[];
   prosody?: ResultProsody;
   /** Ms within the assessed chunk's audio. */

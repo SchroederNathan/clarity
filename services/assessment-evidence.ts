@@ -17,44 +17,46 @@ const vowelSymbols: Record<string, readonly string[]> = {
   u: ['ʌ', 'ʊ', 'u'], ee: ['i', 'iː'], ea: ['i', 'iː', 'ɛ'], oa: ['oʊ', 'əʊ'],
 };
 
-function supportsContrast(
+// Return the position that explains the verdict. A different sound in
+// the same word can have a lower numeric score (ship → sheep, weak /p/).
+function contrastSlot(
   word: MappedWord, expected: string, heard: string,
   { tentative, anchoredFuzzy }: { tentative: boolean; anchoredFuzzy: boolean },
-) {
-  if (expected.length < 3 || heard.length < 3 || !/^[a-z]+$/.test(expected + heard)) return false;
+): number | undefined {
+  if (expected.length < 3 || heard.length < 3 || !/^[a-z]+$/.test(expected + heard)) return;
   const left = soundSlots(expected);
   const right = soundSlots(heard);
-  if (left.length !== right.length || left.length !== word.soundScores?.length) return false;
+  if (left.length !== right.length || left.length !== word.soundScores?.length) return;
   const slot = left.findIndex((s, i) => s !== right[i]);
-  if (slot < 0) return false;
+  if (slot < 0) return;
   // An initial consonant contrast can share a long E despite different
   // spelling (seat/sheet). Require support for the unchanged vowel.
   const sharedVowel = slot === 0 && !vowelSymbols[left[0]] && !vowelSymbols[right[0]] &&
     ((left[1] === 'ee' && right[1] === 'ea') || (left[1] === 'ea' && right[1] === 'ee')) &&
     (word.soundScores[1] ?? 0) >= 80;
-  if (left.some((s, i) => i !== slot && !(i === 1 && sharedVowel) && s !== right[i])) return false;
+  if (left.some((s, i) => i !== slot && !(i === 1 && sharedVowel) && s !== right[i])) return;
   const from = left[slot];
   const to = right[slot];
   // A vowel aligned to a consonant can reflect a different syllable
   // structure (“tempo” vs “temple”), not a one-sound substitution.
-  if (!!vowelSymbols[from] !== !!vowelSymbols[to]) return false;
+  if (!!vowelSymbols[from] !== !!vowelSymbols[to]) return;
   // Named N-best candidates can confirm a change even when Azure gives
   // the scripted word a high score. Top candidates alone are noisy.
   if (word.phonemes) {
-    if (word.phonemes.length !== left.length) return false;
+    if (word.phonemes.length !== left.length) return;
     const phone = word.phonemes[slot];
     const top = phone.heard?.[0];
-    if (!top || top.score < 80) return false;
+    if (!top || top.score < 80) return;
     const original = phone.heard?.find(candidate => candidate.phoneme === phone.phoneme);
-    if (tentative && top.score - (original?.score ?? 0) < 40) return false;
+    if (tentative && top.score - (original?.score ?? 0) < 40) return;
     const symbols = (s: string) => vowelSymbols[s] ?? [s];
-    return symbols(from).includes(phone.phoneme) && symbols(to).includes(top.phoneme);
+    return symbols(from).includes(phone.phoneme) && symbols(to).includes(top.phoneme) ? slot : undefined;
   }
   // Some accents have numeric scores without IPA. Only consider a common
   // contrast if the disputed sound itself is weak. Silence, additions and
   // changed spelling alone are not evidence of a pronunciation problem.
   const score = word.soundScores[slot];
-  if (score == null || score >= 80) return false;
+  if (score == null || score >= 80) return;
   const families = [
     ['p', 'b'], ['t', 'd'], ['k', 'g'], ['f', 'v'], ['s', 'z', 'ʃ'], ['tʃ', 'dʒ'],
     ['l', 'ɹ'], ['v', 'w'], ['v', 'b'], ['θ', 's', 't', 'f'],
@@ -64,11 +66,12 @@ function supportsContrast(
     // Without IPA a tentative live change needs a consonant contrast at
     // the single weakest sound. A tie cannot pinpoint the change.
     return anchoredFuzzy && consonant && score < 65 && left.length >= 2 &&
-      word.soundScores.every((other, i) => i === slot || (other != null && other > score));
+      word.soundScores.every((other, i) => i === slot || (other != null && other > score)) ? slot : undefined;
   }
-  return consonant ||
+  const supported = consonant ||
     (!!vowelSymbols[from] && !!vowelSymbols[to] &&
       !vowelSymbols[from].some(s => vowelSymbols[to].includes(s)));
+  return supported ? slot : undefined;
 }
 
 function clearSoundConflict(word: MappedWord, confident: boolean) {
@@ -191,26 +194,31 @@ export function reconcileAssessment(
     const original = independentAnchors && word.phonemes && live?.segmentIndex === chunk.segmentIndex &&
       live.matchKind === 'exact' && live.alternativeOnly ? live.firstChoiceNorm : undefined;
     const disputed = heard ?? original;
-    if (word.verdict === 'good' && disputed && (anchored || timedContrast) &&
-        supportsContrast(word, norms[display], disputed, {
-          tentative: tentative || timedContrast || !!original, anchoredFuzzy,
-        })) {
-      mapped.words.set(display, { ...word, verdict: 'mispronounced' });
-      continue;
-    }
+    if (word.verdict === 'good' && disputed && (anchored || timedContrast)) {
+      let slot = contrastSlot(word, norms[display], disputed, {
+        tentative: tentative || timedContrast || !!original, anchoredFuzzy,
+      });
 
-    // The selected word can be a poor transcription of the spoken
-    // contrast. Require a specific alternate reading and the stricter
-    // acoustic evidence at one position with independent neighbours.
-    const attempt = live ?? substitute;
-    if (word.verdict === 'good' && independentAnchors && heard && heard !== norms[display] &&
-        attempt?.segmentIndex === chunk.segmentIndex && attempt.confidence != null &&
-        attempt.confidence > 0 && attempt.confidence < 0.75 &&
-        attempt.alternatives?.some(alt =>
-          ![-2, -1, 1, 2].some(offset => norms[matchableIndices[m + offset]] === alt) &&
-          supportsContrast(word, norms[display], alt, { tentative: true, anchoredFuzzy: true }))) {
-      mapped.words.set(display, { ...word, verdict: 'mispronounced' });
-      continue;
+      // A single alternative can confirm a different word. When several
+      // readings point to different sounds, none can localize the error.
+      const attempt = live ?? substitute;
+      if (slot == null && independentAnchors && heard && heard !== norms[display] &&
+          attempt?.segmentIndex === chunk.segmentIndex && attempt.confidence != null &&
+          attempt.confidence > 0 && attempt.confidence < 0.75 && attempt.alternatives) {
+        const slots = new Set<number>();
+        for (const alt of attempt.alternatives) {
+          if ([-2, -1, 1, 2].some(offset => norms[matchableIndices[m + offset]] === alt)) continue;
+          const candidate = contrastSlot(word, norms[display], alt, { tentative: true, anchoredFuzzy: true });
+          if (candidate != null) slots.add(candidate);
+        }
+        if (slots.size === 1) slot = slots.values().next().value;
+      }
+      if (slot != null) {
+        mapped.words.set(display, {
+          ...word, verdict: 'mispronounced', ...(word.phonemes ? { contrastIndex: slot } : {}),
+        });
+        continue;
+      }
     }
 
     // A decoder can fit a skipped word into the release of its neighbour.

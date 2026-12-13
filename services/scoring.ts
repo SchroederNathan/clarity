@@ -651,6 +651,7 @@ export function buildAzureResult(
       const cell: VerdictCell = { verdict: word.verdict };
       if (word.score != null) cell.score = clampScore(word.score);
       if (word.phonemes) cell.phonemes = word.phonemes;
+      if (word.contrastIndex != null) cell.contrastIndex = word.contrastIndex;
       if (word.syllables) cell.syllables = word.syllables;
       if (word.prosody) cell.prosody = word.prosody;
       if ((displayIndex === refDisplayIndices[0] || displayIndex === refDisplayIndices[refDisplayIndices.length - 1]) &&

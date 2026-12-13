@@ -13,7 +13,7 @@ import { ThemedText } from '@/components/ui';
 import { radius, spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { playOwnAttempt, speakWord } from '@/services/word-pronunciation';
-import { PHONEME_WEAK_MAX, weakestPhoneme, type ResultWord } from '@/types/session';
+import { focusPhoneme, PHONEME_WEAK_MAX, type ResultWord } from '@/types/session';
 
 export type WordDetailProps = {
   word: ResultWord;
@@ -54,19 +54,19 @@ function guidance(word: ResultWord, canCompare: boolean, source: WordDetailProps
     ? 'Compare the two clips, then say the word slowly.'
     : 'Say the word slowly and hold that sound.';
 
-  const weak = weakestPhoneme(word);
-  if (weak) {
-    const heard = weak.heard?.[0]?.phoneme;
+  const focus = focusPhoneme(word);
+  if (focus) {
+    const heard = focus.heard?.[0]?.phoneme;
     return heard != null
-      ? `The ${ipa(weak.phoneme)} sound came out closer to ${ipa(heard)}. ${next}`
-      : `The ${ipa(weak.phoneme)} sound is the weak part. ${next}`;
+      ? `The assessment heard ${ipa(heard)} where it expected ${ipa(focus.phoneme)}. ${next}`
+      : `The lowest score was for ${ipa(focus.phoneme)}. ${next}`;
   }
   if (word.status === 'mispronounced') {
     return canCompare
       ? 'Close, but not clear. Compare the two clips and slow the word down.'
       : 'Close, but not clear. Slow the word down and finish every sound.';
   }
-  return 'Clearly said.';
+  return 'The assessment matched this word.';
 }
 
 /** One tappable action with its own async state, so a slow fetch cannot leave

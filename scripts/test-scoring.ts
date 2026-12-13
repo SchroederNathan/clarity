@@ -7,6 +7,7 @@
 import { tokenizePassage } from '@/lib/passage-text';
 import { PassageAligner } from '@/services/alignment';
 import { summarizeWords } from '@/services/coach-stats';
+import { focusPhoneme } from '@/types/session';
 import { applyRecognition, type LiveRecognitionHypothesis } from '@/services/live-recognition';
 import {
   mapAssessedWords,
@@ -603,6 +604,14 @@ section('detailed scoring cross-checks recognition and sound evidence');
     Phonemes: [{ Phoneme: 'ʃ', AccuracyScore: 100 }, vowel, { Phoneme: 'p', AccuracyScore: 53 }] };
   const check = (spoken: string, data: object) => result('Say ' + spoken + ' again', [data], ship).words[1];
   assertEq(check('sheep', assessed).status, 'mispronounced', 'live and acoustic vowel change despite a high word score');
+  assertEq(focusPhoneme(check('sheep', assessed))?.phoneme, 'ɪ', 'the disputed vowel takes priority over a lower final /p/ score');
+  assertEq(focusPhoneme(check('sheep', assessed))?.heard?.[0].phoneme, 'i', 'name only the corroborated alternative');
+  assertEq(focusPhoneme(check('ship', assessed)), null, 'a passing word does not receive a specific correction');
+  const unclear = { ...assessed, ErrorType: 'Mispronunciation', AccuracyScore: 35 };
+  assertEq(focusPhoneme(check('ship', unclear))?.phoneme, 'p', 'ordinary provider flag with one weak sound');
+  assertEq(focusPhoneme(check('ship', { ...unclear, Phonemes: [
+    { Phoneme: 'ʃ', AccuracyScore: 53 }, vowel, { Phoneme: 'p', AccuracyScore: 53 },
+  ] })), null, 'two equally weak sounds cannot identify one target');
   assertEq(check('ship', assessed).status, 'good', 'a phoneme alternative alone is inconclusive');
   assertEq(check('shop', assessed).status, 'good', 'wrong vowel alternative cannot corroborate the live word');
   const unnamed = { ...assessed, Phonemes: assessed.Phonemes.map(p => ({ AccuracyScore: p.AccuracyScore })) };
@@ -656,6 +665,17 @@ section('detailed scoring cross-checks recognition and sound evidence');
     result('Say best again', [sound], west, confidence, undefined, choices).words[1];
   const supported = withOption(0.42, 'Say vest again');
   assertEq(supported.status, 'mispronounced', 'another reading and the named first sound agree');
+  assertEq(supported.contrastIndex, 0, 'preserve an initial consonant contrast at slot zero');
+  assertEq(focusPhoneme(supported)?.phoneme, 'w', 'an alternative can also identify the sound to practice');
+  const ambiguous = { ...sound, Phonemes: [
+    ...sound.Phonemes.slice(0, 2),
+    { Phoneme: 's', AccuracyScore: 20, NBestPhonemes: [{ Phoneme: 'n', Score: 99 }] },
+    sound.Phonemes[3],
+  ] };
+  assertEq(result('Say best again', [ambiguous], west, 0.42, undefined,
+    ['Say went again']).words[1].contrastIndex, 2, 'an alternative on a different sound in the same word');
+  assertEq(result('Say best again', [ambiguous], west, 0.42, undefined,
+    ['Say vest again', 'Say went again']).words[1].status, 'good', 'conflicting alternatives cannot pick a sound');
   assertEq([supported.score, supported.audioStartMs, supported.audioEndMs], [67, 600, 1000],
     'an alternative never replaces the score or acoustic span');
   for (const confidence of [undefined, -1, 0, 0.75, 0.99]) {
@@ -728,6 +748,7 @@ section('detailed scoring cross-checks recognition and sound evidence');
     ] };
   const reduced = result('Say energy again', [rhotic], energy, 0.98).words[1];
   assertEq(reduced.status, 'good', 'a reduced rhotic vowel in a multisyllabic word');
+  assertEq(focusPhoneme(reduced), null, 'retain the raw scores without contradicting the cleared verdict');
   assertEq(reduced.phonemes?.[2].heard?.[0].phoneme, 'ɚ', 'keep the measured vowel');
   assertEq(reduced.score, 40, 'the numeric rating is unchanged');
   assertEq(result('Say energy again', [rhotic], energy, 0.6).words[1].status, 'mispronounced',
