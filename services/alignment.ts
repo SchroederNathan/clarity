@@ -324,21 +324,34 @@ function spokenForm(raw: string, norm: string): string {
   // Strip only wrappers. Falling back to normalizeToken here would also
   // erase decimal points (20.01 and 2001 would become identical).
   const literal = raw.replace(/^[([{"“‘$£€¥]+|[)\]}"”’.!?,:;]+$/g, '').toLowerCase();
-  const match = /^(0|[1-9]\d{0,4}|[1-9]\d?,000)(st|nd|rd|th|s)?$/.exec(literal);
+  const match = /^(0|[1-9]\d{0,4}|[1-9]\d?,000)(st|nd|rd|th|s|%)?$/.exec(literal);
   if (!match) return literal;
   const value = Number(match[1].replace(',', ''));
   const suffix = match[2];
   const scale = value && value % 1000 === 0 ? 1000 : value && value % 100 === 0 ? 100 : 1;
   const n = value / scale;
-  if (n >= 100 || (scale > 1 && suffix)) return norm;
+  if (n >= 100) return suffix === '%' ? literal : norm;
+  if (scale > 1 && suffix && suffix !== '%') return norm;
   const units = n % 10;
   const tens = TENS[Math.floor(n / 10)];
   const cardinal = SMALL[n] ?? tens + (units ? SMALL[units] : '');
-  if (!suffix) return cardinal + (scale === 1000 ? 'thousand' : scale === 100 ? 'hundred' : '');
+  if (!suffix || suffix === '%') {
+    const number = cardinal + (scale === 1000 ? 'thousand' : scale === 100 ? 'hundred' : '');
+    return suffix === '%' ? '%' + number : number;
+  }
   if (suffix === 's') return n >= 20 && !units ? tens.slice(0, -1) + 'ies' : norm;
   const ordinal = ORDINAL[n] ?? (n < 20 ? cardinal + 'th'
     : units ? tens + ORDINAL[units] : tens.slice(0, -1) + 'ieth');
   return ordinal.endsWith(suffix) ? ordinal : norm;
+}
+
+// A percentage can occupy one token on one side and up to three on the
+// other. Require the entire number and the unit, even for a short digit.
+function percentWidth(symbol: string, words: string[], at: number) {
+  if (words[at + 1] === 'percent' && symbol === '%' + words[at]) return 2;
+  if (words[at + 2] === 'percent' && symbol === '%' + words[at] + words[at + 1] &&
+      (TENS.includes(words[at]) || words[at + 1] === 'hundred' || words[at + 1] === 'thousand')) return 3;
+  return 0;
 }
 
 // Either the passage or the recognizer can expand a contraction. Compare
@@ -715,10 +728,29 @@ export class PassageAligner {
           update(i, j + 1, cell.cost + DELETION_COST, i, j, { kind: 'delete' });
         }
         if (i < pendingTokens.length && j < references.length) {
-          if (contraction === references[j] || joined === written[j]) {
+          if (spoken[i][0] === '%') {
+            const width = percentWidth(spoken[i], written, j);
+            const display = this.refDisplay[this.anchorRef + j];
+            if (width && this.refDisplay[this.anchorRef + j + width - 1] === display + width - 1 &&
+                !this.tokenized.words.slice(display, display + width - 1).some(w => /[.!?,;:]$/.test(w))) {
+              update(i + 1, j + width, cell.cost - credit, i, j, { kind: 'match', matchKind: 'exact', pair: 'written', width });
+            }
+          }
+          if (written[j][0] === '%') {
+            const width = percentWidth(written[j], spoken, i);
+            if (width && pendingTokens.slice(i, i + width - 1).every((t, k) => {
+              const start = pendingTokens[i + k + 1].startMs;
+              return !/[.!?,;:]$/.test(t.raw) && (t.endMs == null || start == null || start - t.endMs < PAUSE_MIN_MS);
+            })) {
+              update(i + width, j + 1, cell.cost - credit, i, j, { kind: 'match', matchKind: 'exact', pair: 'spoken', width });
+            }
+          }
+          // Never glue another digit or word onto a complete quantity
+          // ("70% five" is not "75%").
+          if (contraction === references[j] || (written[j][0] !== '%' && joined === written[j])) {
             update(i + 2, j + 1, cell.cost - credit, i, j, { kind: 'match', matchKind: 'exact', pair: 'spoken' });
           }
-          if (spoken[i] === joinedWritten[j] || spoken[i] === contractions[j]) {
+          if ((spoken[i][0] !== '%' && spoken[i] === joinedWritten[j]) || spoken[i] === contractions[j]) {
             update(i + 1, j + 2, cell.cost - credit, i, j, { kind: 'match', matchKind: 'exact', pair: 'written' });
           }
           // "We really are ready" can come back as "we're ready". Keep
@@ -866,7 +898,7 @@ export class PassageAligner {
           const width = entry.step.width ?? 2;
           const token = entry.step.pair === 'spoken'
             ? { ...first, endMs: pendingTokens[entry.tokenIndex + width - 1].endMs,
-                confidence: width > 2 ? undefined : first.confidence }
+                confidence: entry.step.width ? undefined : first.confidence }
             : first;
           const matchKind = entry.step.matchKind;
           // A recognizer can attach a hesitation to the following word
@@ -897,7 +929,7 @@ export class PassageAligner {
               ? token.startMs + (token.endMs - token.startMs) * k / width : null;
             for (let k = 0; k < width; k++) {
               const part = { ...token, startMs: time(k), endMs: time(k + 1) };
-              if (width > 2) part.confidence = undefined;
+              if (entry.step.width) part.confidence = undefined;
               matches.push({ token: part, refIdx: absoluteRef + k + (gap && k >= gap ? 1 : 0), kind: matchKind });
             }
             exactMatchCount += width - 1;

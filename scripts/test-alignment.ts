@@ -501,6 +501,49 @@ section('joined and separated initials');
   assertEq(paused.refWordStatuses()[1], 'skipped', 'a long pause breaks the spelling');
 }
 
+section('spoken percentages keep both the value and the unit');
+{
+  const read = (reference: string, transcript: string, segments?: AlignerEvent['segments']) => {
+    const a = new PassageAligner(tokenizePassage(reference));
+    a.handleEvent(ev(transcript, true, 3000, segments));
+    return a;
+  };
+  for (const [symbol, words] of [
+    ['0%', 'zero percent'], ['5%', 'five percent'], ['11%', '11 percent'],
+    ['34%', 'thirty-four percent'], ['75%', 'seventy five percent'], ['100%', 'one hundred percent'],
+  ]) {
+    for (const [written, spoken] of [[symbol, words], [words, symbol]]) {
+      const a = read(`We saved ${written} today.`, `we saved ${spoken} today`);
+      assertEq(a.matchedCount, a.totalMatchable, written + ' matches ' + spoken);
+      assertEq(a.committedInsertions, [], 'no extra words for ' + spoken);
+    }
+  }
+  const expanded = read('Seventy five percent passed.', '75% passed', [
+    { segment: '75%', startTimeMillis: 0, endTimeMillis: 900, confidence: 0.9 },
+    { segment: 'passed', startTimeMillis: 900, endTimeMillis: 1500 },
+  ]);
+  assertEq(expanded.timeline.map(w => w?.endMsInSegment), [300, 600, 900, 1500], 'one time span for the percentage');
+  assert(expanded.timeline.slice(0, 3).every(w => w?.confidence == null), 'no invented word confidences');
+  const joined = read('We saved 75%.', 'we saved seventy five percent', [
+    { segment: 'we saved seventy five percent', startTimeMillis: 0, endTimeMillis: 2000 },
+  ]);
+  assertEq(joined.timeline.map(w => w?.endMsInSegment), [400, 800, 2000], 'include the spoken unit');
+  for (const [written, spoken] of [
+    ['75%', 'seventy five'], ['seventy five percent', '75'], ['75%', 'seventy six percent'],
+    ['75%', '7.5%'], ['50%', '50'], ['75%', 'seventy five. Percent'],
+    ['75%', '70% five'], ['70% five', '75%'],
+    ['seventy — five percent', '75%'], ['seventy five. Percent', '75%'],
+  ]) {
+    const a = read(`Read ${written} aloud.`, `read ${spoken} aloud`);
+    assert(a.matchedCount < a.totalMatchable, spoken + ' must not satisfy ' + written);
+  }
+  const paused = read('75% passed', 'seventy five percent passed', [
+    { segment: 'seventy five', startTimeMillis: 0, endTimeMillis: 600 },
+    { segment: 'percent passed', startTimeMillis: 2200, endTimeMillis: 3000 },
+  ]);
+  assertEq(paused.timeline[0], null, 'do not combine spoken words across a pause');
+}
+
 section('recognizer formatting preserves passage positions and timing');
 {
   const a = new PassageAligner(tokenizePassage('Ten thousand high-speed trains.'));
