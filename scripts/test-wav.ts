@@ -270,6 +270,72 @@ section('scoring: unread trailing sentences excluded');
   assertEq(chunks[0].displayEnd, 6, 'unread trailing sentence excluded');
 }
 
+section('scoring: pausing mid-sentence keeps the words in each recording');
+{
+  const tokenized = tokenizePassage('Fresh green — apples taste sweet. Next sentence.');
+  const a = new PassageAligner(tokenized);
+  a.beginSegment(0);
+  a.handleEvent({
+    transcript: 'fresh green',
+    isFinal: true,
+    atActiveMs: 2000,
+    segments: [{ startTimeMillis: 0, endTimeMillis: 1800, segment: 'fresh green' }],
+  });
+  a.beginSegment(1);
+  a.handleEvent({
+    transcript: 'apples sweet',
+    isFinal: true,
+    atActiveMs: 4700,
+    segments: [{ startTimeMillis: 0, endTimeMillis: 2500, segment: 'apples sweet' }],
+  });
+  const chunks = buildChunks(tokenized, a.timeline, [2000, 2700], [0, 2000]);
+  assertEq(chunks.map(c => [c.segmentIndex, c.startMs, c.endMs, c.referenceText]), [
+    [0, 0, 2000, 'Fresh green —'],
+    [1, 0, 2700, 'apples taste sweet.'],
+  ], 'audio and reference stay together across a pause');
+  assertEq(chunks.map(c => [c.matchableStart, c.matchableEnd]), [[0, 2], [2, 5]],
+    'punctuation excluded, real omission retained, unread sentence excluded');
+}
+
+section('scoring: a long unpunctuated sentence is assessed through its last word');
+{
+  const words = Array.from({ length: 65 }, (_, i) => 'word' + i);
+  const text = words.join(' ');
+  const tokenized = tokenizePassage(text);
+  for (const timing of ['timed', 'missing', 'zero']) {
+    const a = new PassageAligner(tokenized);
+    a.beginSegment(0);
+    a.handleEvent({
+      transcript: text, isFinal: true, atActiveMs: 65_000,
+      segments: timing === 'missing' ? undefined : [
+        { startTimeMillis: 0, endTimeMillis: timing === 'zero' ? 0 : 65_000, segment: text },
+      ],
+    });
+    const chunks = buildChunks(tokenized, a.timeline, [65_000], [0]);
+    assertEq(chunks.map(c => c.referenceText).join(' '), text, 'reference covered exactly once');
+    assert(chunks.length >= 3, 'a sentence can span several chunks');
+    assert(chunks.every(c => c.endMs - c.startMs <= MAX_CHUNK_MS), 'no chunk over the cap');
+    assert(chunks.every(c => c.startMs <= c.matchableStart * 1000 && c.endMs >= c.matchableEnd * 1000),
+      'each chunk contains the speech it asks Azure to judge');
+    assertEq(chunks.at(-1)?.endMs, 65_000, 'final words are never truncated');
+  }
+}
+
+section('scoring: a long initial silence cannot displace the first word');
+{
+  const tokenized = tokenizePassage('Hello there.');
+  const a = new PassageAligner(tokenized);
+  a.beginSegment(0);
+  a.handleEvent({
+    transcript: 'hello there', isFinal: true, atActiveMs: 42_000,
+    segments: [{ startTimeMillis: 40_000, endTimeMillis: 41_900, segment: 'hello there' }],
+  });
+  const chunks = buildChunks(tokenized, a.timeline, [42_000], [0]);
+  assertEq(chunks.length, 1, 'silence needs no separate assessment');
+  assert(chunks[0].startMs <= 40_000 && chunks[0].endMs >= 41_900, 'both words in audio');
+  assert(chunks[0].endMs - chunks[0].startMs <= MAX_CHUNK_MS, 'pause cannot break cap');
+}
+
 section('scoring: retain timed speech at the end of an uncertain sentence');
 {
   const tokenized = tokenizePassage('We saw stars above us. Then we left.');
@@ -292,6 +358,9 @@ section('scoring: retain timed speech at the end of an uncertain sentence');
 
   const stop = buildChunks(tokenized, a.timeline, [8000], [0])[0].endMs;
   const tail = a.committedInsertions.at(-1)!;
+  const point = { ...tail, startMsInSegment: 2800, endMsInSegment: 2800 };
+  const [android] = buildChunks(tokenized, a.timeline, [8000], [0], [point]);
+  assert(android.endMs > 2800, 'Android onset-only final token gets tail padding');
   for (const [reason, change] of [
     ['filler', { filler: true }],
     ['discourse marker', { discourseMarker: true }],

@@ -61,9 +61,9 @@ export type SentenceChunk = {
 
 /**
  * Build <=28s assessment chunks by greedy-packing read sentences, using the
- * aligner's commit timestamps. Chunks never span recording-segment
- * boundaries; trailing sentences with no matched words are excluded (their
- * words stay 'omitted' locally).
+ * aligner's commit timestamps. Split a sentence at a recording boundary or
+ * when it cannot fit in one request. Trailing sentences with no matched
+ * words are excluded (their words stay 'omitted' locally).
  *
  * @param segmentDurationsMs Audio duration per recording segment (0 = unknown).
  * @param segmentActiveStartMs Active-session ms at each segment's start, used
@@ -78,152 +78,133 @@ export function buildChunks(
   segmentActiveStartMs: number[],
   insertions: readonly CommittedInsertion[] = [],
 ): SentenceChunk[] {
-  const displayToMatchable = new Map<number, number>();
-  tokenized.matchableIndices.forEach((displayIdx, matchableIdx) => {
-    displayToMatchable.set(displayIdx, matchableIdx);
+  const anchors = timeline.flatMap(commit => {
+    if (!commit) return [];
+    const segmentStart = segmentActiveStartMs[commit.segmentIndex] ?? 0;
+    const arrival = Math.max(0, commit.atActiveMs - segmentStart);
+    const duration = segmentDurationsMs[commit.segmentIndex] ?? 0;
+    const timed = commit.endMsInSegment;
+    const endMsInSegment = timed != null && Number.isFinite(timed) && timed > 0 ? timed : null;
+    const endMs = endMsInSegment ?? arrival;
+    return [{ ...commit, endMsInSegment, endMs: duration > 0 ? Math.min(endMs, duration) : endMs }];
   });
+  if (!anchors.length) return [];
 
-  const resolveEndMs = (commit: WordCommit): number => {
-    if (commit.endMsInSegment != null) return commit.endMsInSegment;
-    const segStart = segmentActiveStartMs[commit.segmentIndex] ?? 0;
-    return Math.max(0, commit.atActiveMs - segStart);
-  };
+  const paddedStart = (ms: number) => Math.max(0, ms - CHUNK_LEAD_MS);
+  const fits = (start: number, end: number) => end + CHUNK_TAIL_MS - paddedStart(start) <= MAX_CHUNK_MS;
 
-  type SentenceInfo = {
-    displayStart: number;
-    displayEnd: number;
-    matchableStart: number;
-    matchableEnd: number;
-    segmentIndex: number;
-    startMs: number;
-    endMs: number;
-  };
-
-  const sentences: SentenceInfo[] = [];
-  let lastReadIndex = -1;
-  let lastMatched = -1;
-  let carrySegment = 0;
-  let carryEndMs = 0;
-
-  tokenized.sentences.forEach((sentence) => {
-    let matchableStart = Number.MAX_SAFE_INTEGER;
-    let matchableEnd = -1;
-    const commits: WordCommit[] = [];
-    for (let d = sentence.start; d < sentence.end; d++) {
-      const m = displayToMatchable.get(d);
-      if (m == null) continue;
-      matchableStart = Math.min(matchableStart, m);
-      matchableEnd = Math.max(matchableEnd, m + 1);
-      const commit = timeline[m];
-      if (commit) commits.push(commit);
+  // When an untimed final covers more than one clip, all its words carry
+  // the same arrival time. Interpolate only that event, between its previous
+  // anchor and arrival, so the last clip doesn't get the entire reference.
+  for (let i = 0; i < anchors.length;) {
+    const first = anchors[i];
+    if (first.endMsInSegment != null) {
+      i++;
+      continue;
     }
-    if (matchableEnd < 0) {
-      // Punctuation-only sentence — fold into nothing.
-      matchableStart = 0;
-      matchableEnd = 0;
+    let next = i + 1;
+    while (
+      next < anchors.length &&
+      anchors[next].segmentIndex === first.segmentIndex &&
+      anchors[next].endMsInSegment == null &&
+      anchors[next].atActiveMs === first.atActiveMs
+    ) next++;
+    const prior = anchors[i - 1];
+    const start = prior?.segmentIndex === first.segmentIndex ? prior.endMs : 0;
+    if (!fits(start, first.endMs)) {
+      const step = (first.endMs - start) / (next - i);
+      for (let j = i; j < next; j++) anchors[j].endMs = start + step * (j - i + 1);
     }
-
-    let segmentIndex = carrySegment;
-    let endMs = carryEndMs;
-    let startMs = carryEndMs;
-    if (commits.length > 0) {
-      // A sentence's audio lives in the segment of its last commit.
-      const lastCommit = commits[commits.length - 1];
-      segmentIndex = lastCommit.segmentIndex;
-      const sameSegment = commits.filter((c) => c.segmentIndex === segmentIndex);
-      endMs = Math.max(...sameSegment.map(resolveEndMs));
-      startMs = segmentIndex === carrySegment ? carryEndMs : 0;
-      carrySegment = segmentIndex;
-      carryEndMs = endMs;
-      lastReadIndex = sentences.length;
-      lastMatched = lastCommit.matchableIndex;
-    } else {
-      startMs = carryEndMs;
-      endMs = carryEndMs; // zero-length span; folded into a neighbor chunk
-    }
-
-    sentences.push({
-      displayStart: sentence.start,
-      displayEnd: sentence.end,
-      matchableStart,
-      matchableEnd,
-      segmentIndex,
-      startMs,
-      endMs,
-    });
-  });
-
-  if (lastReadIndex < 0) return [];
+    i = next;
+  }
 
   // The recognizer may mishear the end of an attempted sentence. Its final
   // unmatched words can run well past the padding on the last match. Keep
   // that continuous speech for assessment without claiming any new matches
   // or adding an unread sentence to the reference.
-  const lastRead = sentences[lastReadIndex];
-  if (lastMatched + 1 < lastRead.matchableEnd) {
-    let spokenUntil = lastRead.endMs;
+  const last = anchors[anchors.length - 1];
+  const lastSentence = tokenized.sentences.find(s => s.end > last.displayIndex);
+  const nextDisplay = tokenized.matchableIndices[last.matchableIndex + 1];
+  if (lastSentence && nextDisplay != null && nextDisplay < lastSentence.end) {
+    let spokenUntil = last.endMs;
     for (const word of insertions) {
-      if (word.segmentIndex !== lastRead.segmentIndex || word.afterMatchableIndex !== lastMatched) continue;
+      if (word.segmentIndex !== last.segmentIndex || word.afterMatchableIndex !== last.matchableIndex) continue;
       const { startMsInSegment: start, endMsInSegment: end } = word;
-      if (start == null || end == null || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
+      // Android supplies the onset twice for the last word in a result.
+      if (start == null || end == null || !Number.isFinite(start) || !Number.isFinite(end) || end < start) continue;
       if (start - spokenUntil >= PAUSE_MIN_MS) break;
       spokenUntil = Math.max(spokenUntil, end);
-      if (!word.filler && !word.discourseMarker) lastRead.endMs = spokenUntil;
+      if (!word.filler && !word.discourseMarker) last.endMs = spokenUntil;
     }
   }
 
-  const chunks: SentenceChunk[] = [];
-  let current: SentenceInfo[] = [];
+  // Prefer whole sentences. Only split inside one when a recording boundary
+  // or the duration cap requires it. Unmatched words between anchors remain
+  // in the reference, including a skipped sentence before speech resumes.
+  const spans: Omit<SentenceChunk, 'referenceText' | 'matchableCount'>[] = [];
+  let cursor = 0;
+  let displayStart = 0;
+  let matchableStart = 0;
+  for (const sentence of tokenized.sentences) {
+    if (cursor === anchors.length) break;
+    while (cursor < anchors.length && anchors[cursor].displayIndex < sentence.end) {
+      const first = anchors[cursor++];
+      const { segmentIndex } = first;
+      const prior = spans[spans.length - 1];
+      let startMs = prior?.segmentIndex === segmentIndex ? prior.endMs : 0;
+      let endMs = first.endMs;
+      // Keep the word after a long silence. Without an onset, position
+      // the window near arrival.
+      if (!fits(startMs, endMs)) {
+        const onset = first.startMsInSegment;
+        startMs = Math.max(
+          startMs,
+          onset != null && onset <= endMs ? onset : 0,
+          endMs - MAX_CHUNK_MS + CHUNK_LEAD_MS + CHUNK_TAIL_MS,
+        );
+      }
+      while (cursor < anchors.length) {
+        const next = anchors[cursor];
+        if (next.displayIndex >= sentence.end || next.segmentIndex !== segmentIndex ||
+          !fits(startMs, next.endMs)) break;
+        endMs = Math.max(endMs, next.endMs);
+        cursor++;
+      }
 
-  const flush = () => {
-    if (current.length === 0) return;
-    const seg = current[0].segmentIndex;
-    const segDuration = segmentDurationsMs[seg] ?? 0;
-    const rawStart = Math.max(0, current[0].startMs - CHUNK_LEAD_MS);
-    let rawEnd = current[current.length - 1].endMs + CHUNK_TAIL_MS;
-    if (segDuration > 0) rawEnd = Math.min(rawEnd, segDuration);
-    rawEnd = Math.min(rawEnd, rawStart + MAX_CHUNK_MS); // hard cap
-    const displayStart = current[0].displayStart;
-    const displayEnd = current[current.length - 1].displayEnd;
-    const matchableStart = Math.min(
-      ...current.filter((s) => s.matchableEnd > s.matchableStart).map((s) => s.matchableStart),
-    );
-    const matchableEnd = Math.max(
-      ...current.filter((s) => s.matchableEnd > s.matchableStart).map((s) => s.matchableEnd),
-    );
-    if (!Number.isFinite(matchableStart) || matchableEnd <= matchableStart) {
-      current = [];
-      return;
+      const next = anchors[cursor];
+      const displayEnd = next && next.displayIndex < sentence.end ? next.displayIndex : sentence.end;
+      let matchableEnd = matchableStart;
+      while (matchableEnd < tokenized.matchableIndices.length &&
+        tokenized.matchableIndices[matchableEnd] < displayEnd) matchableEnd++;
+      if (prior?.segmentIndex === segmentIndex && fits(prior.startMs, endMs)) {
+        prior.endMs = Math.max(prior.endMs, endMs);
+        prior.displayEnd = displayEnd;
+        prior.matchableEnd = matchableEnd;
+      } else {
+        spans.push({ segmentIndex, startMs, endMs, displayStart, displayEnd, matchableStart, matchableEnd });
+      }
+      displayStart = displayEnd;
+      matchableStart = matchableEnd;
     }
-    if (rawEnd > rawStart) {
-      chunks.push({
-        segmentIndex: seg,
-        startMs: rawStart,
-        endMs: rawEnd,
-        displayStart,
-        displayEnd,
-        matchableStart,
-        matchableEnd,
-        referenceText: tokenized.words.slice(displayStart, displayEnd).join(' '),
-        matchableCount: matchableEnd - matchableStart,
-      });
-    }
-    current = [];
-  };
-
-  for (let i = 0; i <= lastReadIndex; i++) {
-    const s = sentences[i];
-    if (current.length > 0) {
-      const sameSegment = current[0].segmentIndex === s.segmentIndex;
-      const spanMs =
-        s.endMs + CHUNK_TAIL_MS - Math.max(0, current[0].startMs - CHUNK_LEAD_MS);
-      if (!sameSegment || spanMs > MAX_CHUNK_MS) flush();
-    }
-    current.push(s);
   }
-  flush();
 
-  return chunks;
+  return spans.flatMap(span => {
+    const duration = segmentDurationsMs[span.segmentIndex] ?? 0;
+    const startMs = paddedStart(span.startMs);
+    const endMs = Math.min(
+      span.endMs + CHUNK_TAIL_MS,
+      startMs + MAX_CHUNK_MS,
+      duration > 0 ? duration : Infinity,
+    );
+    if (endMs <= startMs) return [];
+    return [{
+      ...span,
+      startMs,
+      endMs,
+      referenceText: tokenized.words.slice(span.displayStart, span.displayEnd).join(' '),
+      matchableCount: span.matchableEnd - span.matchableStart,
+    }];
+  });
 }
 
 /** Re-exported so existing call sites keep importing scoring primitives from
