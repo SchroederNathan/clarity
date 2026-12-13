@@ -63,8 +63,8 @@ export type SentenceChunk = {
 /**
  * Build <=28s assessment chunks by greedy-packing read sentences, using the
  * aligner's commit timestamps. Split a sentence at a recording boundary or
- * when it cannot fit in one request. Trailing sentences with no matched
- * words are excluded (their words stay 'omitted' locally).
+ * when it cannot fit in one request. A trailing sentence needs evidence
+ * of an attempt to be included in the assessment.
  *
  * @param segmentDurationsMs Audio duration per recording segment (0 = unknown).
  * @param segmentActiveStartMs Active-session ms at each segment's start, used
@@ -131,21 +131,47 @@ export function buildChunks(
 
   // The recognizer may mishear the end of an attempted sentence. Its final
   // unmatched words can run well past the padding on the last match. Keep
-  // that continuous speech for assessment without claiming any new matches
-  // or adding an unread sentence to the reference.
+  // that continuous speech for assessment without claiming any new matches.
   const last = anchors[anchors.length - 1];
-  const lastSentence = tokenized.sentences.find(s => s.end > last.displayIndex);
+  const sentenceIndex = tokenized.sentences.findIndex(s => s.end > last.displayIndex);
+  const lastSentence = tokenized.sentences[sentenceIndex];
   const nextDisplay = tokenized.matchableIndices[last.matchableIndex + 1];
-  if (lastSentence && nextDisplay != null && nextDisplay < lastSentence.end) {
+  if (lastSentence && nextDisplay != null) {
+    const trailing: (CommittedInsertion & { startMsInSegment: number; endMsInSegment: number })[] = [];
     let spokenUntil = last.endMs;
     for (const word of insertions) {
       if (word.segmentIndex !== last.segmentIndex || word.afterMatchableIndex !== last.matchableIndex) continue;
       const { startMsInSegment: start, endMsInSegment: end } = word;
       // Android supplies the onset twice for the last word in a result.
-      if (start == null || end == null || !Number.isFinite(start) || !Number.isFinite(end) || end < start) continue;
+      if (start == null || end == null || !Number.isFinite(start) || !Number.isFinite(end) || end < start) break;
       if (start - spokenUntil >= PAUSE_MIN_MS) break;
       spokenUntil = Math.max(spokenUntil, end);
-      if (!word.filler && !word.discourseMarker) last.endMs = spokenUntil;
+      if (!word.filler && !word.discourseMarker) {
+        trailing.push({ ...word, startMsInSegment: start, endMsInSegment: end });
+      }
+    }
+    const first = trailing[0];
+    const final = trailing[trailing.length - 1];
+    if (final && nextDisplay < lastSentence.end) {
+      last.endMs = Math.max(last.endMs, final.endMsInSegment);
+    } else if (trailing.length >= 2 && last.endMsInSegment != null &&
+        first.startMsInSegment >= last.endMs && final.endMsInSegment > last.endMs &&
+        fits(last.endMs, final.endMsInSegment)) {
+      // A recognizer can fuse the start of a short phrase into one token.
+      // Only include the immediately following sentence, and only when the
+      // opening letters, distinct final word and plausible token count agree.
+      const next = tokenized.sentences[sentenceIndex + 1];
+      const expected = next && tokenized.norms.slice(next.start, next.end).filter(Boolean);
+      if (expected && expected.length >= 2 && Math.abs(expected.length - trailing.length) <= 1 &&
+          expected[0].length >= 3 && first.norm.startsWith(expected[0].slice(0, 2)) &&
+          final.norm.length >= 4 && final.norm === expected[expected.length - 1] &&
+          !tokenized.norms.slice(lastSentence.start, lastSentence.end).includes(final.norm)) {
+        const index = last.matchableIndex + expected.length;
+        anchors.push({
+          ...final, matchableIndex: index, displayIndex: tokenized.matchableIndices[index],
+          startMsInSegment: first.startMsInSegment, endMs: final.endMsInSegment,
+        });
+      }
     }
   }
 

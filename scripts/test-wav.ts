@@ -458,6 +458,38 @@ section('scoring: retain timed speech at the end of an uncertain sentence');
   assertEq(complete.displayEnd, 3, 'no new reference without a match');
 }
 
+section('scoring: a compressed last phrase can support a bounded assessment');
+{
+  const read = (heard: string, gapMs = 0, next = 'Bridge and stone.', timed = true) => {
+    const tokenized = tokenizePassage('Ready now. ' + next + ' Keep walking.');
+    const a = new PassageAligner(tokenized);
+    a.beginSegment(0);
+    a.handleEvent({
+      transcript: 'ready now ' + heard, isFinal: true, atActiveMs: 4000 + gapMs,
+      segments: timed ? [
+        { startTimeMillis: 0, endTimeMillis: 1800, segment: 'ready now' },
+        { startTimeMillis: 1800 + gapMs, endTimeMillis: 3900 + gapMs, segment: heard },
+      ] : undefined,
+    });
+    const chunks = buildChunks(tokenized, a.timeline, [4000 + gapMs], [0], a.committedInsertions);
+    return { a, chunk: chunks[0] };
+  };
+  const { a, chunk } = read('bristol stone');
+  assertEq(chunk.referenceText, 'Ready now. Bridge and stone.', 'one supported sentence only');
+  assertEq(chunk.matchableEnd, 5, 'reference extends through the final lexical anchor');
+  assertEq(chunk.endMs, 4000, 'the added sentence includes its own recording');
+  assertEq(a.matchedCount, 2, 'only the detailed judge can award credit');
+  assertEq(a.timeline.filter(Boolean).length, 2, 'no invented word timings in the live alignment');
+  for (const test of [
+    read('stone'), read('wrong stone'), read('bristol today'), read('bristol stone', 2000),
+    read('bristol stone', 0, 'Bridge where the river flows over stone.'),
+    read('bristol it', 0, 'Bridge and it.'),
+    read('bristol stone', 0, 'Bridge and stone.', false),
+  ]) {
+    assertEq(test.chunk.referenceText, 'Ready now.', 'weak or unrelated speech cannot extend a stopped read');
+  }
+}
+
 section('scoring: include uncertain final audio when deciding where to split');
 {
   const tokenized = tokenizePassage('One two. Three four five.');
