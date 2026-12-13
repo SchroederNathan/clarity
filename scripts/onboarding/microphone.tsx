@@ -18,6 +18,7 @@ const foreground = () => act(async () => { change.forEach(listener => listener('
 const Page = () => null;
 mock.module('react-native', () => ({
   StyleSheet: { create: (styles: unknown) => styles },
+  useWindowDimensions: () => ({ width: 390, fontScale: 1 }),
   View: 'View', Pressable: 'Pressable',
   Linking: { openSettings: settings },
   AppState: {
