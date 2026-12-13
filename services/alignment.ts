@@ -124,7 +124,7 @@ type AlignmentResult = {
 };
 
 type DpStep =
-  | { kind: 'match'; matchKind: MatchKind; expanded?: boolean }
+  | { kind: 'match'; matchKind: MatchKind; pair?: 'spoken' | 'written' }
   | { kind: 'substitute' }
   | { kind: 'insert' }
   | { kind: 'insert-pair' }
@@ -177,11 +177,36 @@ function phoneticKey(input: string): string {
   return value.slice(0, 6);
 }
 
+// Recognizers apply inverse text normalization, including to numbers in
+// ordinary sentences. Compare exact English spellings in the DP, leaving the
+// original token boundaries, insertions and committed transcript unchanged.
+const SMALL = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
+const TENS = 'zero ten twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');
+const ORDINAL = 'zeroth first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth'.split(' ');
+
+function spokenForm(raw: string, norm: string): string {
+  if (!/^\d/.test(norm)) return norm;
+  // Only whole numbers. Don't read IDs, decimals or leading zeros as counts.
+  const match = /^(0|[1-9]\d{0,4}|[1-9]\d?,000)(st|nd|rd|th|s)?[.!?,:;]*$/i.exec(raw);
+  if (!match) return norm;
+  const value = Number(match[1].replace(',', ''));
+  const suffix = match[2]?.toLowerCase();
+  const scale = value && value % 1000 === 0 ? 1000 : value && value % 100 === 0 ? 100 : 1;
+  const n = value / scale;
+  if (n >= 100 || (scale > 1 && suffix)) return norm;
+  const units = n % 10;
+  const tens = TENS[Math.floor(n / 10)];
+  const cardinal = SMALL[n] ?? tens + (units ? SMALL[units] : '');
+  if (!suffix) return cardinal + (scale === 1000 ? 'thousand' : scale === 100 ? 'hundred' : '');
+  if (suffix === 's') return n >= 20 && !units ? tens.slice(0, -1) + 'ies' : norm;
+  const ordinal = ORDINAL[n] ?? (n < 20 ? cardinal + 'th'
+    : units ? tens + ORDINAL[units] : tens.slice(0, -1) + 'ieth');
+  return ordinal.endsWith(suffix) ? ordinal : norm;
+}
+
 // A recognizer may expand a written pronoun contraction into two words.
-// Match only an explicit expansion and never absorb a pause between words.
 function contractedForm(first: Token, next: Token): string | null {
   if (!/^(i|you|he|she|it|we|they)$/.test(first.norm)) return null;
-  if (next.startMs != null && first.endMs != null && next.startMs - first.endMs >= PAUSE_MIN_MS) return null;
   switch (next.norm) {
     case 'would':
     case 'had': return first.norm + "'d";
@@ -195,19 +220,22 @@ function contractedForm(first: Token, next: Token): string | null {
   }
 }
 
-function matchCost(
+function nonExactCost(
   token: Token,
   reference: string,
   allowPrefix: boolean,
 ): { cost: number; kind: MatchKind | null } {
-  if (token.norm === reference) return { cost: 0, kind: 'exact' };
-
   if (
     allowPrefix &&
     token.norm.length >= 2 &&
     reference.startsWith(token.norm)
   ) {
     return { cost: 0.12, kind: 'prefix' };
+  }
+
+  // A digit change is meaningful even when the strings are one edit apart.
+  if (/^\d/.test(token.norm) || /^\d/.test(reference)) {
+    return { cost: SUBSTITUTION_COST, kind: null };
   }
 
   const distance = editDistance(token.norm, reference);
@@ -289,6 +317,7 @@ const EMPTY_PENDING: PendingAlignment = {
 
 export class PassageAligner {
   private readonly refNorms: string[];
+  private readonly refForms: string[];
   private readonly refDisplay: number[];
   private readonly displayWordCount: number;
 
@@ -316,6 +345,7 @@ export class PassageAligner {
 
   constructor(private readonly tokenized: TokenizedPassage) {
     this.refNorms = tokenized.matchableIndices.map((d) => tokenized.norms[d]);
+    this.refForms = tokenized.matchableIndices.map((d) => spokenForm(tokenized.words[d], tokenized.norms[d]));
     this.refDisplay = tokenized.matchableIndices.slice();
     this.displayWordCount = tokenized.words.length;
     this.committed = new Array(this.refNorms.length).fill('unspoken');
@@ -369,6 +399,9 @@ export class PassageAligner {
       this.anchorRef + pendingTokens.length + ALIGNMENT_LOOKAHEAD,
     );
     const references = this.refNorms.slice(this.anchorRef, referenceEnd);
+    const written = this.refForms.slice(this.anchorRef, referenceEnd);
+    const joinedWritten = written.slice(0, -1).map((word, j) => word + written[j + 1]);
+    const spoken = pendingTokens.map(t => spokenForm(t.raw, t.norm));
     const rows = pendingTokens.length + 1;
     const columns = references.length + 1;
     const dp: DpCell[][] = Array.from({ length: rows }, () =>
@@ -401,8 +434,14 @@ export class PassageAligner {
       // the cost of matching a phrase that belongs in the passage.
       const fillerPair = i + 1 < pendingTokens.length &&
         FILLER_BIGRAMS.has(`${pendingTokens[i].norm} ${pendingTokens[i + 1].norm}`);
-      const contraction = i + 1 < pendingTokens.length
-        ? contractedForm(pendingTokens[i], pendingTokens[i + 1]) : null;
+      // Keep the entire sound span of a split word (e.g. "deep sea" for
+      // "deep-sea"), but never swallow a measured pause between its parts.
+      const first = pendingTokens[i];
+      const next = pendingTokens[i + 1];
+      const adjacent = next && (next.startMs == null || first.endMs == null ||
+        next.startMs - first.endMs < PAUSE_MIN_MS);
+      const contraction = adjacent ? contractedForm(first, next) : null;
+      const joined = adjacent ? spoken[i] + spoken[i + 1] : null;
       for (let j = 0; j < columns; j++) {
         const cell = dp[i][j];
         if (!Number.isFinite(cell.cost)) continue;
@@ -417,14 +456,15 @@ export class PassageAligner {
           update(i, j + 1, cell.cost + DELETION_COST, i, j, { kind: 'delete' });
         }
         if (i < pendingTokens.length && j < references.length) {
-          if (contraction === references[j]) {
-            update(i + 2, j + 1, cell.cost, i, j, { kind: 'match', matchKind: 'exact', expanded: true });
+          if (contraction === references[j] || joined === written[j]) {
+            update(i + 2, j + 1, cell.cost, i, j, { kind: 'match', matchKind: 'exact', pair: 'spoken' });
           }
-          const comparison = matchCost(
-            pendingTokens[i],
-            references[j],
-            !isFinal && i === pendingTokens.length - 1,
-          );
+          if (spoken[i] === joinedWritten[j]) {
+            update(i + 1, j + 2, cell.cost, i, j, { kind: 'match', matchKind: 'exact', pair: 'written' });
+          }
+          const comparison = spoken[i] === written[j]
+            ? { cost: 0, kind: 'exact' as const }
+            : nonExactCost(first, references[j], !isFinal && i === pendingTokens.length - 1);
           update(
             i + 1,
             j + 1,
@@ -486,13 +526,24 @@ export class PassageAligner {
       switch (entry.step.kind) {
         case 'match': {
           const first = pendingTokens[entry.tokenIndex];
-          const token = entry.step.expanded
+          const token = entry.step.pair === 'spoken'
             ? { ...first, endMs: pendingTokens[entry.tokenIndex + 1].endMs }
             : first;
           const matchKind = entry.step.matchKind;
-          matches.push({ token, refIdx: absoluteRef, kind: matchKind });
-          lastMatch = absoluteRef;
-          provisionalRef = absoluteRef;
+          if (entry.step.pair === 'written') {
+            // One timed span, two passage positions ("10,000" / "ten thousand").
+            // Interpolate as we do for multiword native recognition segments.
+            const middle = token.startMs != null && token.endMs != null
+              ? (token.startMs + token.endMs) / 2 : null;
+            matches.push({ token: { ...token, endMs: middle }, refIdx: absoluteRef, kind: matchKind });
+            matches.push({ token: { ...token, startMs: middle }, refIdx: absoluteRef + 1, kind: matchKind });
+            exactMatchCount++;
+            lastMatch = absoluteRef + 1;
+          } else {
+            matches.push({ token, refIdx: absoluteRef, kind: matchKind });
+            lastMatch = absoluteRef;
+          }
+          provisionalRef = lastMatch;
           currentInsertionRun = null;
           if (matchKind === 'exact') exactMatchCount++;
           if (matchKind === 'prefix') {

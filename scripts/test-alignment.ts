@@ -237,6 +237,45 @@ section('expanded pronoun contractions in speech recognition');
   assertEq(b.refWordStatuses()[0], 'skipped', 'a different auxiliary cannot satisfy the contraction');
 }
 
+section('recognizer formatting preserves passage positions and timing');
+{
+  const a = new PassageAligner(tokenizePassage('Ten thousand high-speed trains.'));
+  a.handleEvent(ev('10,000 um high speed trains', true, 1800, [
+    { segment: '10,000', startTimeMillis: 0, endTimeMillis: 600 },
+    { segment: 'um', startTimeMillis: 600, endTimeMillis: 900 },
+    { segment: 'high speed trains', startTimeMillis: 900, endTimeMillis: 1800 },
+  ]));
+  assertEq(a.matchedCount, 4, 'a merged number and split compound cover four passage positions');
+  assertEq(a.timeline.map(t => [t?.startMsInSegment, t?.endMsInSegment]),
+    [[0, 300], [300, 600], [900, 1500], [1500, 1800]], 'timing is continuous through splits and joins');
+  assertEq(a.fillerCount, 1, 'insertions remain visible');
+  assertEq(a.committedInsertions[0]?.afterMatchableIndex, 1, 'extra word anchored after both positions');
+
+  const b = new PassageAligner(tokenizePassage('Two weeks after the twenty-first, temperatures hit the low-sixties.'));
+  b.handleEvent(ev('2 weeks after the 21st temperatures hit the low 60s', true));
+  assertEq(b.matchedCount, b.totalMatchable, 'cardinals, ordinals and decades align by spelling');
+
+  const c = new PassageAligner(tokenizePassage('The 19th flight carried 1,000 passengers.'));
+  c.handleEvent(ev('the nineteenth flight carried one thousand passengers', true));
+  assertEq(c.matchedCount, c.totalMatchable, 'digits in the reference also accept written numbers');
+
+  for (const [written, spoken] of [
+    ['42', '43'], ['two', '2nd'], ['nineteenth', '19'], ['twenty', '2.0'], ['twenty', '020'],
+  ]) {
+    const d = new PassageAligner(tokenizePassage(`read ${written} aloud`));
+    d.handleEvent(ev(`read ${spoken} aloud`, true));
+    assertEq(d.refWordStatuses(), ['matched', 'skipped', 'matched'],
+      `a different value or form (${spoken}) does not satisfy ${written}`);
+  }
+
+  const e = new PassageAligner(tokenizePassage('High-speed trains.'));
+  e.handleEvent(ev('high speed trains', true, 3500, [
+    { segment: 'high', startTimeMillis: 0, endTimeMillis: 500 },
+    { segment: 'speed trains', startTimeMillis: 2500, endTimeMillis: 3500 },
+  ]));
+  assertEq(e.timeline[0], null, 'a long silence prevents joining unrelated spans');
+}
+
 section('reference-aware hypothesis reranking');
 {
   const tokenized = tokenizePassage('The quick brown fox jumps over the fence.');
