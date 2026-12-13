@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { normalizeToken, tokenizePassage } from '@/lib/passage-text';
 import {
   generateContrast, generateEndingPair, generateGapPair, generateOmissionPair, generateRotatedTake, generateTake,
-  generateMixedReading, generateVariedContrast, readingPairs, speakers,
+  generateMixedReading, generateSingleContrast, generateVariedContrast, readingPairs, speakers,
 } from './speakers';
 
 assert.equal(new Set(speakers.map((speaker) => speaker.id)).size, 10);
@@ -139,6 +139,51 @@ for (const speaker of speakers) {
     assert.equal(patterns.size, 4);
   }
 }
+for (const seed of [0, 42, 2 ** 32 - 1]) {
+  for (const start of [1, 49]) {
+    const directions = new Map<string, number>();
+    for (const speaker of speakers) {
+      const words = new Set<string>();
+      const sentences = new Map<string, number>();
+      for (let i = start; i < start + 48; i += 2) {
+        const changed = generateSingleContrast(speaker, seed, i + 1);
+        const clean = generateSingleContrast(speaker, seed, i);
+        assert.deepEqual(generateSingleContrast(speaker, seed, i + 1), changed);
+        assert.equal(clean.singleContrast, true);
+        assert.equal(clean.tokens.map(t => t.text).join(' '), clean.reference);
+        assert(clean.tokens.every(t => t.kind === 'word'));
+        const edits = changed.tokens.filter(t => t.kind === 'substitution');
+        assert.equal(edits.length, 1);
+        const edit = edits[0];
+        const prior = clean.tokens[edit.index];
+        const frame = clean.tokens.map(t => t.index === edit.index ? '*' : t.text).join(' ');
+        assert(edit.index > 0 && edit.index + 1 < clean.tokens.length);
+        for (const term of [prior.text, edit.text]) {
+          assert(!tokenizePassage(frame).norms.includes(term), 'keep both target words out of the context');
+          words.add(term);
+        }
+        assert.deepEqual(changed, {
+          ...clean, session: i + 1,
+          tokens: clean.tokens.map(t => t === prior ? { ...t, text: edit.text, kind: 'substitution' } : t),
+        }, 'only the target word changes, with identical timing and voice');
+        const key = prior.text + ' ' + edit.text;
+        directions.set(key, (directions.get(key) ?? 0) + 1);
+        sentences.set(frame, (sentences.get(frame) ?? 0) + 1);
+      }
+      assert.equal(words.size, 48);
+      assert.equal(sentences.size, 12);
+      assert([...sentences.values()].every(count => count === 2));
+    }
+    assert.equal(directions.size, 48);
+    for (const [change, count] of directions) {
+      assert.equal(count, 5, change);
+      assert.equal(directions.get(change.split(' ').reverse().join(' ')), 5);
+    }
+  }
+}
+assert.notEqual(generateSingleContrast(speakers[0], 42, 1).reference,
+  generateSingleContrast(speakers[0], 43, 1).reference);
+
 let perfectReads = 0;
 for (let pair = 1; pair <= 100; pair++) {
   const original = generateTake(speakers[0], 1337, pair);
@@ -256,4 +301,4 @@ for (const speaker of speakers) {
     assert.deepEqual([...lengths].sort(), [3, 4, 5, 6, 7, 8]);
   }
 }
-console.log('Voice profiles passed (10 speakers, 1,000 seeded takes, 10 contrast, 1,000 omission, 600 gap and 540 ending pairs, 180 mixed groups).');
+console.log('Voice profiles passed (10 speakers, 1,000 seeded takes, 1,440 single changes, 10 contrast, 1,000 omission, 600 gap and 540 ending pairs, 180 mixed groups).');

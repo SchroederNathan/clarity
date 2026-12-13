@@ -28,6 +28,7 @@ export type Take = {
   rotatedVoice?: true;
   pairedOmissions?: true | 'phrase' | 'ending' | 'mixed';
   variedContrasts?: true;
+  singleContrast?: true;
   passageId: string;
   reference: string;
   targetWpm: number;
@@ -327,20 +328,55 @@ const sentences = [
   'The first card says * and the next says *. I put * before * and * after it.',
 ];
 
+function shuffled<T>(items: readonly T[], random: () => number) {
+  const choices = items.slice();
+  for (let i = choices.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [choices[i], choices[j]] = [choices[j], choices[i]];
+  }
+  return choices;
+}
+
 export function generateVariedContrast(speaker: Speaker, seed: number, session: number): Take {
   const pair = Math.floor((session - 1) / 2);
   const slot = pair % sentences.length;
   const random = randomFor('varied/' + speaker.id, seed, Math.floor(pair / sentences.length));
   const template = sentences[(slot + Math.floor(random() * sentences.length)) % sentences.length];
-  const pool = contrastGroups.map(group => {
-    const choices = group.slice();
-    for (let i = choices.length - 1; i > 0; i--) {
-      const j = Math.floor(random() * (i + 1));
-      [choices[i], choices[j]] = [choices[j], choices[i]];
-    }
-    return choices[slot];
-  });
+  const pool = contrastGroups.map(group => shuffled(group, random)[slot]);
   return { ...contrastTake(speaker, seed, session, template, pool), variedContrasts: true };
+}
+
+// Separate from readingPairs so existing seeds keep generating the same cases.
+const singleContrasts = [
+  ['flock', 'block'], ['grade', 'trade'], ['brain', 'drain'], ['glare', 'flare'],
+  ['track', 'crack'], ['grate', 'crate'], ['brush', 'crush'], ['breeze', 'freeze'],
+  ['tin', 'tip'], ['ram', 'rat'], ['sun', 'sub'], ['man', 'mat'],
+  ['pin', 'pig'], ['ban', 'bad'], ['pun', 'pup'], ['gun', 'gut'],
+  ['cat', 'cab'], ['big', 'bid'], ['bag', 'bat'], ['hit', 'hip'],
+  ['bed', 'beg'], ['tap', 'tag'], ['lap', 'lag'], ['bud', 'bug'],
+];
+
+const singleSentences = [
+  'Please read the word * once more for me.', 'Can you spell * for us this afternoon?',
+  'Nora found * near the top of the page.', 'Your list starts with * in the first column.',
+  'The new card says * just above the picture.', 'I heard * clearly over the telephone.',
+  'The answer was * in the first round.', 'You can find * at the very end.',
+  'They put * beside the blue mark.', 'We circled * in our notebooks.',
+  'Our teacher wrote * on the board again.', 'We chose * for the last example.',
+];
+
+/** Isolate one word change. Each voice covers all pairs in 48 sessions.
+ * For each pair five voices read in each direction, even when a single
+ * speaker or session is regenerated on its own. */
+export function generateSingleContrast(speaker: Speaker, seed: number, session: number): Take {
+  const pair = Math.floor((session - 1) / 2);
+  const block = Math.floor(pair / singleContrasts.length);
+  const random = randomFor('single/' + speaker.id, seed, block);
+  const words = shuffled(singleContrasts, random)[pair % singleContrasts.length];
+  const template = shuffled(singleSentences, random)[pair % singleSentences.length];
+  const order = randomFor('direction/' + words[0], seed, block);
+  const side = shuffled(speakers, order).findIndex(s => s.id === speaker.id) % 2;
+  return { ...contrastTake(speaker, seed, session, template, [words], side), singleContrast: true };
 }
 
 export function generateContrast(speaker: Speaker, seed: number, session: number): Take {
@@ -348,7 +384,9 @@ export function generateContrast(speaker: Speaker, seed: number, session: number
   return contrastTake(speaker, seed, session, template, contrasts.slice());
 }
 
-function contrastTake(speaker: Speaker, seed: number, session: number, template: string, pool: string[][]): Take {
+function contrastTake(
+  speaker: Speaker, seed: number, session: number, template: string, pool: string[][], fixedSide?: number,
+): Take {
   const { id, voice, locale, rate } = speaker;
   const random = randomFor('contrast/' + id, seed, Math.ceil(session / 2));
   const wpm = Math.round(rate[0] + random() * (rate[1] - rate[0]));
@@ -360,7 +398,7 @@ function contrastTake(speaker: Speaker, seed: number, session: number, template:
     let spoken = text;
     if (text.startsWith('*')) {
       const [pair] = pool.splice(Math.floor(random() * pool.length), 1);
-      const side = random() < 0.5 ? 0 : 1;
+      const side = fixedSide ?? (random() < 0.5 ? 0 : 1);
       word = text.replace('*', pair[side]);
       spoken = session % 2 ? word : text.replace('*', pair[1 - side]);
     }
