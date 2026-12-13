@@ -331,7 +331,26 @@ function recoverAttempts(
     if (word && confirmed?.has(i) && after < i && !timeline.slice(after + 1, i).some(Boolean)) credit.push(word);
   }
   // Never combine incompatible alignments into more words than either heard.
-  if (stable < 2 || total <= attempts) return unchanged;
+  if (total <= attempts) return unchanged;
+  // A noisy opening can leave no earlier pair in common. Keep only
+  // independently timed runs of four literal first choices, with two
+  // distinctive words. Do not count surrounding extras as attempts.
+  if (stable < 2) {
+    if (credit.length < 4) return unchanged;
+    const located = new Set<WordCommit>();
+    for (let i = 0; i + 4 <= credit.length; i++) {
+      const run = credit.slice(i, i + 4);
+      const start = run[0].matchableIndex;
+      if (run.some((w, j) => w.matchableIndex !== start + j ||
+          w.confidence == null || !(w.confidence >= 0.75 && w.confidence <= 1) ||
+          (j && asides.has(start + j - 1)))) continue;
+      const forms = run.map(w => w.heardNorm!);
+      if (new Set(forms).size < 4 || forms.filter(w => w.length >= 4).length < 2) continue;
+      for (const w of run) located.add(w);
+    }
+    if (!located.size || located.size > total - attempts) return unchanged;
+    return { attempted: attempts + located.size, credited: [...located] };
+  }
   return {
     attempted: Math.min(total, attempts + recovered),
     credited: credit.length <= total - attempts ? credit : [],

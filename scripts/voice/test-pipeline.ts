@@ -193,6 +193,45 @@ wav.set(buildWavHeader({ channels: 1, sampleRate: 16000, bitsPerSample: 16 }, wa
   assert.deepEqual(confirmed.result.words.filter(w => w.status === 'good').map(w => w.word), ['we', 'walk', 'before']);
 }
 
+// With no live anchor, unrelated opening noise can rule out rescoring
+// the whole transcript. The following first choices still have their own times.
+{
+  const reference = 'We visited a mountain town on Monday. Gold leaves covered several winding paths today.';
+  function read(ending: string, confidence = 0.75, pause = 0, ref = reference) {
+    let ms = 0;
+    return practiceUpdates({ ...alex, reference: ref }, ['side story', ...ending.split(' ')].map((text, i) => {
+      if (text === 'several') ms += pause;
+      const start = ms;
+      ms += i ? 300 : 600;
+      const speech = (transcript: string, score: number) => ({
+        transcript, confidence: score,
+        segments: transcript.split(' ').map((segment, k, words) => ({
+          segment, confidence: score,
+          startTimeMillis: start + (ms - start) * k / words.length,
+          endTimeMillis: start + (ms - start) * (k + 1) / words.length,
+        })),
+      });
+      const chosen = speech(text, text === 'several' ? confidence : 0.93);
+      return { isFinal: true, atActiveMs: ms, hypotheses: i ? [chosen] : [speech('under bright stars', 0.35), chosen] };
+    }), wav);
+  }
+  const words = 'gold leaves covered several winding paths today';
+  const clear = read(words);
+  assert(clear.base.timeline?.every(t => !t), 'the cursor never found a live match');
+  assert.deepEqual(clear.chunks, [], 'no assessment slice without a live anchor');
+  assert.deepEqual(clear.result.words.map(w => w.status), [...Array(7).fill('omitted'), ...Array(7).fill('good')]);
+  assert.equal(clear.result.spokenWords, 7, 'only the confirmed words count');
+  assert.equal(clear.result.paceWpm, 105, 'count the overlapping groups once, excluding opening noise');
+  for (const uncertain of [
+    read('gold leaves covered'), read(words, 0.749), read(words, 0.98, 1500),
+    read(words, 0.98, 0, reference + ' Gold leaves covered several winding paths today.'),
+    read('gold leaves covered winding paths today'), read('gold leaves covered um several winding paths'),
+  ]) assert.equal(uncertain.result.spokenWords, 0, 'a gap, hesitation or ambiguous phrase cannot supply four words');
+  const changed = read('gold leaves covered several winding paths yesterday');
+  assert.equal(changed.result.spokenWords, 6);
+  assert.equal(changed.result.words.at(-1)?.status, 'omitted', 'a different last word stays unmatched');
+}
+
 // The live cursor stopped in the first sentence. A later final can
 // establish where the reader continued without approving "stop" for "finish".
 {
