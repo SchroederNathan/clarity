@@ -1,15 +1,12 @@
 /** Test basic pace on two copies of a reading with identical spoken audio. */
 import { createHash, randomInt } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename } from 'node:path';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import type { LiveRecognitionHypothesis } from '@/services/live-recognition';
 import { buildWavHeader, parseWavHeader } from '@/services/wav';
-import { selectAppleRecognition, type AppleRecognizer } from './apple';
-import type { Recording } from './corpus';
+import { selectAppleRecognition } from './apple';
 import { practice } from './pipeline';
-import { measureAudio } from './render';
-import type { Take } from './speakers';
+import { audioPaths, savedAudio } from './saved-audio';
 
 const { values, positionals } = parseArgs({
   args: process.argv.slice(2), options: { seed: { type: 'string' } }, allowPositionals: true,
@@ -19,10 +16,7 @@ if (positionals.length !== 1 || !Number.isInteger(seed) || seed < 0 || seed >= 2
     (values.seed !== undefined && !/^\d+$/.test(values.seed))) {
   throw new Error('Usage: bun scripts/voice/probe-pace.ts <saved audio run or take> [--seed N]');
 }
-const root = positionals[0];
-const paths = existsSync(join(root, 'case.json')) ? [root] : readdirSync(root, { withFileTypes: true })
-  .filter(entry => entry.isDirectory()).map(entry => join(root, entry.name)).sort();
-if (!paths.length) throw new Error('Expected a saved audio batch');
+const paths = audioPaths(positionals[0]);
 
 // Derive the same delays for a single take and a full batch, independent
 // of directory order. The original PCM stays byte-identical in the middle.
@@ -49,13 +43,7 @@ let unstable = 0;
 let pauseChanges = 0;
 let unavailable = 0;
 for (const path of paths) {
-  const { take, recognition, recognizer, wavHash }: {
-    take: Recording | Take; recognition: LiveRecognitionHypothesis; recognizer?: AppleRecognizer; wavHash: string;
-  } = JSON.parse(readFileSync(join(path, 'case.json'), 'utf8'));
-  if (!wavHash || !recognition) throw new Error('Expected a saved recording with recognition in ' + path);
-  const wav = readFileSync(join(path, 'recording.wav'));
-  if (createHash('sha256').update(wav).digest('hex') !== wavHash) throw new Error('Changed recording in ' + path);
-  const { durationMs } = measureAudio(wav);
+  const { take, recognition, recognizer, wavHash, wav, audio: { durationMs } } = savedAudio(path);
   const speech = selectAppleRecognition(take.reference, recognition, recognizer?.phrases, durationMs);
   const { padded, leadMs, tailMs, noise } = addQuietTime(wav, wavHash);
   const shift = (segments: LiveRecognitionHypothesis['segments']) => segments?.map(s => ({
