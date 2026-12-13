@@ -382,13 +382,21 @@ section('expanded pronoun contractions in speech recognition');
   for (const [compact, full] of [
     ['we’re', 'we are'], ["it's", 'it is'], ["there's", 'there is'], ["they'll", 'they will'],
     ["could've", 'could have'], ["mustn't", 'must not'], ["won't", 'will not'], ["can't", 'can not'],
-    ['gonna', 'going to'], ['wanna', 'want to'], ['dunno', "don't know"],
+    ['gonna', 'going to'], ['wanna', 'want to'], ['gotta', 'got to'], ['dunno', "don't know"],
   ]) {
     for (const [reference, transcript] of [[compact, full], [full, compact]]) {
       const c = new PassageAligner(tokenizePassage('Say ' + reference + ' again.'));
       c.handleEvent(ev('say ' + transcript + ' again', true, 2000));
       assertEq(c.matchedCount, c.totalMatchable, reference + ' matches ' + transcript);
       assertEq(c.committedInsertions.length, 0, 'no extra words in ' + transcript);
+    }
+  }
+  for (const [a, b] of [['okay', 'OK'], ['O.K.', 'okay'], ["can't", 'cannot'], ['cannot', 'can not']]) {
+    for (const [reference, transcript] of [[a, b], [b, a]]) {
+      const c = new PassageAligner(tokenizePassage('Say ' + reference + ' again.'));
+      c.handleEvent(ev('say ' + transcript + ' again', true, 2000));
+      assert(c.timeline.every(w => w?.matchKind === 'exact'), reference + ' is an exact spelling of ' + transcript);
+      assertEq(c.committedInsertions, [], 'the spelling change adds no words');
     }
   }
   assertEq(tokenizePassage('‘We’re’ here').norms, ["we're", 'here'], 'preserve only the internal apostrophe');
@@ -432,7 +440,10 @@ section('a contracted word cannot hide a skip or reverse a negative');
     const states = read(reference, "We're ready.");
     assert(states[0] !== 'matched' || states[2] !== 'matched', 'no unsafe jump across ' + reference);
   }
-  for (const [first, second] of [["shouldn't", 'should'], ["wouldn't", 'would'], ["can't", 'can']]) {
+  for (const [first, second] of [
+    ["shouldn't", 'should'], ["wouldn't", 'would'], ["can't", 'can'], ['cannot', 'can'],
+    ["should've", 'should'], ["would've", 'would'], ['not', 'now'],
+  ]) {
     for (const [written, heard] of [[first, second], [second, first]]) {
       assertEq(read('We ' + written + ' wait.', 'we ' + heard + ' wait')[1], 'skipped',
         'do not accept ' + heard + ' for ' + written);

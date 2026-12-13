@@ -320,6 +320,8 @@ const TENS = 'zero ten twenty thirty forty fifty sixty seventy eighty ninety'.sp
 const ORDINAL = 'zeroth first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth'.split(' ');
 
 function spokenForm(raw: string, norm: string): string {
+  if (norm === 'okay') return 'ok';
+  if (norm === "can't") return 'cannot';
   if (!/^\d/.test(norm)) return norm;
   // Strip only wrappers. Falling back to normalizeToken here would also
   // erase decimal points (20.01 and 2001 would become identical).
@@ -365,6 +367,7 @@ function contractedForm(first: string, next: string): string | null {
     }
   }
   if (first === 'want' && next === 'to') return 'wanna';
+  if (first === 'got' && next === 'to') return 'gotta';
   if (first === 'going' && next === 'to') return 'gonna';
   if (first === "don't" && next === 'know') return 'dunno';
   if (next === 'have' && /^(could|should|would|might|must)$/.test(first)) return first + "'ve";
@@ -436,10 +439,13 @@ function nonExactCost(
     return { cost: SUBSTITUTION_COST, kind: null };
   }
 
-  // A long auxiliary makes "should" and "shouldn't" close enough for
-  // fuzzy spelling. The missing negative changes what was said.
-  if ((reference.endsWith("n't") && contractedForm(token.norm, 'not') === reference) ||
-      (token.norm.endsWith("n't") && contractedForm(reference, 'not') === token.norm)) {
+  // A one-letter edit can remove "not" (e.g. "now"). A long auxiliary
+  // can also make an entire missing contraction look like a spelling edit.
+  if ((reference === 'not' && token.norm.length <= 3) || (token.norm === 'not' && reference.length <= 3) ||
+      (reference.endsWith("n't") && contractedForm(token.norm, 'not') === reference) ||
+      (token.norm.endsWith("n't") && contractedForm(reference, 'not') === token.norm) ||
+      (reference.endsWith("'ve") && contractedForm(token.norm, 'have') === reference) ||
+      (token.norm.endsWith("'ve") && contractedForm(reference, 'have') === token.norm)) {
     return { cost: SUBSTITUTION_COST, kind: null };
   }
 
