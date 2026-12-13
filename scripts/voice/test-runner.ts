@@ -335,6 +335,9 @@ try {
   const gaps = (path = controls, seed = '42') => spawnSync(process.execPath,
     [resolve('scripts/voice/probe-gaps.ts'), path, '--seed=' + seed],
     { cwd: dir, encoding: 'utf8', timeout: 10_000 });
+  const mixed = (path = controls, seed = '42') => spawnSync(process.execPath,
+    [resolve('scripts/voice/probe-mixed.ts'), path, '--seed=' + seed],
+    { cwd: dir, encoding: 'utf8', timeout: 10_000 });
   const stops = (path = controls, seed = '42') => spawnSync(process.execPath,
     [resolve('scripts/voice/probe-stops.ts'), path, '--seed=' + seed],
     { cwd: dir, encoding: 'utf8', timeout: 10_000 });
@@ -366,6 +369,7 @@ try {
   assert.match(probe().stderr, /Expected clean human controls/);
   assert.match(swaps().stderr, /Expected clean human controls/);
   assert.match(gaps().stderr, /Expected clean human controls/);
+  assert.match(mixed().stderr, /Expected clean human controls/);
   assert.match(stops().stderr, /Expected clean human controls/);
   assert.match(clockProbe().stderr, /Expected saved Apple phrases/);
   const left = timed('we', 701, 1001);
@@ -529,6 +533,31 @@ try {
   gapFixture('red fox jumps very high', true, 'Red fox.\n\nJumps very high.');
   assert.match(gaps().stderr, /No eligible/, 'do not split paragraph or sentence boundaries');
   assert.match(gaps(controls, '-1').stderr, /Usage/);
+  const mixedPrompt = 'Red — fox jumps high THINK again.';
+  gapFixture('red fox jumps high think again', true, mixedPrompt);
+  const mixedInput = readFileSync(join(reader, 'case.json'), 'utf8');
+  const together = mixed();
+  const mixedSummary = JSON.parse(together.stdout);
+  assert.deepEqual(mixedSummary.whole, mixedSummary.streamed);
+  assert.equal(mixedSummary.whole.trials, 1);
+  const trial = mixedSummary.trials[0];
+  assert.deepEqual([trial.omitted[0], trial.index, trial.replacement], [3, 5, 'sink'],
+    'place two spoken words between the skip and the change, across punctuation');
+  assert.equal(trial.whole.withoutGap, 'alteredOnly');
+  assert.equal(trial.whole.withGap, 'alteredOnly');
+  assert.equal(mixedSummary.whole.missedTogether, 0);
+  assert(!trial.whole.combinedFlags.includes(trial.index), 'never count the target as collateral');
+  assert.equal(together.status, mixedSummary.whole.complete ? 0 : 1);
+  assert.equal(mixed(reader).stdout, together.stdout, 'same edits in a directory and a single take');
+  assert.equal(readFileSync(join(reader, 'case.json'), 'utf8'), mixedInput);
+  gapFixture('red fox jumps high horse again', false, mixedPrompt);
+  const indistinct = mixed();
+  assert.equal(indistinct.status, 1);
+  assert.equal(JSON.parse(indistinct.stdout).whole.withoutGap.both, 1);
+  assert.equal(JSON.parse(indistinct.stdout).streamed, null);
+  gapFixture('red fox jumps high think', true, 'Red fox jumps high think.');
+  assert.match(mixed().stderr, /No eligible/, 'require at least one word after the changed target');
+  assert.match(mixed(controls, '-1').stderr, /Usage/);
   fixture('red fox');
   assert.match(swaps().stderr, /No eligible/);
   assert.match(stops().stderr, /No eligible/);
@@ -550,6 +579,7 @@ try {
   assert.match(probe().stderr, /Changed recording/);
   assert.match(swaps().stderr, /Changed recording/);
   assert.match(gaps().stderr, /Changed recording/);
+  assert.match(mixed().stderr, /Changed recording/);
   assert.match(stops().stderr, /Changed recording/);
   assert.match(paceProbe().stderr, /Changed recording/);
   assert.match(cli('--replay', controls, '--phrases').stderr, /Changed recording/);

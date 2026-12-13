@@ -27,6 +27,7 @@ Run from the repository root after `bun install --frozen-lockfile`.
 | `bun run eval:voice:human` | Fetch and verify ten LibriSpeech controls on first use, then run Apple recognition locally. |
 | `bun scripts/voice/probe-omissions.ts <human run directory> [--seed N]` | Test skipped words locally using the saved human hypotheses. |
 | `bun scripts/voice/probe-gaps.ts <human run or take> [--seed N]` | Add a short phrase to the reference and check whether basic feedback resumes at the right word. |
+| `bun scripts/voice/probe-mixed.ts <human run or take> [--seed N]` | Check a skipped phrase and a separate word change together, with controls for both edits. |
 | `bun scripts/voice/probe-stops.ts <human run or take> [--seed N]` | Extend the prompt after the recording ends and check for credit on unread words. |
 | `bun scripts/voice/probe-substitutions.ts <human run or take> [--seed N]` | Change one reference word per eligible human control and compare basic judgments on the same audio. |
 | `bun scripts/voice/probe-stream.ts <scripted run or take> [--seed N]` | Split a saved script into timed recognition updates and check the final feedback offline. |
@@ -552,6 +553,23 @@ every word of the unspoken phrase without adding flags elsewhere.
 positions. `cleared` lists original flags that disappeared. All positions
 start at zero and include punctuation-only tokens. An incomplete trial
 in either whole or streamed scoring exits with status 1.
+
+The mixed probe scores one recording four ways. It uses the original
+passage, a skipped phrase, a similar word in place of a later word, and
+both edits together. At least two spoken words separate the edits.
+`withoutGap` and `withGap` compare the target word against its matching
+control. A target flagged both times is `both`, even if the speaker did
+say a different word. Only `alteredOnly` distinguishes the two prompts.
+`lost` and `gained` count changes in that distinction after adding the gap.
+
+`combinedFlags` lists unchanged words flagged when both edits are present.
+`added` excludes flags already present on the original reading, and
+`onlyTogether` also excludes flags seen with either edit alone. These
+positions and the target index refer to the original passage. Omitted
+and missed positions refer to the passage with the gap. A complete
+trial distinguishes the target in both pairs, detects every skip both
+times, and adds no flags elsewhere in the combined reading. Any incomplete
+trial exits with status 1. Keep the whole and streamed results separate.
 
 The early-stop probe appends an unread phrase to each passage with at
 least five matchable words. A seed and the WAV hash determine whether
