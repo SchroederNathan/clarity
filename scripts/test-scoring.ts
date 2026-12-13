@@ -540,6 +540,22 @@ section('detailed scoring cross-checks recognition and sound evidence');
     'good', 'weak live evidence with no named sound cannot create a new flag');
   assertEq(check('sheep', { ...unnamed, Phonemes: [100, 100, 100].map(AccuracyScore => ({ AccuracyScore })) })
     .status, 'good', 'strong sounds without named disagreement stay clear');
+  // The right-hand word was not recognized. Center timing must still
+  // overlap the same acoustic event and the disagreement must be clear.
+  const aligned = { ...assessed, Offset: 11_000_000, Duration: 7_000_000 };
+  const partial = (data: object, confidence = 0.9, first?: string) =>
+    result('Say sheep', [data], ship, confidence, first).words[1].status;
+  assertEq(partial(aligned), 'mispronounced', 'one exact anchor plus matching time and named evidence');
+  assertEq(partial(assessed), 'good', 'adjacent speech does not overlap');
+  assertEq(partial({ ...aligned, Duration: 0 }), 'good', 'a point is not a word interval');
+  assertEq(partial({ ...aligned, Duration: 2_000_000 }), 'good', 'insufficient overlap on the longer interval');
+  assertEq(partial({ ...aligned, Phonemes: unnamed.Phonemes }), 'good', 'missing IPA still needs two anchors');
+  assertEq(partial(aligned, 0.6), 'good', 'weak recognition cannot substitute for an anchor');
+  assertEq(partial(aligned, 0.9, 'Say shop'), 'good', 'reranking does not supply a missing anchor');
+  assertEq(partial({ ...aligned, Phonemes: [aligned.Phonemes[0], { ...vowel,
+    NBestPhonemes: [{ Phoneme: 'i', Score: 100 }, { Phoneme: 'ɪ', Score: 90 }] }, aligned.Phonemes[2]] }),
+    'good', 'a narrow margin needs both anchors');
+
   const marginal = { ...unnamed, ErrorType: 'Mispronunciation', AccuracyScore: 55 };
   assertEq(check('ship', marginal).status, 'good', 'exact recognition with support resolves a borderline flag');
   assertEq(check('ship', marginal).score, 55, 'retain the measured word score');

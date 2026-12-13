@@ -82,6 +82,14 @@ function clearSoundConflict(word: MappedWord, confident: boolean) {
   });
 }
 
+// When a neighbour is missing, the two recognizers must still describe
+// the same utterance. Shared padding or a point timestamp is not enough.
+function overlapsAttempt(word: MappedWord, start: number, end: number, offset: number) {
+  if (word.startMs == null || word.endMs == null || word.startMs >= word.endMs || start >= end) return false;
+  const overlap = Math.min(word.endMs + offset, end) - Math.max(word.startMs + offset, start);
+  return overlap >= Math.max(word.endMs - word.startMs, end - start) / 2;
+}
+
 /**
  * Cross-check Azure's reference-constrained decoding against the final live
  * transcript. Only the fresh map is modified. Never rewrite the provider
@@ -165,8 +173,17 @@ export function reconcileAssessment(
     const anchoredFuzzy = independentAnchors && live?.matchKind === 'fuzzy' &&
       live.confidence != null && live.confidence >= 0 && live.confidence < 0.75 &&
       ![-2, -1, 1, 2].some(offset => norms[matchableIndices[m + offset]] === heard);
-    if (word.verdict === 'good' && heard && anchored &&
-        supportsContrast(word, norms[display], heard, { tentative, anchoredFuzzy })) {
+    // A missing neighbour needs a timed first choice and a strong, named
+    // acoustic disagreement. Numeric evidence still needs both anchors.
+    const timedContrast = !anchored && !!word.phonemes && live?.matchKind === 'fuzzy' &&
+      live.segmentIndex === chunk.segmentIndex && live.confidence != null &&
+      live.confidence >= 0.75 && live.confidence <= 1 && !live.alternativeOnly &&
+      live.startMsInSegment != null && live.endMsInSegment != null &&
+      overlapsAttempt(word, live.startMsInSegment, live.endMsInSegment, chunk.startMs) &&
+      [timeline[m - 1], timeline[m + 1]].some(w =>
+        w?.segmentIndex === chunk.segmentIndex && w.matchKind === 'exact' && !w.alternativeOnly);
+    if (word.verdict === 'good' && heard && (anchored || timedContrast) &&
+        supportsContrast(word, norms[display], heard, { tentative: tentative || timedContrast, anchoredFuzzy })) {
       mapped.words.set(display, { ...word, verdict: 'mispronounced' });
       continue;
     }
