@@ -1633,27 +1633,37 @@ export class PassageAligner {
   }
 
   // A timed first choice may have been called extra speech because
-  // the next word arrived later. Require a unique, literal pair in both
-  // readings and the original timestamps on both words. A weaker word
-  // can help locate its neighbour without earning credit for itself.
+  // the next word arrived later. Require a unique, literal phrase in
+  // both readings at the original timestamps. A third word can locate
+  // an otherwise ambiguous short pair, as in "before you go".
   private confirmedWords(tokens: TimedToken[]): Set<number> {
     const confirmed = new Set<number>();
     const heard = tokens.map(t => t.norm);
-    const written = uniquePhrases(this.refNorms, 2);
     const literal = (i: number, j: number) => {
       const t = tokens[i], hit = this.timeline[j];
       return !t.reranked && t.confidence != null && t.confidence >= 0.5 && t.confidence <= 1 &&
         hit?.matchKind === 'exact' && !hit.alternativeOnly && hit.heardNorm === t.norm &&
         hit.startMsInSegment === t.startMs && hit.endMsInSegment === t.endMs;
     };
-    for (const [key, i] of uniquePhrases(heard, 2)) {
-      const j = written.get(key);
-      if (i < 0 || j == null || j < 0 || !literal(i, j) || !literal(i + 1, j + 1)) continue;
-      const a = heard[i], b = heard[i + 1];
-      if (a === b || !/^[a-z']+ [a-z']+$/.test(key) || Math.max(a.length, b.length) < 4 ||
-          heard[i - 1] === a || heard[i + 2] === b || this.refNorms[j - 1] === a || this.refNorms[j + 2] === b) continue;
-      if (tokens[i].confidence! >= 0.75) confirmed.add(j);
-      if (tokens[i + 1].confidence! >= 0.75) confirmed.add(j + 1);
+    for (const width of [2, 3]) {
+      const written = uniquePhrases(this.refNorms, width);
+      for (const [key, i] of uniquePhrases(heard, width)) {
+        const j = written.get(key);
+        if (i < 0 || j == null || j < 0) continue;
+        const words = heard.slice(i, i + width);
+        const last = words[width - 1];
+        if (new Set(words).size !== width || !words.some(w => w.length >= 4) ||
+            heard[i - 1] === words[0] || heard[i + width] === last ||
+            this.refNorms[j - 1] === words[0] || this.refNorms[j + width] === last ||
+            words.some((w, k) => !/^[a-z']+$/.test(w) || !literal(i + k, j + k))) continue;
+        const strong = words.map((_, k) => tokens[i + k].confidence! >= 0.75);
+        if (width === 3 && strong.filter(Boolean).length < 2) continue;
+        for (let k = 0; k < width; k++) {
+          // Only a short connector can borrow support from both sides.
+          const between = k === 1 && strong[0] && strong[2];
+          if (strong[k] || (between && SHORT_CONNECTORS.has(words[k]))) confirmed.add(j + k);
+        }
+      }
     }
     return confirmed;
   }
@@ -1677,7 +1687,7 @@ export class PassageAligner {
     const wordAlternatives = new Map(this.finalAlternatives);
     // Only align again for unresolved attempts or detailed feedback.
     // A new take can reset the live aligner before that happens.
-    return ({ checkPairs = false } = {}) => {
+    return ({ checkPhrases = false } = {}) => {
       const joined = new PassageAligner(passage);
       joined.handleEvent({
         isFinal: true, atActiveMs: selected.at(-1)!.endMs, ...timedTranscript(selected),
@@ -1685,7 +1695,7 @@ export class PassageAligner {
       });
       return {
         timeline: joined.timeline, statuses: joined.refWordStatuses(), insertions: joined.committedInsertions,
-        confirmed: checkPairs ? joined.confirmedWords(selected) : undefined,
+        confirmed: checkPhrases ? joined.confirmedWords(selected) : undefined,
       };
     };
   }

@@ -175,13 +175,14 @@ echoes of a neighbour and ambiguous replacements inside asides do not
 add attempts. The total cannot exceed the number of attempts in the
 completed reading when this adjustment raises the pace.
 
-An attempt can also earn basic word credit if the recognizer's first
-choice and the next or previous word form a unique pair in both the
-passage and the timed transcript. One word must have at least four
-letters. The word needs confidence of at least 0.75 and its neighbour
-at least 0.5. A weaker neighbour can locate the word without earning
-credit itself. A repeated edge or an intervening live match blocks
-the correction. This does not move the cursor or change audio slices.
+An attempt can also earn basic word credit if two or three first-choice
+words form a unique phrase in both the passage and the timed transcript.
+At least one word must have four or more letters. Every word needs
+confidence of at least 0.5. One word in a pair or two in a triple must
+reach 0.75. Only those stronger words earn credit, with one exception.
+A short connector like “the” in “before the end” can earn credit when
+both neighbours reach 0.75. A repeated edge or an intervening live match
+blocks the correction. This leaves the cursor and audio slices unchanged.
 
 File recognition records no interim results or callback arrival times.
 Replay estimates arrival from the last timed word or, for an untimed phrase,

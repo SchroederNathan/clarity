@@ -291,7 +291,7 @@ function recoverAttempts(
   }
   if (!extras.size) return attempts;
 
-  const { timeline: words, insertions, confirmed } = completed({ checkPairs: true });
+  const { timeline: words, insertions, confirmed } = completed({ checkPhrases: true });
   const credit: number[] = [];
   const replacements = new Map<number, CommittedInsertion>();
   const asides = new Set<number>();

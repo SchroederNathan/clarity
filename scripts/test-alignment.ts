@@ -849,7 +849,8 @@ section('basic word credit when a later final locates an earlier attempt');
       if (transcript === 'before') ms += pause;
       const segments = transcript.split(' ').map(segment => ({
         segment, startTimeMillis: ms, endTimeMillis: ms += 250,
-        confidence: segment === 'before' ? target ?? undefined : segment === 'you' ? neighbour : 0.96,
+        confidence: segment === 'before' ? target ?? undefined :
+          segment === 'you' || segment === 'the' ? neighbour : 0.96,
       }));
       const nativeTop = rerank === transcript
         ? { transcript: 'something', segments: [{ ...segments[0], segment: 'something' }] } : undefined;
@@ -878,6 +879,28 @@ section('basic word credit when a later final locates an earlier attempt');
     { phrases: ['we walk', 'ah', 'before', 'he', 'stop'] },
     { ref: 'we past many streets before you finish', phrases: ['we', 'ah', 'before', 'you', 'stop'] },
   ]) assertEq(read(uncertain).gained, [], 'uncertain, repeated or interrupted speech gets no credit');
+
+  const triple = {
+    ref: 'we walk past many streets before you go home',
+    phrases: ['we walk', 'ah', 'before', 'you', 'go', 'stop'],
+  };
+  assertEq(read(triple).gained, [5, 7], 'a unique phrase locates two short words but only the strong one earns credit');
+  assertEq(read({ ...triple, neighbour: 0.75 }).gained, [5, 6, 7], 'all three choices are confident');
+  assertEq(read({ ...triple, target: 0.749 }).gained, [], 'one strong word cannot establish the phrase');
+  assertEq(read({ ...triple, neighbour: 0.499 }).gained, [], 'the middle word must have usable confidence');
+  assertEq(read({ ...triple, rerank: 'go' }).gained, [5], 'a reranked ending leaves just the original pair');
+  assertEq(read({ ...triple, pause: 1500 }).gained, [], 'a pause breaks the phrase');
+  assertEq(read({ ...triple, ref: triple.ref + ' before you go' }).gained, [], 'two possible placements');
+  assertEq(read({ ...triple, phrases: [...triple.phrases.slice(0, -1), 'go', 'stop'] }).gained, [5],
+    'a repeat cannot establish which ending was read');
+
+  const connector = {
+    ref: 'we walk past many streets before the end marker',
+    phrases: ['we walk', 'ah', 'before', 'the', 'end', 'stop'],
+  };
+  assertEq(read(connector).gained, [5, 6, 7], 'two strong words locate the short connector between them');
+  assertEq(read({ ...connector, target: 0.749 }).gained, [], 'the connector needs both sides');
+  assertEq(read(connector).paceWpm, 75, 'five spoken attempts count once each');
 }
 
 section('fuzzy substitution recovery');
