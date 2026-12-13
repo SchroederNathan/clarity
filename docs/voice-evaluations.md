@@ -17,6 +17,7 @@ Run from the repository root after `bun install --frozen-lockfile`.
 | `bun run eval:voice --audio --seed 1337` | Synthesize and transcribe 50 WAV files. |
 | `bun run eval:voice --audio --rotate-voices --sessions 10` | Test every reading profile with each of the ten synthetic voices. |
 | `bun run eval:voice --audio --contrasts` | Give each of ten voices a clean read and a second read with five similar-sounding words swapped. |
+| `bun run eval:voice --audio --varied-contrasts --sessions 8` | Check 20 different word pairs in four sentence patterns per voice. |
 | `bun run eval:voice --audio --paired-omissions --sessions 10` | Give each voice five clean passages and five versions with matching short words skipped. |
 | `bun run eval:voice --audio --speaker sarah --session 5 --seed 42` | Regenerate just one take. |
 | `bun run eval:voice --retranscribe <directory>` | Run Apple recognition again on the identical saved audio. |
@@ -37,9 +38,15 @@ the original profile. Use the same seed without the flag to compare the
 usual voices. Rotated summaries group results by both profile (`speakers`)
 and synthesizer (`voices`). Paired runs already exercise every voice
 and keep the same voice on both sides. Choose just one of `--rotate-voices`,
-`--contrasts` and `--paired-omissions`.
+`--contrasts`, `--varied-contrasts` and `--paired-omissions`.
 
-Both paired modes default to two sessions per voice. Use an even session
+Use `--varied-contrasts` to check a change on different words from the
+original `--contrasts` drill. Each eight-session block contains four clean
+readings and four changed readings with five swaps apiece. Each voice
+covers the 20 pairs once per block. The seed changes order, direction,
+timing and sentence assignment. Both drills report `pairedTargets`.
+
+Paired modes default to two sessions per voice. Use an even session
 count for complete pairs. With `--paired-omissions`, all ten voices read
 the same fast passage with the same short words removed in even sessions.
 The control restores those words and keeps the other planned word

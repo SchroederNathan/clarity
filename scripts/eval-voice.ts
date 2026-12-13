@@ -10,7 +10,7 @@ import { assess, judge, practice, recognitionEdits, scriptedSpeech } from './voi
 import { measureAudio, renderTake, verifyRender } from './voice/render';
 import { historyRecord, summarize, type Finding } from './voice/report';
 import {
-  generateContrast, generateOmissionPair, generateRotatedTake, generateTake, speakers, type Take,
+  generateContrast, generateOmissionPair, generateRotatedTake, generateTake, generateVariedContrast, speakers, type Take,
 } from './voice/speakers';
 
 const root = 'output/voice-eval';
@@ -21,7 +21,7 @@ const { values } = parseArgs({
     session: { type: 'string' }, audio: { type: 'boolean' }, azure: { type: 'boolean' },
     corpus: { type: 'string' }, replay: { type: 'string' }, strict: { type: 'boolean' }, help: { type: 'boolean' },
     reassess: { type: 'string' }, retranscribe: { type: 'string' }, 'max-requests': { type: 'string' },
-    contrasts: { type: 'boolean' }, 'paired-omissions': { type: 'boolean' },
+    contrasts: { type: 'boolean' }, 'varied-contrasts': { type: 'boolean' }, 'paired-omissions': { type: 'boolean' },
     'verify-render': { type: 'boolean' }, 'rotate-voices': { type: 'boolean' },
   },
 });
@@ -37,6 +37,7 @@ Default: fresh seed, five transcript sessions per speaker.
 --verify-render  Require two identical renders before scoring each synthetic WAV.
 --rotate-voices  Cycle each reading profile through all ten voices across audio sessions.
 --contrasts  Pair each voice's clean read with five similar-sounding word swaps.
+--varied-contrasts  Test different words and sentences. Eight sessions cover all 20 contrasts per voice.
 --paired-omissions  Pair a clean read with the same skipped words across all voices.
 --corpus  Run local recognition on labeled human WAV recordings.
 --retranscribe  Run Apple recognition on saved WAVs locally in a new directory.
@@ -125,7 +126,8 @@ function loadSaved(path: string, reassess: boolean) {
   if (reassess) {
     const { take } = input;
     const profile = speakers.find(s => s.id === take.speaker);
-    const generate = take.passageId === 'drill-contrast' ? generateContrast
+    const generate = 'variedContrasts' in take && take.variedContrasts ? generateVariedContrast
+      : take.passageId === 'drill-contrast' ? generateContrast
       : 'pairedOmissions' in take && take.pairedOmissions ? generateOmissionPair
       : 'rotatedVoice' in take && take.rotatedVoice ? generateRotatedTake : generateTake;
     if (!wav || 'recording' in take || !profile || !Number.isSafeInteger(take.seed) ||
@@ -148,6 +150,10 @@ function plan() {
   if (values.azure && !values.audio) throw new Error('--azure requires --audio');
   if (values['verify-render'] && !values.audio) throw new Error('--verify-render requires --audio');
   const pairedOmissions = values['paired-omissions'];
+  const varied = values['varied-contrasts'];
+  if (varied && (pairedOmissions || values.contrasts || values['rotate-voices'])) {
+    throw new Error('--varied-contrasts cannot be combined with other reading modes');
+  }
   if (pairedOmissions && (values.contrasts || values['rotate-voices'])) {
     throw new Error('--paired-omissions cannot be combined with --contrasts or --rotate-voices');
   }
@@ -158,11 +164,13 @@ function plan() {
   if (values.sessions !== undefined && values.session !== undefined) throw new Error('Use either --session or --sessions');
   const seed = values.seed === undefined ? randomInt(2 ** 32) : number(values.seed, 0, 2 ** 32 - 1);
   const first = number(values.session ?? '1');
-  const count = values.session !== undefined ? 1 : number(values.sessions ?? (values.contrasts || pairedOmissions ? '2' : '5'));
+  const paired = values.contrasts || pairedOmissions || varied;
+  const count = values.session !== undefined ? 1 : number(values.sessions ?? (paired ? '2' : '5'));
   const profiles = speakers.filter(s => values.speaker === undefined || s.id === values.speaker);
   if (!profiles.length) throw new Error('Unknown speaker. Use --help to list profiles.');
   const engine = values.azure ? 'azure' : values.audio ? 'apple' : 'scripted';
   const [mode, generator] = values.contrasts ? ['-contrasts-', generateContrast] as const
+    : varied ? ['-varied-contrasts-', generateVariedContrast] as const
     : pairedOmissions ? ['-omissions-', generateOmissionPair] as const
     : values['rotate-voices'] ? ['-rotated-', generateRotatedTake] as const
     : ['-', generateTake] as const;

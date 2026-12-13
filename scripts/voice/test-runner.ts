@@ -12,7 +12,7 @@ import { azureAssessor, requestBudget } from './azure';
 import { loadCorpus, recordingTranscript } from './corpus';
 import { judge, practice, scriptedSpeech } from './pipeline';
 import { EmptySpeechError, verifyRender } from './render';
-import { generateOmissionPair, generateRotatedTake, generateTake, speakers } from './speakers';
+import { generateOmissionPair, generateRotatedTake, generateTake, generateVariedContrast, speakers } from './speakers';
 
 // Apple reported "UMU" and a lower-confidence, timed "UM you" over the
 // same audio. The latter also recovers a passage word ("state you had").
@@ -84,6 +84,15 @@ try {
   });
   assert.deepEqual(JSON.parse(cli('--replay', pairedFolder).stdout), metrics);
   assert(!('pairedOmissions' in metrics));
+  const varied = cli('--seed', '42', '--varied-contrasts', '--speaker', 'alex', '--sessions', '8');
+  assert.equal(varied.status, 0, varied.stderr);
+  const variedFolder = varied.stdout.match(/output\/voice-eval\/scripted-varied-contrasts-42-\w+/)![0];
+  const variedMetrics = JSON.parse(readFileSync(join(dir, variedFolder, 'summary.json'), 'utf8')).totals;
+  assert.equal(variedMetrics.pairedTargets.targets, 20);
+  assert.deepEqual(JSON.parse(cli('--replay', variedFolder).stdout), variedMetrics);
+  for (const mode of ['--contrasts', '--rotate-voices', '--paired-omissions']) {
+    assert.match(cli('--varied-contrasts', mode).stderr, /cannot be combined/);
+  }
   const omissions = cli('--seed', '1337', '--paired-omissions', '--strict');
   assert.equal(omissions.status, 0, omissions.stderr);
   const omissionFolder = omissions.stdout.match(/output\/voice-eval\/scripted-omissions-1337-\w+/)![0];
@@ -293,6 +302,12 @@ try {
   assert.deepEqual(rotatedReport.voices, [{ voice: rotated.voice, ...rotatedReport.totals }]);
   assert.equal(rotatedReport.speakers[0].speaker, take.speaker, 'habit stays with the original profile');
   writeFileSync(file, JSON.stringify({ ...input, take: { ...rotated, voice: take.voice } }));
+  assert.match(retry().stderr, /requires saved synthetic audio/);
+  const challenge = generateVariedContrast(speakers[1], 42, 2);
+  const challengeInput = { ...input, take: challenge, recognition: scriptedSpeech(challenge) };
+  writeFileSync(file, JSON.stringify(challengeInput));
+  assert.match(retry().stderr, /Stopped at --max-requests/);
+  writeFileSync(file, JSON.stringify({ ...challengeInput, take: { ...challenge, variedContrasts: undefined } }));
   assert.match(retry().stderr, /requires saved synthetic audio/);
   const skip = generateOmissionPair(speakers[1], 1337, 2);
   const omissionInput = { ...input, take: skip, recognition: scriptedSpeech(skip) };
