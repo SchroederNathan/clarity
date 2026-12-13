@@ -3,11 +3,12 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { LiveRecognitionHypothesis } from '@/services/live-recognition';
-import type { AppleRecognizer } from './apple';
+import { appleUpdates, selectAppleRecognition, type AppleRecognizer } from './apple';
 import type { Recording } from './corpus';
+import { practice, practiceUpdates, type Practice } from './pipeline';
 import { measureAudio } from './render';
 
-/** Both probes edit only the reference text of a saved verbatim read. */
+/** The probes edit only the reference text of a saved verbatim read. */
 export function humanControls(script: string) {
   const { values, positionals } = parseArgs({
     args: process.argv.slice(2), options: { seed: { type: 'string' } }, allowPositionals: true,
@@ -39,4 +40,25 @@ export function humanControls(script: string) {
     }
   }
   return { seed, recordings: paths.length, controls: read() };
+}
+
+/** Score different passages against exactly the same audio and hypotheses.
+ * Every position is a display index in the passage being scored. */
+export function referenceFlags({ take, recognition, recognizer, wav, audio }: {
+  take: Recording; recognition: LiveRecognitionHypothesis; recognizer?: AppleRecognizer;
+  wav: Uint8Array; audio: { durationMs: number };
+}) {
+  const flags = ({ base, result }: Practice) => {
+    const words = result.words.filter(w => w.status !== 'inserted');
+    return new Set(base.tokenized.matchableIndices.filter(i => words[i].status !== 'good'));
+  };
+  const phrases = recognizer?.phrases;
+  const updates = phrases && appleUpdates(recognition, phrases, audio.durationMs).updates;
+  return {
+    whole: (reference: string) => {
+      const speech = selectAppleRecognition(reference, recognition, phrases, audio.durationMs);
+      return flags(practice({ ...take, reference }, speech, wav));
+    },
+    streamed: updates && ((reference: string) => flags(practiceUpdates({ ...take, reference }, updates, wav))),
+  };
 }
