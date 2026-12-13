@@ -19,6 +19,7 @@ Run from the repository root after `bun install --frozen-lockfile`.
 | `bun run eval:voice --audio --speaker sarah --session 5 --seed 42` | Regenerate just one take. |
 | `bun run eval:voice --retranscribe <directory>` | Run Apple recognition again on the identical saved audio. |
 | `bun run eval:voice:human` | Fetch and verify ten LibriSpeech controls on first use, then run Apple recognition locally. |
+| `bun scripts/voice/probe-omissions.ts <human run directory> [--seed N]` | Test skipped words locally using the saved human hypotheses. |
 
 A speaker's identity, voice and habits persist across runs. A seed, speaker ID
 and one-based session number select the passage, rate, difficulty and events.
@@ -148,6 +149,14 @@ fetches the clips via Hugging Face, converts FLAC to WAV using FFmpeg and
 checks the transcript and PCM against pinned hashes. Source details are
 saved in `output/voice-eval/librispeech/ATTRIBUTION.txt`. The transcripts
 are normalized text. Listen before deciding whether a reader made an error.
+
+The omission probe changes only the expected passage. It inserts one
+common word at a time, choosing a random interior position away from any
+identical neighbour. It reuses the original audio and recognition
+alternatives, then runs the app's selector and scoring again. It exits
+with status 1 for a missed skip or any newly flagged clean position.
+The baseline flag count stays visible. Ten trials per recording test
+alignment on that recording. The speaker and cadence stay the same.
 
 To use your own clean reads, run `bun run eval:voice --corpus manifest.json`
 with a JSON array like this one. Paths are relative to the manifest.
