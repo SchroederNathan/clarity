@@ -463,5 +463,31 @@ section('hypothesis selection: word timings survive reranking');
   assertEq(notRestored.segments, undefined, 'different words do not borrow timings');
 }
 
+section('native hesitation evidence survives hypothesis selection');
+{
+  const aligner = new PassageAligner(tokenizePassage('we agree'));
+  const timed = (transcript: string, confidence: number) => ({
+    transcript, confidence, segments: [{ segment: transcript, startTimeMillis: 0, endTimeMillis: 1500 }],
+  });
+  for (const filler of ['um', 'you know', 'uh you know']) {
+    const full = timed(`we ${filler} agree`, 0.92);
+    const plain = timed('we agree', 0.65);
+    assertEq(selectBestHypothesis([full, plain], aligner, true, 1500), full, 'keep confident hesitation');
+    const weak = { ...full, confidence: 0.2 };
+    assertEq(selectBestHypothesis([plain, weak], aligner, true, 1500), plain, 'ignore weak alternative');
+  }
+  for (const wrong of ['we disagree agree', 'we um', 'we like agree']) {
+    const plain = timed('we agree', 0.4);
+    assertEq(selectBestHypothesis([timed(wrong, 0.99), plain], aligner, true, 1500), plain,
+      'replacement, unrelated extra word or ambiguous marker keeps its penalty');
+  }
+  assertEq(aligner.fillerCount, 0, 'reranking is read-only');
+  aligner.handleEvent(ev('we you know agree', true, 3000, [
+    { segment: 'we you', startTimeMillis: 0, endTimeMillis: 500 },
+    { segment: 'know agree', startTimeMillis: 2000, endTimeMillis: 3000 },
+  ]));
+  assertEq(aligner.fillerCount, 0, 'a long silence splits possible filler phrases');
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

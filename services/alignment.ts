@@ -110,6 +110,12 @@ type AlignmentInsertion = {
   substitution: boolean;
 };
 
+function fillerWidth(first: Token, next?: Token): number {
+  if (next && (next.startMs == null || first.endMs == null || next.startMs - first.endMs < PAUSE_MIN_MS) &&
+      FILLER_BIGRAMS.has(`${first.norm} ${next.norm}`)) return 2;
+  return FILLER_UNIGRAMS.has(first.norm) ? 1 : 0;
+}
+
 type AlignmentResult = {
   matches: AlignmentMatch[];
   skippedRefs: number[];
@@ -433,7 +439,7 @@ export class PassageAligner {
       // draft". Keep an inserted phrase together on a tie, without changing
       // the cost of matching a phrase that belongs in the passage.
       const fillerPair = i + 1 < pendingTokens.length &&
-        FILLER_BIGRAMS.has(`${pendingTokens[i].norm} ${pendingTokens[i + 1].norm}`);
+        fillerWidth(pendingTokens[i], pendingTokens[i + 1]) === 2;
       // Keep the entire sound span of a split word (e.g. "deep sea" for
       // "deep-sea"), but never swallow a measured pause between its parts.
       const first = pendingTokens[i];
@@ -608,13 +614,29 @@ export class PassageAligner {
     const alignment = this.alignPending(candidateTokens, event.isFinal);
     this.anchorTranscriptLen = originalAnchorLength;
 
-    const insertionCount = alignment.insertionRuns.reduce((sum, run) => sum + run.length, 0);
+    // An inserted hesitation is compatible with a correct reading. Charging
+    // both edit cost and an insertion penalty here would always select "we
+    // agree" over an equally timed, more confident "we um agree". Let native
+    // evidence break that tie. A missing/replaced reference still costs us.
+    let insertionCount = 0;
+    let cost = alignment.cost;
+    for (const run of alignment.insertionRuns) {
+      for (let i = 0; i < run.length;) {
+        const width = fillerWidth(run[i].token, run[i + 1]?.token);
+        if (width && !run[i].substitution && (width === 1 || !run[i + 1].substitution)) {
+          cost -= width * INSERTION_COST;
+        } else {
+          insertionCount += width || 1;
+        }
+        i += width || 1;
+      }
+    }
     return (
       alignment.exactMatchCount * 4 +
       (alignment.fullMatchCount - alignment.exactMatchCount) * 2.1 -
       alignment.skippedRefs.length * 0.7 -
       insertionCount * 1.1 -
-      alignment.cost * 0.35 +
+      cost * 0.35 +
       Math.max(0, confidence) * 0.25
     );
   }
@@ -660,21 +682,12 @@ export class PassageAligner {
         let i = 0;
         const fillerAt = new Array<boolean>(run.length).fill(false);
         while (i < run.length) {
-          if (
-            i + 1 < run.length &&
-            FILLER_BIGRAMS.has(`${run[i].token.norm} ${run[i + 1].token.norm}`)
-          ) {
+          const width = fillerWidth(run[i].token, run[i + 1]?.token);
+          if (width) {
             this.fillerCount++;
-            fillerAt[i] = true;
-            fillerAt[i + 1] = true;
-            i += 2;
-          } else {
-            if (FILLER_UNIGRAMS.has(run[i].token.norm)) {
-              this.fillerCount++;
-              fillerAt[i] = true;
-            }
-            i += 1;
+            fillerAt.fill(true, i, i + width);
           }
+          i += width || 1;
         }
         run.forEach((entry, j) => {
           const discourseMarker = !fillerAt[j] && DISCOURSE_MARKERS.has(entry.token.norm);
