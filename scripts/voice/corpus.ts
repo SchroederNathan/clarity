@@ -15,6 +15,7 @@ const manifest = z.array(z.object({
   file: z.string().min(1),
   fillers: z.array(filler).optional(),
   omittedMatchableIndices: z.array(z.number().int().nonnegative()).optional(),
+  omissionPair: z.string().trim().min(1).optional(),
   targetWpm: z.number().positive().max(500).default(150),
 }).strict()).min(1);
 
@@ -24,6 +25,7 @@ export type Recording = Pick<Take, 'speaker' | 'session' | 'passageId' | 'target
   recording: true;
   omitted: readonly number[];
   fillers?: z.infer<typeof filler>[];
+  omissionPair?: string;
 };
 
 // Word error rate compares against what was actually said, including
@@ -43,7 +45,8 @@ export function recordingTranscript(take: Recording) {
 export function loadCorpus(path: string) {
   const entries = manifest.parse(JSON.parse(readFileSync(path, 'utf8')));
   const sessions = new Map<string, number>();
-  return entries.map(({ speaker, reference, file, targetWpm, fillers, omittedMatchableIndices = [] }, i) => {
+  const cases = entries.map((entry, i) => {
+    const { speaker, reference, file, targetWpm, fillers, omittedMatchableIndices = [], omissionPair } = entry;
     const { matchableIndices } = tokenizePassage(reference);
     const count = matchableIndices.length;
     if (!count) throw new Error('Empty reference for ' + file);
@@ -62,7 +65,26 @@ export function loadCorpus(path: string) {
       recording: true, speaker, session, reference, targetWpm,
       passageId: 'corpus-' + (i + 1), locale: 'en-US', omitted: omittedMatchableIndices.map(at => matchableIndices[at]),
       ...(fillers?.length ? { fillers } : {}),
+      ...(omissionPair ? { omissionPair } : {}),
     };
     return { take, file: resolve(dirname(path), file) };
   });
+  // Verify explicit pairs before transcribing anything. The manifest may
+  // interleave readers or list the shortened recording first.
+  const pairs = new Map<string, typeof cases>();
+  for (const item of cases) {
+    const id = item.take.omissionPair;
+    if (!id) continue;
+    const members = pairs.get(id) ?? [];
+    members.push(item);
+    pairs.set(id, members);
+  }
+  for (const [id, members] of pairs) {
+    const [a, b] = members;
+    if (members.length !== 2 || a.file === b.file || a.take.speaker !== b.take.speaker ||
+        a.take.reference !== b.take.reference || members.filter(item => item.take.omitted.length).length !== 1) {
+      throw new Error('Expected two files, one reader, one prompt and one reading with skips for omission pair ' + id);
+    }
+  }
+  return cases;
 }

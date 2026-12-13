@@ -130,9 +130,10 @@ async function evaluate(input: Input, path: string, wav?: Uint8Array, replay = f
     speaker: take.speaker, session: take.session, judgment, recognition: edits, path,
     voice: !('recording' in take) && take.rotatedVoice ? take.voice : undefined,
     contrastPair: take.passageId === 'drill-contrast' || mixed ? pair : undefined,
-    omissionPair: mixed
-      ? JSON.stringify([take.seed, take.speaker, Math.ceil(take.session / 4), take.session % 2, take.reference])
-      : 'pairedOmissions' in take && take.pairedOmissions ? pair : undefined,
+    omissionPair: 'recording' in take && take.omissionPair
+      ? JSON.stringify(['recording', take.speaker, take.omissionPair, take.reference])
+      : mixed ? JSON.stringify([take.seed, take.speaker, Math.ceil(take.session / 4), take.session % 2, take.reference])
+        : 'pairedOmissions' in take && take.pairedOmissions ? pair : undefined,
     basic: details.basic, coverage: details.coverage,
     record: historyRecord(take, result, judgment),
   };

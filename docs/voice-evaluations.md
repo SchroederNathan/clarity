@@ -821,6 +821,33 @@ its transcript with the words that were actually spoken. The omission
 check separately tests whether Clarity identified the skips.
 Use verbatim controls without skips or fillers for the reference probes.
 
+To check that Clarity distinguishes a skip from a normal reading, give
+two files the same `omissionPair` ID. Use a unique ID for each pair, the
+same speaker and prompt, and label skips on only one member. The order
+of files in the manifest does not matter.
+
+```json
+[
+  {
+    "speaker": "reader03",
+    "reference": "We all agree now.",
+    "omissionPair": "opening-1",
+    "file": "complete.wav"
+  },
+  {
+    "speaker": "reader03",
+    "reference": "We all agree now.",
+    "omissionPair": "opening-1",
+    "file": "late-start.wav",
+    "omittedMatchableIndices": [0, 1]
+  }
+]
+```
+
+The `pairedOmissions.alteredOnly` count includes a skipped word only
+when the control passed at that position. Replaying a single take still
+reports its own errors and leaves the pair comparison empty.
+
 The target defaults to 150. Human recordings stay local and cannot
 be combined with `--azure`. The runner copies audio
 into the run directory. Keep recordings private and delete runs when done.

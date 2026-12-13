@@ -313,6 +313,19 @@ try {
   }
   writeFileSync(manifest, JSON.stringify([{ ...skipped, fillers: [annotation(2)] }]));
   assert.throws(() => loadCorpus(manifest), /spoken word/);
+  const complete = { ...entry, reference: 'Count the green leaves on the branch.', omissionPair: 'leaves' };
+  const missing = { ...complete, file: 'two.wav', omittedMatchableIndices: [0, 1, 2] };
+  for (const invalid of [[complete], [missing, missing], [complete, complete], [complete, missing, missing],
+    [complete, { ...missing, speaker: 'other' }], [complete, { ...missing, reference: 'A different passage entirely' }],
+    [complete, { ...missing, file: './one.wav' }]]) {
+    writeFileSync(manifest, JSON.stringify(invalid));
+    assert.throws(() => loadCorpus(manifest), /omission pair/i);
+  }
+  writeFileSync(manifest, JSON.stringify([missing, entry, complete]));
+  const [lateTake, unpaired, fullTake] = loadCorpus(manifest);
+  assert.equal(lateTake.take.omissionPair, 'leaves');
+  assert.equal(fullTake.take.omissionPair, 'leaves');
+  assert(!('omissionPair' in unpaired.take));
 
   // Validate the wire request without credentials or an external call.
   const settings = { region: 'westus', key: 'test-only', cache: join(dir, 'cache') };
@@ -504,6 +517,29 @@ try {
   assert.deepEqual(lateReport.judgment.omissionVerdicts.map((w: { index: number }) => w.index), [0, 1, 2]);
   assert.match(gaps().stderr, /Expected clean human controls/);
   assert.match(cli('--reassess', reader, '--azure', '--max-requests', '0').stderr, /requires saved synthetic audio/);
+  const pairedReaders = join(dir, 'paired-readers');
+  for (const { take } of [lateTake, unpaired, fullTake]) {
+    const path = join(pairedReaders, String(take.session));
+    mkdirSync(path, { recursive: true });
+    const transcript = recordingTranscript(take);
+    const segments = transcript.split(' ').map((segment, i) => ({
+      segment, startTimeMillis: i * 300, endTimeMillis: (i + 1) * 300, confidence: 1,
+    }));
+    const speech = { transcript, segments, confidence: 1 };
+    writeFileSync(join(path, 'recording.wav'), wav);
+    writeFileSync(join(path, 'case.json'), JSON.stringify({
+      take, recognition: speech, recognizer: { phrases: [[speech]] }, wavHash: input.wavHash,
+    }));
+  }
+  const humanPairs = cli('--replay', pairedReaders, '--phrases');
+  assert.equal(humanPairs.status, 0, humanPairs.stderr);
+  for (const style of ['whole', 'streamed']) {
+    const stats = JSON.parse(humanPairs.stdout)[style];
+    assert.deepEqual(stats.pairedOmissions, { targets: 3, alteredOnly: 3, both: 0, cleanOnly: 0, neither: 0 });
+    assert.equal(stats.recognition.wordErrorRate, 0);
+    assert.equal(stats.sessions, 3);
+  }
+  assert.equal(JSON.parse(cli('--replay', join(pairedReaders, '1')).stdout).pairedOmissions, null);
   const left = timed('we', 701, 1001);
   const right = timed('agree now', 1001, 1150);
   const clocks = JSON.stringify({
