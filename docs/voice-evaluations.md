@@ -362,6 +362,16 @@ have at most three letters and reach 0.75 confidence. The skip must
 have a unique location even without the changed word. Both words of
 the first pair must come before that change.
 
+When a word such as “before” appears twice, the last live match can
+land on the earlier copy even though the reader skipped it. At Stop,
+Clarity can move that one match to its later position at the same
+timestamp. The complete reading must confirm a three-word phrase
+containing it, a preceding pair and at least four more matches than
+the live reading. The two words before the gap must remain exact.
+An ending recovered during ordinary scoring stays intact, including
+any separate word attempt. Unassigned digits before the repeated word
+block the move because a date or fraction may represent several words.
+
 For three- and four-digit numbers, the aligner checks complete English
 readings such as “four hundred seventeen”, “four hundred seventeenth”
 and “eighteen forty eight”. It accepts “forty-eight” as one display
