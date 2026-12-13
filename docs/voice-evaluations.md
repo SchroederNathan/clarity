@@ -244,6 +244,21 @@ covers both an assessment omission and a transcript miss. A match without
 a word score is labeled “Matched”. Reopening a report or syncing it from
 another device does not turn that match into a pronunciation grade.
 
+Expression uses the prosody scores from clips with mapped words and a
+valid score between 0 and 100, weighted by their reference word counts.
+If no clip qualifies, the report sets `intonationMeasured` to false.
+The speaking score counts fluency once and excludes expression. The
+reading contributes no expression sample to history or recommendations.
+This also applies when replaying a saved provider response.
+
+Older reports still have a numeric `intonation` field and no marker.
+Two real measurements can be equal, so Clarity preserves those ratings.
+New reports retain the numeric field for compatibility. On sync, Convex
+returns the marker beside the JSON so older clients can still read it.
+Deploy the updated Convex validators before releasing the client. An
+older backend rejects the new field and the assessment stays queued
+locally until a later sync.
+
 The coaching request keeps its existing format for installed clients.
 The server leaves the overall grade out of the prompt because it cannot
 verify how the session ended. Basic coaching uses timing, fillers and
