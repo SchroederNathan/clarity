@@ -31,6 +31,10 @@ export const SKIP_TOLERANCE = 4;
 
 const ALIGNMENT_LOOKAHEAD = 12;
 const INSERTION_COST = 0.92;
+// Before a recognizable phrase, two heard words can bridge three missing
+// words. A lone word still cannot jump two missing positions or replace an
+// unrelated word for free.
+const ANCHORED_INSERTION_COST = 1.4;
 const DELETION_COST = 0.78;
 const SUBSTITUTION_COST = 1.62;
 
@@ -108,12 +112,30 @@ type AlignmentInsertion = {
   token: Token;
   afterRef: number;
   substitution: boolean;
+  cost: number;
 };
 
 function fillerWidth(first: Token, next?: Token): number {
   if (next && (next.startMs == null || first.endMs == null || next.startMs - first.endMs < PAUSE_MIN_MS) &&
       FILLER_BIGRAMS.has(`${first.norm} ${next.norm}`)) return 2;
   return FILLER_UNIGRAMS.has(first.norm) ? 1 : 0;
+}
+
+// With no cost for an unread suffix, the cheapest path can treat the entire
+// rest of a take as an aside after a recognition dropout. Give the DP more
+// reason to rejoin at a real phrase, without rewarding isolated words in
+// trailing chatter. Two short function words ("of the") aren't enough.
+function lastPhraseEnd(spoken: string[], written: string[]): number {
+  const phrases = new Set<string>();
+  for (let j = 1; j < written.length; j++) {
+    if (Math.max(written[j - 1].length, written[j].length) >= 4) {
+      phrases.add(written[j - 1] + ' ' + written[j]);
+    }
+  }
+  for (let i = spoken.length - 1; i > 0; i--) {
+    if (phrases.has(spoken[i - 1] + ' ' + spoken[i])) return i;
+  }
+  return -1;
 }
 
 type AlignmentResult = {
@@ -408,6 +430,8 @@ export class PassageAligner {
     const written = this.refForms.slice(this.anchorRef, referenceEnd);
     const joinedWritten = written.slice(0, -1).map((word, j) => word + written[j + 1]);
     const spoken = pendingTokens.map(t => spokenForm(t.raw, t.norm));
+    const phraseEnd = lastPhraseEnd(spoken, written);
+    const insertionCosts = spoken.map((_, i) => i <= phraseEnd ? ANCHORED_INSERTION_COST : INSERTION_COST);
     const rows = pendingTokens.length + 1;
     const columns = references.length + 1;
     const dp: DpCell[][] = Array.from({ length: rows }, () =>
@@ -453,10 +477,10 @@ export class PassageAligner {
         if (!Number.isFinite(cell.cost)) continue;
 
         if (i < pendingTokens.length) {
-          update(i + 1, j, cell.cost + INSERTION_COST, i, j, { kind: 'insert' });
+          update(i + 1, j, cell.cost + insertionCosts[i], i, j, { kind: 'insert' });
         }
         if (fillerPair) {
-          update(i + 2, j, cell.cost + 2 * INSERTION_COST, i, j, { kind: 'insert-pair' });
+          update(i + 2, j, cell.cost + insertionCosts[i] + insertionCosts[i + 1], i, j, { kind: 'insert-pair' });
         }
         if (j < references.length) {
           update(i, j + 1, cell.cost + DELETION_COST, i, j, { kind: 'delete' });
@@ -519,12 +543,15 @@ export class PassageAligner {
     let partialFraction = 0;
     let exactMatchCount = 0;
 
-    const addInsertion = (token: Token, afterRef: number, substitution = false) => {
+    const addInsertion = (index: number, substitution = false) => {
       if (!currentInsertionRun) {
         currentInsertionRun = [];
         insertionRuns.push(currentInsertionRun);
       }
-      currentInsertionRun.push({ token, afterRef, substitution });
+      currentInsertionRun.push({
+        token: pendingTokens[index], afterRef: lastMatch ?? this.lastCommittedMatch, substitution,
+        cost: substitution ? SUBSTITUTION_COST : insertionCosts[index],
+      });
     };
 
     for (const entry of steps) {
@@ -566,14 +593,14 @@ export class PassageAligner {
           skippedRefs.push(absoluteRef);
           provisionalRef = absoluteRef;
           partialFraction = 0.58;
-          addInsertion(pendingTokens[entry.tokenIndex], lastMatch ?? this.lastCommittedMatch, true);
+          addInsertion(entry.tokenIndex, true);
           break;
         }
         case 'insert':
         case 'insert-pair':
-          addInsertion(pendingTokens[entry.tokenIndex], lastMatch ?? this.lastCommittedMatch);
+          addInsertion(entry.tokenIndex);
           if (entry.step.kind === 'insert-pair') {
-            addInsertion(pendingTokens[entry.tokenIndex + 1], lastMatch ?? this.lastCommittedMatch);
+            addInsertion(entry.tokenIndex + 1);
           }
           break;
         case 'delete':
@@ -624,7 +651,7 @@ export class PassageAligner {
       for (let i = 0; i < run.length;) {
         const width = fillerWidth(run[i].token, run[i + 1]?.token);
         if (width && !run[i].substitution && (width === 1 || !run[i + 1].substitution)) {
-          cost -= width * INSERTION_COST;
+          cost -= run[i].cost + (width === 2 ? run[i + 1].cost : 0);
         } else {
           insertionCount += width || 1;
         }

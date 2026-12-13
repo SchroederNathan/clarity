@@ -134,6 +134,28 @@ section('beyond skip tolerance -> insertion');
 }
 
 // ---------------------------------------------------------------------------
+section('a repeated phrase after a recognition dropout');
+{
+  const a = new PassageAligner(tokenizePassage(
+    'Red kite. Red kite. Four words disappeared here. Red kite lands.',
+  ));
+  a.handleEvent(ev('red kite red kite red kite lands', true, 4600, [
+    { segment: 'red kite red kite', startTimeMillis: 0, endTimeMillis: 1600 },
+    { segment: 'red kite lands', startTimeMillis: 3400, endTimeMillis: 4600 },
+  ]));
+  assertEq(a.refWordStatuses(), [
+    'matched', 'matched', 'matched', 'matched', 'skipped', 'skipped', 'skipped', 'skipped',
+    'matched', 'matched', 'matched',
+  ], 'later anchors recover without giving credit for any missing words');
+  assertEq(a.timeline[10]?.endMsInSegment, 4600, 'the final sentence keeps its own assessment timing');
+  assertEq(a.committedInsertions.length, 0, 'the repeated clause was part of the passage');
+
+  const b = new PassageAligner(tokenizePassage('Good morning. Walk north then run home.'));
+  b.handleEvent(ev('good morning sorry we then', true, 2100));
+  assertEq(b.currentWordIndex, 2, 'one coincidental word in a trailing aside cannot start a new sentence');
+  assertEq(b.committedInsertions.map(i => i.norm), ['sorry', 'we', 'then'], 'the aside remains extra speech');
+}
+
 section('repeated words');
 {
   const tokenized = tokenizePassage('Peter Piper picked a peck of pickled peppers. A peck of pickled peppers Peter Piper picked.');
