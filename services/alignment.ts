@@ -4,7 +4,7 @@
  *
  * Design (see plan):
  * - Final results commit an anchor (`anchorRef` into the reference words,
- *   `anchorTranscriptLen` into the transcript tokens). Every result event
+ *   `anchorTokens` for the committed transcript). Every result event
  *   re-aligns all *pending* (post-anchor) tokens from the anchor, which
  *   absorbs interim retro-mutations for free.
  * - A banded dynamic-programming pass absorbs substitutions, omissions,
@@ -195,7 +195,7 @@ type DpCell = {
   step: DpStep | null;
 };
 
-function editDistance(a: string, b: string): number {
+function editDistance(a: string | string[], b: string | string[]): number {
   if (a === b) return 0;
   if (a.length === 0) return b.length;
   if (b.length === 0) return a.length;
@@ -390,9 +390,7 @@ export class PassageAligner {
   readonly committedInsertions: CommittedInsertion[] = [];
 
   private anchorRef = 0;
-  private anchorTranscriptLen = 0;
-  /** Norms of the committed transcript prefix — detects utterance resets. */
-  private anchorNorms: string[] = [];
+  private anchorTokens: Token[] = [];
   private committedMatched = 0;
   private lastCommittedMatch = -1;
   private segmentIndex = 0;
@@ -448,14 +446,38 @@ export class PassageAligner {
   /** Called when a new recognition session begins (start/resume/auto-restart). */
   beginSegment(segmentIndex: number): void {
     this.segmentIndex = segmentIndex;
-    this.anchorTranscriptLen = 0;
-    this.anchorNorms = [];
+    this.anchorTokens = [];
     this.pending = { ...EMPTY_PENDING, refPos: this.anchorRef };
     this.interim = false;
   }
 
+  private pendingStart(tokens: Token[]): number {
+    const prior = this.anchorTokens;
+    if (!prior.length || !tokens.length) return 0;
+    const end = prior[prior.length - 1].endMs;
+    const start = tokens[0].startMs;
+    // A new timed utterance can genuinely repeat the previous one.
+    if (end != null && end > 0 && start != null && start >= end) return 0;
+    if (prior.every((t, i) => tokens[i]?.norm === t.norm)) return prior.length;
+
+    // A cumulative recognizer can revise a committed phrase, e.g. drop
+    // "um" from "we um agree". Ignore the old audio up to the nearest
+    // token boundary. Android can also restart at zero, so require at
+    // least two shared words and agreement on at least half the phrase.
+    if (start == null || end == null || end <= start) return 0;
+    let overlap = 0;
+    for (const t of tokens) {
+      if (t.startMs == null || t.endMs == null || (t.startMs + t.endMs) / 2 >= end) break;
+      overlap++;
+    }
+    const span = Math.max(prior.length, overlap);
+    if (Math.min(prior.length, overlap) < Math.max(2, span / 2)) return 0;
+    const edits = editDistance(prior.map(t => t.norm), tokens.slice(0, overlap).map(t => t.norm));
+    return span - edits >= Math.max(2, span / 2) ? overlap : 0;
+  }
+
   private alignPending(tokens: Token[], isFinal: boolean): AlignmentResult {
-    const pendingTokens = tokens.slice(this.anchorTranscriptLen);
+    const pendingTokens = tokens.slice(this.pendingStart(tokens));
     const referenceEnd = Math.min(
       this.refNorms.length,
       this.anchorRef + pendingTokens.length + ALIGNMENT_LOOKAHEAD,
@@ -666,16 +688,7 @@ export class PassageAligner {
    */
   scoreEvent(event: AlignerEvent, confidence = 0): number {
     const tokens = tokenizeTranscript(event.transcript, event.segments);
-    const hasStablePrefix =
-      tokens.length >= this.anchorTranscriptLen &&
-      this.anchorNorms.every((norm, index) => tokens[index]?.norm === norm);
-    const candidateTokens = hasStablePrefix
-      ? tokens
-      : tokens.slice(0);
-    const originalAnchorLength = this.anchorTranscriptLen;
-    if (!hasStablePrefix) this.anchorTranscriptLen = 0;
-    const alignment = this.alignPending(candidateTokens, event.isFinal);
-    this.anchorTranscriptLen = originalAnchorLength;
+    const alignment = this.alignPending(tokens, event.isFinal);
 
     // An inserted hesitation is compatible with a correct reading. Charging
     // both edit cost and an insertion penalty here would always select "we
@@ -706,19 +719,6 @@ export class PassageAligner {
 
   handleEvent(event: AlignerEvent): void {
     const tokens = tokenizeTranscript(event.transcript, event.segments);
-
-    // Android continuous mode resets the transcript after each final result:
-    // a shrunken token list, or a committed prefix that no longer matches,
-    // means a new utterance started. (On iOS the transcript accumulates for
-    // the whole session and finals are stable, so the prefix always matches.)
-    if (
-      tokens.length < this.anchorTranscriptLen ||
-      !this.anchorNorms.every((norm, i) => tokens[i]?.norm === norm)
-    ) {
-      this.anchorTranscriptLen = 0;
-      this.anchorNorms = [];
-    }
-
     const alignment = this.alignPending(tokens, event.isFinal);
 
     if (event.isFinal) {
@@ -773,8 +773,7 @@ export class PassageAligner {
         });
       }
       this.anchorRef = alignment.refPos;
-      this.anchorTranscriptLen = tokens.length;
-      this.anchorNorms = tokens.map((t) => t.norm);
+      if (tokens.length) this.anchorTokens = tokens;
       if (alignment.lastMatch != null) this.lastCommittedMatch = alignment.lastMatch;
       this.pending = { ...EMPTY_PENDING, refPos: alignment.refPos };
       this.interim = false;
@@ -844,8 +843,7 @@ export class PassageAligner {
     this.timeline.fill(null);
     this.committedInsertions.length = 0;
     this.anchorRef = 0;
-    this.anchorTranscriptLen = 0;
-    this.anchorNorms = [];
+    this.anchorTokens = [];
     this.committedMatched = 0;
     this.lastCommittedMatch = -1;
     this.segmentIndex = 0;

@@ -11,6 +11,7 @@ import {
   type AlignerEvent,
 } from '@/services/alignment';
 import {
+  applyRecognition,
   buildContextualStrings,
   selectBestHypothesis,
   withBorrowedTimings,
@@ -393,6 +394,34 @@ section('Android-style transcript reset without beginSegment');
 }
 
 // ---------------------------------------------------------------------------
+section('cumulative recognition revises a committed alternative');
+{
+  const timed = (transcript: string, startTimeMillis: number, endTimeMillis: number, confidence = 0.7) => ({
+    transcript, confidence, segments: [{ segment: transcript, startTimeMillis, endTimeMillis }],
+  });
+  const a = new PassageAligner(tokenizePassage('We agree. We agree. We agree.'));
+  applyRecognition(a, [timed('we um agree', 0, 1500, 0.94), timed('we agree', 0, 1500)], true, 1500);
+  assertEq(a.fillerCount, 1, 'the first alternative includes a hesitation');
+  const revised = timed('we agree we agree', 0, 3000);
+  const addition = timed('we agree', 1500, 3000);
+  const score = (h: typeof revised) => a.scoreEvent({ ...h, isFinal: true, atActiveMs: 3000 });
+  assertEq(score(revised), score(addition), 'reranking only scores new audio');
+  applyRecognition(a, [revised], false, 3000);
+  assertEq(a.matchedCount, 4, 'interim cannot replay a committed phrase');
+  applyRecognition(a, [revised], true, 3000);
+  assertEq(a.matchedCount, 4, 'the final only advances through the second line');
+  assertEq(a.timeline[2]?.startMsInSegment, 1500, 'the second line has its own timing');
+  assertEq(a.fillerCount, 1, 'revision preserves the original filler count');
+  assert(!a.isComplete, 'the third line is still unread');
+  applyRecognition(a, [timed('we agree', 3100, 4500)], true, 4500);
+  assert(a.isComplete, 'a real repetition in a new timed utterance counts');
+
+  const b = new PassageAligner(tokenizePassage('We agree. We understand now.'));
+  applyRecognition(b, [timed('we agree', 0, 1200)], true, 1200);
+  applyRecognition(b, [timed('we understand now', 0, 1700)], true, 2900);
+  assertEq(b.matchedCount, 5, 'a reset clock and a shared first word do not imply repeated audio');
+}
+
 section('WPM trailing window');
 {
   const tokenized = tokenizePassage(Array.from({ length: 120 }, (_, i) => `word${i}`).join(' ') + '.');
