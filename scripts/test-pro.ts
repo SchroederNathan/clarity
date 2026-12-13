@@ -84,6 +84,25 @@ try { wavDuration(wav); throw new Error('accepted invalid WAV'); } catch (e) { a
     await user.mutation(internal.pro.finish, { id: audio.id, attempt: audio.attempt, success: true, result: 'grade' });
   }
   await rejects(() => user.mutation(internal.pro.reserve, { ...base, key: 'speech:4', feature: 'assessment', durationMs: 28000 }), 'preview_exhausted');
+  const assessment = {
+    mode: 'passage', durationMs: 15000, accuracy: 90, fluency: 80, completeness: 100, intonation: 80,
+    paceWpm: 120, targetWpm: 120, fillerCount: 0, spokenWords: 30, source: 'azure',
+    wordCounts: { good: 30, mispronounced: 0, omitted: 0, inserted: 0 }, challengingWords: [], words: [],
+  };
+  const save = (sessionId: string, extra = {}) => user.mutation(api.supplements.save, {
+    sessionId, sessionKey: base.sessionKey, payload: JSON.stringify({ ...assessment, ...extra }),
+  });
+  await save('missing', { intonationMeasured: false });
+  await save('missing', { intonationMeasured: true });
+  await save('legacy');
+  const saved = (await user.query(api.supplements.page, { cursor: null })).page;
+  assert(saved.length === 2, 'A retry cannot add a second grade');
+  assert(saved.find(row => row.sessionId === 'missing')?.intonationMeasured === false,
+    'Missing expression survives a round trip and an inconsistent retry');
+  assert(saved.find(row => row.sessionId === 'legacy')?.intonationMeasured === undefined,
+    'Equal fluency and expression scores in an older report stay untouched');
+  assert(saved.every(row => row.payload === JSON.stringify(assessment)),
+    'Both payloads remain readable by clients with the original strict schema');
   // Move reservations to an earlier month: monthly slots reset, welcome remains spent.
   await t.run(async ctx => { for (const row of await ctx.db.query('previewGrants').collect()) if (!row.welcome) await ctx.db.patch(row._id, { month: '2020-01', committed: true }); });
   assert((await user.query(api.pro.status, {})).remaining === 2, 'Monthly reset never restores welcome');

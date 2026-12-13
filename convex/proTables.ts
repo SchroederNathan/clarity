@@ -26,7 +26,8 @@ export const proTables = {
     .index('by_grant', ['grantId']).index('by_owner_session', ['owner', 'sessionKey'])
     .index('by_completed', ['completedAt']).index('by_owner_completed', ['owner', 'completedAt']),
   pronunciationCache: defineTable({ key: v.string(), audioId: v.id('_storage') }).index('by_key', ['key']),
-  assessmentSupplements: defineTable({ owner: v.string(), sessionId: v.string(), payload: v.string(), updatedAt: v.number() })
+  assessmentSupplements: defineTable({ owner: v.string(), sessionId: v.string(), payload: v.string(),
+    intonationMeasured: v.optional(v.boolean()), updatedAt: v.number() })
     .index('by_owner_session', ['owner', 'sessionId']).index('by_owner_updated', ['owner', 'updatedAt']),
   costAlerts: defineTable({ day: v.string(), cost: v.number(), earnedNetRevenue: v.number(), createdAt: v.number() }).index('by_day', ['day']),
 };

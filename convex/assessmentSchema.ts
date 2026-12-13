@@ -3,6 +3,7 @@ const score = z.number().finite().min(0).max(100);
 export const assessmentInput = z.object({
   mode: z.enum(['passage', 'drill', 'freestyle']), durationMs: z.number().positive(),
   accuracy: score, fluency: score, completeness: score, intonation: score,
+  intonationMeasured: z.boolean().optional(),
   paceWpm: z.number().min(0).max(500), targetWpm: z.number().positive().max(500),
   fillerCount: z.number().int().nonnegative(), spokenWords: z.number().int().nonnegative(),
   source: z.literal('azure'), pauseCount: z.number().int().nonnegative().optional(), longestPauseMs: z.number().nonnegative().optional(),
