@@ -35,6 +35,27 @@ export function historyRecord(take: Take | Recording, result: SessionResult, { c
   };
 }
 
+// Count gains and losses separately. If both readings flag a swap, a
+// change from "omitted" to "mispronounced" is a change of label only.
+export function wordChanges(before: SessionResult, after: SessionResult, { omissionVerdicts, alternateVerdicts }: Judgment) {
+  const old = before.words.filter(w => w.status !== 'inserted');
+  const current = after.words.filter(w => w.status !== 'inserted');
+  if (old.length !== current.length || old.some((w, i) => w.word !== current[i].word)) {
+    throw new Error('Cannot compare different reference words');
+  }
+  const skips = new Set(omissionVerdicts.map(w => w.index));
+  const swaps = new Set(alternateVerdicts.map(w => w.index));
+  return current.flatMap(({ word, status }, index) => {
+    const prior = old[index].status;
+    if (prior === status) return [];
+    const label = skips.has(index) ? 'omission' : swaps.has(index) ? 'alternate' : 'clean';
+    const correct = (s: typeof status) =>
+      label === 'clean' ? s === 'good' : label === 'omission' ? s === 'omitted' : s !== 'good';
+    const outcome = correct(prior) === correct(status) ? 'reclassified' : correct(status) ? 'fixed' : 'regressed';
+    return [{ index, word, label, before: prior, after: status, outcome }];
+  });
+}
+
 // A flag on both recordings is not evidence of detecting the change. Count
 // both halves, keyed by speaker, seed, pair and reference, even on replay.
 export function pairedTargets(

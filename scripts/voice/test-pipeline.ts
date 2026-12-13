@@ -3,7 +3,7 @@ import { audioPauses } from '@/services/audio-pauses';
 import { buildWavHeader, wavDurationMs } from '@/services/wav';
 import response from '../fixtures/azure-phoneme-response.json';
 import { assess, judge, practice, recognitionEdits, scriptedSpeech } from './pipeline';
-import { historyRecord, summarize } from './report';
+import { historyRecord, summarize, wordChanges } from './report';
 import { generateTake, speakers } from './speakers';
 
 // Pin the actual labels as well as the seed. Removing the injections shouldn't
@@ -272,4 +272,21 @@ assert.deepEqual(skipMetrics.assessedOnly?.pairedOmissions, {
 assert.equal(summarize([skips[0], skips[3]]).totals.pairedOmissions, null, 'separate pairs never match');
 assert.equal(summarize([skips[1]]).totals.assessedOnly?.pairedOmissions, null);
 assert.equal(summarize(skips.slice(-2)).totals.assessedOnly?.pairedOmissions?.targets, 0);
+
+// Equal totals can conceal movement in both directions. Insertions are
+// separate from the display indices in the answer key.
+const before = { ...detailed, words: [
+  { word: 'say', status: 'good' }, { word: 'um', status: 'inserted' },
+  { word: 'thin', status: 'omitted' }, { word: 'again', status: 'mispronounced' },
+] } satisfies typeof detailed;
+const after = { ...detailed, words: [
+  { word: 'say', status: 'omitted' }, { word: 'thin', status: 'mispronounced' }, { word: 'again', status: 'good' },
+] } satisfies typeof detailed;
+assert.deepEqual(wordChanges(before, after, pairs[1].judgment).map(c => [c.index, c.label, c.outcome]), [
+  [0, 'clean', 'regressed'], [1, 'alternate', 'reclassified'], [2, 'clean', 'fixed'],
+]);
+assert.equal(wordChanges(before, after, skips[1].judgment)[1].outcome, 'regressed');
+assert.equal(wordChanges(after, before, skips[1].judgment)[1].outcome, 'fixed');
+assert.throws(() => wordChanges(before, { ...after, words: after.words.slice(1) }, skips[1].judgment),
+  /different reference/);
 console.log('Voice regression, recognition errors and detailed feedback replay passed.');

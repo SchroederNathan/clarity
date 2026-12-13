@@ -108,6 +108,22 @@ then replay the original batch and try a fresh seed.
 
 ## Compare scoring changes
 
+Run `bun run eval:voice --replay <directory> --compare` for a single JSON
+document. It includes the saved and replayed totals, plus each changed
+reference word with its case path and zero-based display index. Check
+`fixed` and `regressed` separately. Changes between two incorrect outcomes
+or between two flags on a substitution count as `reclassified`. For event
+counts, timing, coverage and paired outcomes, compare `before` and `after`.
+Adding `--strict` still fails on any current discrepancy.
+
+Comparison reads each saved report without writing to the run or calling
+either provider. New reports include a SHA-256 hash of the entire
+`case.json`, which includes the recording hash for audio cases. Older
+reports count toward `legacyCasesWithoutHash`. The runner checks the
+reference, labels and available measurements on those runs, but cannot
+verify that every recognition alternative stayed identical. A missing
+report or inconsistent input stops the comparison.
+
 1. Save the first batch. Compare revisions on the same WAVs and native
    recognition results with `--replay`. The same seed reproduces the
    script, but macOS can render different audio bytes each time.

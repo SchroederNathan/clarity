@@ -74,6 +74,14 @@ try {
   const replay = cli('--replay', folder, '--strict');
   assert.equal(replay.status, 0, replay.stderr);
   assert.deepEqual(JSON.parse(replay.stdout), summary.totals);
+  const compared = cli('--replay', folder, '--compare', '--strict');
+  assert.equal(compared.status, 0, compared.stderr);
+  assert.deepEqual(JSON.parse(compared.stdout), {
+    legacyCasesWithoutHash: 0, before: summary.totals, after: summary.totals,
+    fixed: 0, regressed: 0, reclassified: 0, changes: [],
+  });
+  assert.match(cli('--compare').stderr, /requires --replay/);
+  assert.notEqual(cli('--compare', '--replay', folder, '--azure').status, 0);
   assert.equal(summary.totals.pairedTargets, null);
   const paired = cli('--seed', '42', '--contrasts');
   assert.equal(paired.status, 0, paired.stderr);
@@ -118,12 +126,30 @@ try {
   // Simulate a scoring regression against a previously saved answer key.
   const first = join(dir, folder, 'olivia-00001');
   const file = join(first, 'case.json');
+  const report = join(first, 'report.json');
+  const savedReport = JSON.parse(readFileSync(report, 'utf8'));
+  assert.equal(savedReport.caseHash, createHash('sha256').update(readFileSync(file)).digest('hex'));
   const data = JSON.parse(readFileSync(file, 'utf8'));
   data.take.tokens.shift();
   writeFileSync(file, JSON.stringify(data));
+  assert.match(cli('--replay', first, '--compare').stderr, /Changed evaluation input/);
   const failed = cli('--replay', first, '--strict');
   assert.equal(failed.status, 1);
   assert.match(failed.stdout, /false-flag/);
+  delete savedReport.caseHash;
+  writeFileSync(report, JSON.stringify(savedReport));
+  const old = cli('--replay', first, '--compare', '--strict');
+  assert.equal(old.status, 1, old.stderr);
+  const delta = JSON.parse(old.stdout);
+  assert.equal(delta.legacyCasesWithoutHash, 1);
+  assert.equal(delta.regressed, 1);
+  assert.equal(delta.changes[0].word, savedReport.result.words[0].word);
+  assert.equal(readFileSync(report, 'utf8'), JSON.stringify(savedReport), 'comparison preserves the baseline');
+  savedReport.result.words[0].word = 'different';
+  writeFileSync(report, JSON.stringify(savedReport));
+  assert.match(cli('--replay', first, '--compare').stderr, /different reference/);
+  rmSync(report);
+  assert.match(cli('--replay', first, '--compare').stderr, /report.json/);
 
   const manifest = join(dir, 'manifest.json');
   const entry = { speaker: 'reader', reference: 'A clean take', file: 'one.wav' };
@@ -288,6 +314,11 @@ try {
   assert.match(rerun.stdout, /New Azure requests: 0/);
   const destination = rerun.stdout.match(/output\/voice-eval\/reassessed-\w+/)![0];
   assert.equal(cli('--replay', destination).status, 0);
+  const offlineComparison = cli('--replay', destination, '--compare');
+  assert.equal(offlineComparison.status, 0, offlineComparison.stderr);
+  const result = JSON.parse(offlineComparison.stdout);
+  assert.equal(result.before.coverage.rate, 1);
+  assert.deepEqual(result.before, result.after);
   assert.equal(readFileSync(file, 'utf8'), JSON.stringify(input));
   const rotated = generateRotatedTake(speakers[5], 1337, 1);
   writeFileSync(file, JSON.stringify({ ...input, take: rotated }));
