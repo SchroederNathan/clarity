@@ -6,6 +6,7 @@
 
 import { tokenizePassage } from '@/lib/passage-text';
 import { PassageAligner } from '@/services/alignment';
+import { summarizeWords } from '@/services/coach-stats';
 import {
   mapAssessedWords,
   type AssessedWord,
@@ -17,8 +18,10 @@ import {
 import {
   buildAzureResult,
   buildChunks,
+  buildLiveFallbackResult,
   paceWpmFromTimings,
   pauseStatsFromTimings,
+  spokenWordCount,
 } from '@/services/scoring';
 
 let passed = 0;
@@ -440,6 +443,30 @@ section('parser: preserve evidence and position when word fields are absent');
   assertEq(mapped.words.get(6)?.score, 0, 'zero is a real score');
   assertEq(mapped.words.get(7)?.soundScores, [70], 'non-US scores survive absent symbols');
   assertEq(mapped.words.get(8)?.verdict, 'good', 'an explicit clean judgment needs no score');
+}
+
+section('punctuation has a display verdict only');
+{
+  const result = buildLiveFallbackResult({
+    tokenized: tokenizePassage('— Ready — set — go!'),
+    statuses: ['matched', 'skipped', 'matched'], insertions: [],
+    paceWpm: 60, targetWpm: 120, durationMs: 3000,
+    fillerCount: 0, audioUri: null, waveform: [],
+  });
+  assertEq(result.words.length, 6, 'keep all display tokens');
+  assertEq(result.spokenWords, 2, 'a dash cannot earn credit for speech');
+  assertEq(summarizeWords(result.words), {
+    wordCounts: { good: 2, mispronounced: 0, omitted: 1, inserted: 0 },
+    challengingWords: ['set'],
+  }, 'a dash cannot be a practice recommendation');
+  const attempted = [
+    { word: 'wait', status: 'mispronounced' },
+    { word: '—', status: 'mispronounced' },
+    { word: 'um', status: 'inserted' },
+  ] as const;
+  assertEq(spokenWordCount(attempted), 1, 'only the unclear word was attempted');
+  assertEq(summarizeWords(attempted).wordCounts, { good: 0, mispronounced: 1, omitted: 0, inserted: 1 },
+    'the coach still sees the extra spoken word');
 }
 
 section('detailed scoring cross-checks recognition and sound evidence');

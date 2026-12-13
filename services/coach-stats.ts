@@ -1,4 +1,5 @@
 /** Shared by history, coaching requests and the offline voice evaluation. */
+import { normalizeToken } from '@/lib/passage-text';
 import type { SpeechCoachStats } from '@/types/ai-coaching';
 import { PHONEME_WEAK_MAX, type ResultWord, type SessionResult } from '@/types/session';
 
@@ -30,9 +31,12 @@ export function summarizeWords(words: readonly ResultWord[]): {
     inserted: 0,
   };
 
-  for (const word of words) wordCounts[word.status] += 1;
+  // A standalone dash can inherit a skipped word's style. Leave it out
+  // of counts and practice recommendations just as the aligner does.
+  const matchable = words.filter(word => normalizeToken(word.word));
+  for (const word of matchable) wordCounts[word.status] += 1;
 
-  const challengingWords = words
+  const challengingWords = matchable
     .filter((word) => CHALLENGING_STATUSES.has(word.status))
     .sort((a, b) => challengePriority(a) - challengePriority(b))
     .map((word) => word.word.trim().slice(0, 40))

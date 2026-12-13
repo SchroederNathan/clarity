@@ -279,7 +279,10 @@ export { fillerScore, paceScore };
  * the persisted record is judged by.
  */
 export function spokenWordCount(words: readonly ResultWord[]): number {
-  return words.filter((w) => w.status === 'good' || w.status === 'mispronounced').length;
+  // Standalone punctuation inherits the preceding verdict for display.
+  return words.filter(w =>
+    (w.status === 'good' || w.status === 'mispronounced') && normalizeToken(w.word),
+  ).length;
 }
 
 /**
