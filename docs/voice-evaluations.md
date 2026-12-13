@@ -543,8 +543,14 @@ consonant and keeps the provider's word score.
   Between two exact, timed matches, a confident first choice can identify
   a different short word. Examples include “light” for “right”, “play”
   for “pray”, “sit” for “seat”, “sock” for “shock” and “tin” for “thin”.
-  The attempt still advances the cursor and contributes to pace. It supplies
-  no sound-level judgment.
+  This also covers a changed first consonant in “brick” versus “trick”
+  and some different endings in three-letter words such as “bud” versus
+  “bun” or “map” versus “mat”. The middle word needs confidence of at
+  least 0.75 and both neighbours need at least 0.5. A nearby repeat,
+  intervening insertion or pause blocks this check. Basic feedback keeps
+  its spelling tolerance for pairs like “cup” and “cap” or “bat” and
+  “bad”. The attempt still advances the cursor and contributes to pace.
+  It supplies no sound-level judgment.
 - **Paired targets** compare each swapped position with the same position in
   the clean read. Odd sessions are controls. The next even session uses the
   same voice, words, requested rate and planned timings with five changes.
