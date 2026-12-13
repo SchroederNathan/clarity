@@ -1,11 +1,11 @@
 import { AppleIcon } from '@hugeicons-pro/core-solid-rounded';
-import { useSignIn } from '@clerk/expo';
+import { useClerk, useSignIn } from '@clerk/expo';
 import { useSignInWithApple } from '@clerk/expo/apple';
 import { useSignInWithGoogle } from '@clerk/expo/google';
 import Constants from 'expo-constants';
 import { Observe } from 'expo-observe';
 import { StatusBar } from 'expo-status-bar';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { WelcomeHero } from '@/components/onboarding/welcome-hero';
@@ -117,26 +117,42 @@ export default function SignInScreen() {
   const safeRight = Math.max(0, insets.right - sideSlack);
   const { startAppleAuthenticationFlow } = useSignInWithApple();
   const { startGoogleAuthenticationFlow } = useSignInWithGoogle();
+  const { client, loaded } = useClerk();
   const { signIn } = useSignIn();
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState(false);
+  const inFlight = useRef(false);
+  const busy = pending || !loaded || !client;
   const [failure, setFailure] = useState<string | null>(null);
 
-  const run = async (
-    provider: 'apple' | 'google',
-    start: () => Promise<{
-      createdSessionId: string | null;
-      setActive?: (params: { session: string }) => Promise<unknown>;
-    }>,
-  ) => {
-    if (busy) return;
-    setBusy(true);
+  // Two taps can arrive before React commits the disabled buttons.
+  const begin = () => {
+    if (busy || inFlight.current) return false;
+    inFlight.current = true;
+    setPending(true);
     setFailure(null);
+    return true;
+  };
+
+  const end = () => {
+    inFlight.current = false;
+    setPending(false);
+  };
+
+  const run = async (provider: 'apple' | 'google') => {
+    if (!client || !begin()) return;
     try {
-      const { createdSessionId, setActive } = await start();
-      // A resolved flow with no session is not a success. Both native sheets
-      // THROW on cancel (see `isCancel`), so reaching here without one means
-      // the sign-in needs a step this screen does not offer. Left silent, the
-      // button simply looked dead.
+      // Clerk can resolve a dismissed sheet with no session and unchanged
+      // resources, including an earlier incomplete attempt. Snapshot the
+      // fields before opening the sheet because Clerk mutates them in place.
+      const { id: signInId, status: signInStatus } = client.signIn;
+      const { id: signUpId, status: signUpStatus } = client.signUp;
+      const start = provider === 'apple' ? startAppleAuthenticationFlow : startGoogleAuthenticationFlow;
+      const { createdSessionId, setActive, signIn: attempt, signUp } = await start();
+      const sameSignIn = attempt && attempt.id === signInId && attempt.status === signInStatus;
+      const sameSignUp = signUp && signUp.id === signUpId && signUp.status === signUpStatus;
+      if (!createdSessionId && setActive && sameSignIn && sameSignUp) return;
+      // A new attempt that needs another factor or missing fields still
+      // deserves a visible failure and a chance to retry.
       if (!createdSessionId || !setActive) {
         throw new Error(`${provider} sign-in completed without a session`);
       }
@@ -150,7 +166,7 @@ export default function SignInScreen() {
         setFailure(`Could not sign in with ${provider === 'apple' ? 'Apple' : 'Google'}. Try again.`);
       }
     } finally {
-      setBusy(false);
+      end();
     }
   };
 
@@ -162,6 +178,7 @@ export default function SignInScreen() {
    * Apple button is always on screen beside it.
    */
   const onGoogle = () => {
+    if (busy || inFlight.current) return;
     if (GOOGLE_MISCONFIGURED) {
       Observe.reportError(
         new Error('Google sign-in URL scheme does not match the configured client ID'),
@@ -176,14 +193,12 @@ export default function SignInScreen() {
       setFailure('Google sign-in is unavailable right now. Please continue with Apple.');
       return;
     }
-    run('google', startGoogleAuthenticationFlow);
+    return run('google');
   };
 
   /** Custom Clerk flow for the local password account or simulator test OTP. */
   const runDev = async () => {
-    if ((!DEV_ACCOUNT && !SIMULATOR_TEST_EMAIL) || busy) return;
-    setBusy(true);
-    setFailure(null);
+    if ((!DEV_ACCOUNT && !SIMULATOR_TEST_EMAIL) || !begin()) return;
     try {
       if (SIMULATOR_TEST_EMAIL) {
         // Clerk development instances do not send mail for +clerk_test
@@ -207,7 +222,7 @@ export default function SignInScreen() {
       console.warn('[auth] dev sign-in failed', error);
       setFailure('Dev sign-in failed. Check the Metro console.');
     } finally {
-      setBusy(false);
+      end();
     }
   };
 
@@ -250,7 +265,7 @@ export default function SignInScreen() {
               title="Continue with Apple"
               icon={AppleIcon}
               disabled={busy}
-              onPress={() => run('apple', startAppleAuthenticationFlow)}
+              onPress={() => run('apple')}
             />
           ) : null}
           <PrimaryButton
