@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { normalizeToken, tokenizePassage } from '@/lib/passage-text';
 import {
   generateContrast, generateEndingPair, generateGapPair, generateOmissionPair, generateRotatedTake, generateTake,
-  generateMixedReading, generateSingleContrast, generateVariedContrast, readingPairs, speakers,
+  generateMixedReading, generateOpeningPair, generateSingleContrast, generateVariedContrast, readingPairs, speakers,
 } from './speakers';
 
 assert.equal(new Set(speakers.map((speaker) => speaker.id)).size, 10);
@@ -237,6 +237,41 @@ for (const speaker of speakers) {
     if (pair % 6 === 5) {
       assert.deepEqual([...lengths].sort(), [3, 4, 5, 6, 7, 8]);
       lengths.clear();
+    }
+  }
+}
+for (const speaker of speakers) {
+  for (const seed of [0, 42, 2 ** 32 - 1]) {
+    for (const start of [1, 25]) {
+      const seen = new Set<string>();
+      const combinations = new Set<string>();
+      for (let i = start; i < start + 24; i += 2) {
+        const skip = generateOpeningPair(speaker, seed, i + 1);
+        const clean = generateOpeningPair(speaker, seed, i);
+        assert.deepEqual(skip, generateOpeningPair(speaker, seed, i + 1));
+        assert.equal(skip.pairedOmissions, 'opening');
+        assert.equal(clean.pairedOmissions, 'opening');
+        assert.equal(clean.reference, skip.reference);
+        assert.equal(clean.wpm, skip.wpm);
+        assert.equal(skip.voice, speaker.voice);
+        assert(skip.wpm >= speaker.rate[0] && skip.wpm <= speaker.rate[1]);
+        assert.deepEqual(clean.omitted, []);
+        const { words, norms, sentences } = tokenizePassage(clean.reference);
+        assert.equal(sentences.length, 1);
+        assert.equal(clean.tokens.length, words.length);
+        const width = skip.omitted.length;
+        assert(width >= 3 && width <= 8);
+        assert(skip.omitted.every((index, j) => index === j && norms[index] !== norms[width]));
+        assert(skip.tokens.length >= 4 && words.length <= 25);
+        const shift = clean.tokens[width].startMs;
+        assert.deepEqual(skip.tokens, clean.tokens.slice(width).map(t => ({
+          ...t, startMs: t.startMs - shift, endMs: t.endMs - shift,
+        })));
+        seen.add(clean.reference);
+        combinations.add(width + '/' + (skip.tokens.length <= 8 ? 'short' : 'long'));
+      }
+      assert.equal(seen.size, 12, 'each pair uses a different sentence');
+      assert.equal(combinations.size, 12, 'each gap length leaves both short and long readings');
     }
   }
 }

@@ -26,7 +26,7 @@ export type Take = {
   voice: string;
   locale: string;
   rotatedVoice?: true;
-  pairedOmissions?: true | 'phrase' | 'ending' | 'mixed';
+  pairedOmissions?: true | 'phrase' | 'opening' | 'ending' | 'mixed';
   variedContrasts?: true;
   singleContrast?: true;
   passageId: string;
@@ -209,13 +209,43 @@ export function generateGapPair(speaker: Speaker, seed: number, session: number)
   return gapReading(speaker, seed, session, extract, start, width, 'phrase', random);
 }
 
-const endingSentences = PASSAGES.flatMap(({ id, targetWpm, text }) => {
+const passageSentences = PASSAGES.flatMap(({ id, targetWpm, text }) => {
   const { words, sentences } = tokenizePassage(text);
   return sentences.map(({ start, end }) => {
     const reference = words.slice(start, end).join(' ');
     return { extract: { passageId: id, targetWpm, reference }, passage: tokenizePassage(reference) };
   });
 });
+
+const openingSentences = passageSentences.filter(({ passage: { words } }) =>
+  words.length <= 25 && words.every(w => /^[a-z]+[.,!?;:]*$/i.test(w)));
+
+/** Start reading late. Every twelve pairs cross six opening lengths with
+ * both short (4–8 words) and longer remaining phrases. */
+export function generateOpeningPair(speaker: Speaker, seed: number, session: number): Take {
+  const pair = Math.floor((session - 1) / 2);
+  const order = randomFor('opening-order/' + speaker.id, seed, Math.floor(pair / 12));
+  const offset = Math.floor(order() * 6);
+  const side = Math.floor(order() * 2);
+  const used = new Set<string>();
+  function choose(index: number) {
+    const width = 3 + (index + offset) % 6;
+    const long = (index + Math.floor(index / 6) + side) % 2 === 1;
+    const options = openingSentences.filter(({ extract, passage: { words, norms } }) => {
+      const remaining = words.length - width;
+      return remaining >= 4 && (remaining > 8) === long && !used.has(extract.reference) &&
+        !norms.slice(0, width).includes(norms[width]);
+    });
+    if (!options.length) throw new Error('No unambiguous opening for this gap');
+    const { extract } = options[Math.floor(order() * options.length)];
+    used.add(extract.reference);
+    return { extract, width };
+  }
+  // Recreate only this block's earlier picks so a single session can replay alone.
+  for (let i = 0; i < pair % 12; i++) choose(i);
+  const { extract, width } = choose(pair % 12);
+  return gapReading(speaker, seed, session, extract, 0, width, 'opening', randomFor('opening/' + speaker.id, seed, pair));
+}
 
 /** A short ending gives the aligner little evidence to resume after a
  * skip. Every 18 pairs cross all six gap widths with all three endings. */
@@ -224,7 +254,7 @@ export function generateEndingPair(speaker: Speaker, seed: number, session: numb
   const order = randomFor('ending-order/' + speaker.id, seed, 0);
   const width = 3 + (pair + Math.floor(order() * 6)) % 6;
   const remaining = 3 + (pair + Math.floor(pair / 6) + Math.floor(order() * 3)) % 3;
-  const options = endingSentences.filter(({ passage: { words, norms, matchableIndices } }) => {
+  const options = passageSentences.filter(({ passage: { words, norms, matchableIndices } }) => {
     const start = words.length - remaining - width;
     if (start < 3 || words.length > 25 || words.length !== matchableIndices.length) return false;
     const gap = norms.slice(start, start + width);
@@ -238,7 +268,7 @@ export function generateEndingPair(speaker: Speaker, seed: number, session: numb
 
 function gapReading(
   speaker: Speaker, seed: number, session: number, extract: (typeof extracts)[number],
-  start: number, width: number, kind: 'phrase' | 'ending' | 'mixed', random: () => number,
+  start: number, width: number, kind: 'phrase' | 'opening' | 'ending' | 'mixed', random: () => number,
 ): Take {
   const { words, matchableIndices } = tokenizePassage(extract.reference);
   const skip = kind === 'mixed' ? (session - 1) % 4 >= 2 : session % 2 === 0;
