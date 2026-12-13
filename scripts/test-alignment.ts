@@ -895,6 +895,51 @@ section('locate speech when short final updates never reached the first anchor')
   ]) assert(live.forScoring() === live, 'one reliable pair or an interrupted reading cannot establish a position');
 }
 
+section('a skipped opening followed by the complete literal ending');
+{
+  const opening = 'We passed an empty office near the pier.';
+  const ending = 'Several lamps shone brightly.';
+  function read({
+    start = opening, tail = ending, weak = false, pause = 0, words = 'several lamps shone brightly',
+    reranked = false, together = false,
+  } = {}) {
+    const live = new PassageAligner(tokenizePassage(start + ' ' + tail));
+    let ms = 0;
+    const segments = words.split(' ').map((segment, i) => {
+      if (i === 2) ms += pause;
+      return { segment, startTimeMillis: ms, endTimeMillis: ms += 320, confidence: weak && i === 1 ? 0.749 : 0.75 };
+    });
+    if (together) live.handleEvent(ev(words, true, ms + 80, segments));
+    else for (const [i, word] of segments.entries()) {
+      live.handleEvent({
+        ...ev(word.segment, true, word.endTimeMillis + 80, [word]),
+        ...(i === 1 && reranked ? { nativeTop: { transcript: 'lambs', segments: [{ ...word, segment: 'lambs' }] } } : {}),
+      });
+    }
+    return live;
+  }
+  const live = read();
+  const scored = live.forScoring();
+  assertEq(live.matchedCount, 0, 'the live cursor did not reach the ending');
+  assertEq(scored.refWordStatuses(), [...Array(8).fill('skipped'), ...Array(4).fill('matched')],
+    'only the words actually heard receive credit');
+  assertEq(scored.timeline.slice(-4).map(t => [t?.startMsInSegment, t?.endMsInSegment]),
+    [[0, 320], [320, 640], [640, 960], [960, 1280]], 'retain each first-choice interval');
+  assertEq(scored.committedInsertions, [], 'the ending is not also extra speech');
+  assertEq(scored.timeline, live.forScoring().timeline, 'repeatable correction');
+  for (const uncertain of [
+    read({ weak: true }), read({ pause: 1500 }), read({ reranked: true }),
+    read({ words: 'several lamps shone' }), read({ words: 'several stamps shone brightly' }),
+    read({ tail: ending + ' It was late.' }),
+  ]) assertEq(uncertain.forScoring().matchedCount, 0, 'an uncertain or incomplete ending cannot force a match');
+  const repeated = read({ start: ending });
+  assertEq(repeated.forScoring().refWordStatuses().slice(-4), Array(4).fill('unspoken'),
+    'the same words at the start can explain an early stop');
+  const aligned = read({ start: 'By then.', together: true });
+  assertEq(aligned.matchedCount, 4, 'these words already have their own positions');
+  assert(aligned.forScoring() === aligned, 'keep an already aligned final and its arrival time');
+}
+
 section('recover first-choice phrases after a dropout without replacing other final decisions');
 {
   const reference = 'Every morning we walk to the office and meet our friends there.';

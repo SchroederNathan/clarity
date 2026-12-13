@@ -1696,6 +1696,18 @@ export class PassageAligner {
     const gap = this.totalMatchable - tokens.length;
     if (gap < 2 || gap > ALIGNMENT_LOOKAHEAD || tokens.length < this.matchedCount) return null;
     const start = tokens.findIndex((t, i) => spokenToken(t) !== this.refForms[i]);
+    // With no preceding anchor, require the entire remaining text at
+    // its own times. An earlier occurrence of the first word could mean
+    // the reader stopped early instead of skipping the opening.
+    if (start === 0) {
+      if (tokens.length < 4 || this.fillerCount || this.discourseMarkerCount || this.finalHesitations.size ||
+          (tokens.length === this.matchedCount && !this.timeline.slice(0, gap).some(Boolean)) ||
+          this.refForms.slice(0, gap).includes(spokenToken(tokens[0]))) return null;
+      const literal = tokens.every((t, i) => !t.reranked && t.confidence != null &&
+        t.confidence >= 0.75 && t.confidence <= 1 && t.norm === this.refNorms[i + gap] &&
+        spokenToken(t) === this.refForms[i + gap] && (!i || t.startMs - tokens[i - 1].endMs < PAUSE_MIN_MS));
+      return literal && this.clearEnding(tokens, 0) ? 0 : null;
+    }
     // The first mismatch fixes the latest possible start. The preceding
     // word must differ from the last missing word, or an earlier start
     // would explain the exact same reading.
