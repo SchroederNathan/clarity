@@ -901,13 +901,14 @@ section('a skipped opening followed by the complete literal ending');
   const ending = 'Several lamps shone brightly.';
   function read({
     start = opening, tail = ending, weak = false, pause = 0, words = 'several lamps shone brightly',
-    reranked = false, together = false,
+    reranked = false, together = false, last = 0.75,
   } = {}) {
     const live = new PassageAligner(tokenizePassage(start + ' ' + tail));
     let ms = 0;
-    const segments = words.split(' ').map((segment, i) => {
+    const segments = words.split(' ').map((segment, i, all) => {
       if (i === 2) ms += pause;
-      return { segment, startTimeMillis: ms, endTimeMillis: ms += 320, confidence: weak && i === 1 ? 0.749 : 0.75 };
+      const confidence = i === all.length - 1 ? last : weak && i === 1 ? 0.749 : 0.75;
+      return { segment, startTimeMillis: ms, endTimeMillis: ms += 320, confidence };
     });
     if (together) live.handleEvent(ev(words, true, ms + 80, segments));
     else for (const [i, word] of segments.entries()) {
@@ -938,6 +939,28 @@ section('a skipped opening followed by the complete literal ending');
   const aligned = read({ start: 'By then.', together: true });
   assertEq(aligned.matchedCount, 4, 'these words already have their own positions');
   assert(aligned.forScoring() === aligned, 'keep an already aligned final and its arrival time');
+
+  const uncertain = {
+    start: 'The three boys sat still.', tail: 'Bright lamps kept the streets safe.',
+    words: 'bright lamps kept the streets safe', last: 0.333,
+  };
+  const shifted = read(uncertain);
+  const recovered = shifted.forScoring();
+  assertEq(shifted.matchedCount, 1, 'the live cursor placed “the” in the opening');
+  assertEq(recovered.refWordStatuses(), [...Array(5).fill('skipped'), ...Array(5).fill('matched'), 'unspoken'],
+    'locate the strong phrase without approving the weak final word');
+  assertEq(recovered.currentWordIndex, 10, 'the uncertain ending stays incomplete');
+  assert(!recovered.isComplete, 'the preceding words cannot finish the reading');
+  assertEq(recovered.committedInsertions.map(t => [t.norm, t.afterMatchableIndex, t.startMsInSegment, t.endMsInSegment]),
+    [['safe', 9, 1600, 1920]], 'preserve the last attempt at the corrected position');
+  assertEq(shifted.forScoring().timeline, recovered.timeline, 'checking the timing again is stable');
+  for (const options of [{ weak: true }, { last: 0 }, { last: -1 }, { last: 1.1 }, { pause: 1500 }]) {
+    assertEq(read({ ...uncertain, ...options }).forScoring().matchedCount, 1,
+      'a second uncertainty, invalid score or break cannot locate this phrase');
+  }
+  const present = read({ words: 'several lamps shone brightly tonight', tail: 'Several lamps shone brightly tonight.', last: 0.333 });
+  assertEq(present.matchedCount, 0, 'no individual callback located the ending');
+  assertEq(present.forScoring().matchedCount, 5, 'preserve a final word the usual replay already recognized');
 }
 
 section('recover first-choice phrases after a dropout without replacing other final decisions');

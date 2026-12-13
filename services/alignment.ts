@@ -1703,10 +1703,15 @@ export class PassageAligner {
       if (tokens.length < 4 || this.fillerCount || this.discourseMarkerCount || this.finalHesitations.size ||
           (tokens.length === this.matchedCount && !this.timeline.slice(0, gap).some(Boolean)) ||
           this.refForms.slice(0, gap).includes(spokenToken(tokens[0]))) return null;
+      // A weak last word cannot establish the location of the reader.
+      // Use the preceding phrase alone and preserve the last verdict.
+      const last = tokens.length - 1;
+      const uncertain = (tokens[last].confidence ?? 0) < 0.75;
       const literal = tokens.every((t, i) => !t.reranked && t.confidence != null &&
-        t.confidence >= 0.75 && t.confidence <= 1 && t.norm === this.refNorms[i + gap] &&
-        spokenToken(t) === this.refForms[i + gap] && (!i || t.startMs - tokens[i - 1].endMs < PAUSE_MIN_MS));
-      return literal && this.clearEnding(tokens, 0) ? 0 : null;
+        t.confidence > 0 && t.confidence <= 1 && (i === last || t.confidence >= 0.75) &&
+        t.norm === this.refNorms[i + gap] && spokenToken(t) === this.refForms[i + gap] &&
+        (!i || t.startMs - tokens[i - 1].endMs < PAUSE_MIN_MS));
+      return literal && (!uncertain || last >= 4) && this.clearEnding(tokens, 0, uncertain ? 1 : 0) ? 0 : null;
     }
     // The first mismatch fixes the latest possible start. The preceding
     // word must differ from the last missing word, or an earlier start
@@ -1746,8 +1751,8 @@ export class PassageAligner {
   }
 
   // Require a unique ending made up of independently timed words.
-  private clearEnding(tokens: TimedToken[], start: number): boolean {
-    const suffix = tokens.slice(start);
+  private clearEnding(tokens: TimedToken[], start: number, trailing = 0): boolean {
+    const suffix = tokens.slice(start, tokens.length - trailing);
     if (suffix.some(t => t.confidence == null || !(t.confidence >= 0.5 && t.confidence <= 1))) return false;
     const strong = suffix.filter(t => t.confidence! >= 0.75);
     const final = suffix.slice(-3).map(spokenToken);
@@ -1757,8 +1762,8 @@ export class PassageAligner {
     const distinct = new Set(final).size === 3 && strong.some(t => spokenToken(t).length >= 4);
     if (strong.length < 2 || (!distinct && suffix.some(t => t.confidence! < 0.9))) return false;
     const phrase = final.join(' ');
-    return uniquePhrases(this.refForms, 3).get(phrase) === this.totalMatchable - 3 &&
-      uniquePhrases(tokens.map(spokenToken), 3).get(phrase) === tokens.length - 3;
+    return uniquePhrases(this.refForms, 3).get(phrase) === this.totalMatchable - trailing - 3 &&
+      uniquePhrases(tokens.map(spokenToken), 3).get(phrase) === tokens.length - trailing - 3;
   }
 
   // Copy the committed state at Stop. Each recovery supplies its own
@@ -2038,7 +2043,35 @@ export class PassageAligner {
     const tokens = this.finalTokens;
     if (!tokens || this.interim) return this;
     const start = this.singleGapStart(tokens);
-    const requireEnd = start != null && !tokens.some(t => t.reranked) && this.clearEnding(tokens, start);
+    const end = tokens.at(-1);
+    if (start !== 0 || !end || end.confidence == null || end.confidence >= 0.75) {
+      return this.scoreFinal(tokens, start);
+    }
+
+    // The usual replay can already have matched the uncertain last word.
+    // Decide it first so a correction to earlier speech cannot change it.
+    const scored = this.scoreFinal(tokens, null);
+    if (scored.fillerCount || scored.discourseMarkerCount || scored.matchedCount === tokens.length) return scored;
+    const joined = this.alignFinal(tokens, 0, true);
+    if (joined === this) return scored;
+    const last = this.totalMatchable - 1;
+    const prior = scored.timeline[last];
+    if (prior) return sameMatch(prior, joined.timeline[last]) ? joined : scored;
+    const extra = scored.committedInsertions.at(-1);
+    if (!extra || extra.substitution || extra.alternativeOnly ||
+        extra.startMsInSegment !== end.startMs || extra.endMsInSegment !== end.endMs) return scored;
+    const copy = joined.copyForScoring();
+    copy.timeline[last] = null;
+    copy.committed[last] = scored.committed[last];
+    copy.committedMatched--;
+    copy.anchorRef = last;
+    copy.lastCommittedMatch = last - 1;
+    copy.committedInsertions.push({ ...extra, afterMatchableIndex: last - 1 });
+    return copy;
+  }
+
+  private scoreFinal(tokens: TimedToken[], start: number | null): PassageAligner {
+    const requireEnd = start === 0 || (start != null && !tokens.some(t => t.reranked) && this.clearEnding(tokens, start));
     const joined = this.finalBoundaries.length || requireEnd
       ? this.joinSplitFillers(this.alignFinal(tokens, start, requireEnd), tokens)
       : this;
