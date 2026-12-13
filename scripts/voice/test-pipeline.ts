@@ -112,12 +112,26 @@ const eventSummary = summarize([
   { speaker: liam.speaker, session: 1, judgment: markerGrade, path: 'liam',
     record: historyRecord(liam, markerRun.result, markerGrade) },
 ]);
-assert.deepEqual(eventSummary.totals.fillerEvents, { matched: 2, missed: 1, extra: 1, precision: 2 / 3, recall: 2 / 3 });
-assert.deepEqual(eventSummary.totals.markerEvents, { matched: 1, missed: 1, extra: 1, precision: 0.5, recall: 0.5 });
+assert.deepEqual(eventSummary.totals.fillerEvents,
+  { matched: 2, missed: 1, extra: 1, ambiguousLocations: 0, precision: 2 / 3, recall: 2 / 3 });
+assert.deepEqual(eventSummary.totals.markerEvents,
+  { matched: 1, missed: 1, extra: 1, ambiguousLocations: 0, precision: 0.5, recall: 0.5 });
 assert.equal(eventSummary.speakers[0].markerEvents?.recall, null);
 assert.equal(eventSummary.speakers[1].fillerEvents?.precision, null);
 assert.equal(eventSummary.totals.coverage, null, 'basic feedback has no detailed coverage');
 assert.equal(eventSummary.totals.assessedOnly, null);
+
+// Strict location checks stay active even for adjacent identical phrases.
+for (const session of [7, 130]) {
+  const repeat = generateTake(speakers[1], 1864797693, session);
+  const reading = practice(repeat, scriptedSpeech(repeat));
+  const report = judge(repeat, reading.result, undefined, reading.base.insertions);
+  assert.deepEqual(report.issues, ['filler-events']);
+  assert.equal(report.events?.fillers.ambiguous.length, 1);
+  assert.equal(report.events?.fillers.missed.length, 1);
+  assert.equal(report.events?.fillers.extra.length, 1);
+  assert.equal(report.coach.fillerCount, report.expected.fillers);
+}
 
 // Replay a captured provider response through slicing, parsing, anchoring and coaching.
 const reference = 'the deep-sea northern';

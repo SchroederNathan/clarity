@@ -103,7 +103,10 @@ then replay the original batch and try a fresh seed.
   event errors even when the totals agree. In `fillerEvents` and
   `markerEvents`, precision divides matched events by all detections,
   and recall divides matched events by all injections. Each speaker and
-  the batch use pooled event counts.
+  the batch use pooled event counts. `ambiguousLocations` counts cases
+  where an unmatched event falls on the other side of an identical
+  reference phrase. For example, an extra “you know” can appear on
+  either side of “you know”. These still count as location errors.
 - **Pace** measures spoken reference positions per minute, including
   substitutions and excluding extra words. Audio expectations use the
   measured speech span. A difference over 8% is flagged.

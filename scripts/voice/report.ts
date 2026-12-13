@@ -128,6 +128,7 @@ function totals(rows: Finding[]) {
     const extra = sum(j => j.events![kind].extra.length);
     return {
       matched, missed, extra,
+      ambiguousLocations: sum(j => j.events![kind].ambiguous.length),
       precision: matched + extra ? matched / (matched + extra) : null,
       recall: matched + missed ? matched / (matched + missed) : null,
     };

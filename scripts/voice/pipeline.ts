@@ -144,7 +144,7 @@ function observedEvents(insertions: readonly CommittedInsertion[]) {
 
 // Both lists are in passage order. Consume the earliest compatible event
 // once so repeated hesitations cannot all claim a single detection.
-function matchEvents(labels: SpeechEvent[], observed: SpeechEvent[]) {
+function matchEvents(labels: SpeechEvent[], observed: SpeechEvent[], passage: string[]) {
   const matched: { expected: SpeechEvent; observed: SpeechEvent }[] = [];
   const missed: SpeechEvent[] = [];
   const extra = observed.slice();
@@ -155,7 +155,22 @@ function matchEvents(labels: SpeechEvent[], observed: SpeechEvent[]) {
     if (index < 0) missed.push(expected);
     else matched.push({ expected, observed: extra.splice(index, 1)[0] });
   }
-  return { matched, missed, extra };
+  // The same phrase can be inserted before or after an identical copy
+  // in the passage. Annotate those discrepancies without forgiving them
+  // in the location metric or letting one detection explain two misses.
+  const remaining = extra.slice();
+  const ambiguous = [];
+  for (const expected of missed) {
+    const form = eventForm(expected.text);
+    const index = remaining.findIndex(candidate => {
+      if (eventForm(candidate.text) !== form) return false;
+      const a = expected.afterMatchableIndex;
+      const b = candidate.afterMatchableIndex;
+      return passage.slice(Math.min(a, b) + 1, Math.max(a, b) + 1).join(' ') === form;
+    });
+    if (index >= 0) ambiguous.push({ expected, observed: remaining.splice(index, 1)[0] });
+  }
+  return { matched, missed, extra, ambiguous };
 }
 
 /** Compare to injected labels, never to what the recognizer decided was spoken. */
@@ -163,7 +178,7 @@ export function judge(
   take: Take | Recording, result: SessionResult, audio?: AudioMeasures,
   insertions?: readonly CommittedInsertion[],
 ) {
-  const { words, matchableIndices } = tokenizePassage(take.reference);
+  const { words, matchableIndices, norms } = tokenizePassage(take.reference);
   const reference = result.words.filter(w => w.status !== 'inserted');
   if (reference.length !== words.length || reference.some((w, i) => w.word !== words[i])) {
     throw new Error('Result lost or reordered reference words');
@@ -177,9 +192,10 @@ export function judge(
     return { text: t.text, afterMatchableIndex: position - 1 };
   });
   const observed = insertions && observedEvents(insertions);
+  const passage = matchableIndices.map(i => norms[i]);
   const events = observed ? {
-    fillers: matchEvents(labels('filler'), observed.fillers),
-    markers: matchEvents(labels('marker'), observed.markers),
+    fillers: matchEvents(labels('filler'), observed.fillers, passage),
+    markers: matchEvents(labels('marker'), observed.markers, passage),
   } : null;
   const substitutions = tokens.filter(t => t.kind === 'substitution').map(t => t.index);
   const clean = matchableIndices.filter(i => !take.omitted.includes(i) && !substitutions.includes(i));
