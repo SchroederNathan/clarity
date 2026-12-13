@@ -5,7 +5,7 @@ import { router } from 'expo-router';
 import { Alert, StyleSheet, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
-import { AnalyticsUpIcon } from '@hugeicons-pro/core-stroke-rounded';
+import AnalyticsUpIcon from '@hugeicons-pro/core-stroke-rounded/AnalyticsUpIcon';
 import { useMemo, useState } from 'react';
 
 import { DailyGoalCard } from '@/components/daily-goal-card';

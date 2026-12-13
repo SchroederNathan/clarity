@@ -1,4 +1,6 @@
-import { Crown02Icon, FireIcon, Settings01Icon } from '@hugeicons-pro/core-solid-rounded';
+import Crown02Icon from '@hugeicons-pro/core-solid-rounded/Crown02Icon';
+import FireIcon from '@hugeicons-pro/core-solid-rounded/FireIcon';
+import Settings01Icon from '@hugeicons-pro/core-solid-rounded/Settings01Icon';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import { GlassContainer, GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import * as Haptics from 'expo-haptics';

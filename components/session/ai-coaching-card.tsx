@@ -1,4 +1,4 @@
-import { Refresh01Icon } from '@hugeicons-pro/core-stroke-rounded';
+import Refresh01Icon from '@hugeicons-pro/core-stroke-rounded/Refresh01Icon';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { useEffect, useState } from 'react';

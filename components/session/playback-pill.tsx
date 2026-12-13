@@ -1,4 +1,5 @@
-import { PauseIcon, PlayIcon } from '@hugeicons-pro/core-solid-rounded';
+import PauseIcon from '@hugeicons-pro/core-solid-rounded/PauseIcon';
+import PlayIcon from '@hugeicons-pro/core-solid-rounded/PlayIcon';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import * as Haptics from 'expo-haptics';

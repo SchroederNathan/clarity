@@ -12,13 +12,11 @@
  */
 
 import type { IconSvgElement } from '@hugeicons/react-native';
-import {
-  AudioWave01Icon,
-  Chatting01Icon,
-  DashboardSpeed01Icon,
-  MaskTheater01Icon,
-  Target01Icon,
-} from '@hugeicons-pro/core-stroke-rounded';
+import AudioWave01Icon from '@hugeicons-pro/core-stroke-rounded/AudioWave01Icon';
+import Chatting01Icon from '@hugeicons-pro/core-stroke-rounded/Chatting01Icon';
+import DashboardSpeed01Icon from '@hugeicons-pro/core-stroke-rounded/DashboardSpeed01Icon';
+import MaskTheater01Icon from '@hugeicons-pro/core-stroke-rounded/MaskTheater01Icon';
+import Target01Icon from '@hugeicons-pro/core-stroke-rounded/Target01Icon';
 
 import type { SkillKey } from '@/types/history';
 

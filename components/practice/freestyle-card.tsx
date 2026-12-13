@@ -1,5 +1,5 @@
-import { Mic02Icon } from '@hugeicons-pro/core-solid-rounded';
-import { ShuffleIcon } from '@hugeicons-pro/core-stroke-rounded';
+import Mic02Icon from '@hugeicons-pro/core-solid-rounded/Mic02Icon';
+import ShuffleIcon from '@hugeicons-pro/core-stroke-rounded/ShuffleIcon';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import * as Haptics from 'expo-haptics';
