@@ -364,6 +364,38 @@ function percentWidth(symbol: string, words: string[], at: number) {
   return 0;
 }
 
+// A recognizer can return "0351" for four separately read digits. Only
+// use plain digit runs, preserving leading zeros. Short cardinals, prices,
+// decimals and percentages must keep their usual interpretation.
+function digitCode(raw: string): string {
+  return /^(\d{3,12})[.!?,:;]?$/.exec(raw)?.[1] ?? '';
+}
+
+function matchesDigit(raw: string, digit: string, last: boolean): boolean {
+  const word = last ? raw.replace(/[.!?,:;]$/, '') : raw;
+  return word === digit || word.toLowerCase() === SMALL[Number(digit)];
+}
+
+function spokenDigits(tokens: Token[], at: number, code: string): boolean {
+  if (at + code.length > tokens.length) return false;
+  for (let k = 0; k < code.length; k++) {
+    const { raw, startMs } = tokens[at + k];
+    const prior = tokens[at + k - 1]?.endMs;
+    if (k && startMs != null && prior != null && startMs - prior >= PAUSE_MIN_MS) return false;
+    if (!matchesDigit(raw, code[k], k === code.length - 1)) return false;
+  }
+  return true;
+}
+
+function writtenDigits(passage: TokenizedPassage, at: number, code: string): boolean {
+  const start = passage.matchableIndices[at];
+  if (passage.matchableIndices[at + code.length - 1] !== start + code.length - 1) return false;
+  for (let k = 0; k < code.length; k++) {
+    if (!matchesDigit(passage.words[start + k], code[k], k === code.length - 1)) return false;
+  }
+  return true;
+}
+
 // Either the passage or the recognizer can expand a contraction. Compare
 // whole forms only. A bare verb is never evidence of the missing auxiliary.
 function contractedForm(first: string, next: string): string | null {
@@ -560,6 +592,7 @@ export class PassageAligner {
   private readonly refForms: string[];
   private readonly refDisplay: number[];
   private readonly compact: string[];
+  private readonly digitCodes: string[];
   private readonly spelled: ReturnType<typeof writtenInitials>[];
   private readonly displayWordCount: number;
 
@@ -593,6 +626,7 @@ export class PassageAligner {
     this.refForms = tokenized.matchableIndices.map((d) => spokenForm(tokenized.words[d], tokenized.norms[d]));
     this.refDisplay = tokenized.matchableIndices.slice();
     this.compact = this.refDisplay.map(d => compactInitials(tokenized.words[d]));
+    this.digitCodes = this.refDisplay.map(d => digitCode(tokenized.words[d]));
     this.spelled = this.refDisplay.map(d => tokenized.norms[d].length === 1 ? writtenInitials(tokenized.words, d) : null);
     this.displayWordCount = tokenized.words.length;
     this.committed = new Array(this.refNorms.length).fill('unspoken');
@@ -732,6 +766,7 @@ export class PassageAligner {
       const contraction = adjacent && !/[.!?,;:]$/.test(first.raw) ? contractedForm(first.norm, next.norm) : null;
       const joined = adjacent ? spoken[i] + spoken[i + 1] : null;
       const acronym = first ? compactInitials(first.raw) : '';
+      const digits = first ? digitCode(first.raw) : '';
       const letters = first?.norm.length === 1 ? spokenInitials(pendingTokens, i) : '';
       const credit = recoveryCredit(i);
       for (let j = 0; j < columns; j++) {
@@ -748,6 +783,16 @@ export class PassageAligner {
           update(i, j + 1, cell.cost + DELETION_COST, i, j, { kind: 'delete' });
         }
         if (i < pendingTokens.length && j < references.length) {
+          if (digits && j + digits.length <= written.length &&
+              writtenDigits(this.tokenized, this.anchorRef + j, digits)) {
+            update(i + 1, j + digits.length, cell.cost - credit, i, j,
+              { kind: 'match', matchKind: 'exact', pair: 'written', width: digits.length });
+          }
+          const code = this.digitCodes[this.anchorRef + j];
+          if (code && spokenDigits(pendingTokens, i, code)) {
+            update(i + code.length, j + 1, cell.cost - credit, i, j,
+              { kind: 'match', matchKind: 'exact', pair: 'spoken', width: code.length });
+          }
           if (spoken[i][0] === '%') {
             const width = percentWidth(spoken[i], written, j);
             const display = this.refDisplay[this.anchorRef + j];

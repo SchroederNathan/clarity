@@ -649,6 +649,50 @@ section('joined and separated initials');
   assertEq(paused.refWordStatuses()[1], 'skipped', 'a long pause breaks the spelling');
 }
 
+section('digit sequences in a single recognizer token');
+{
+  const read = (reference: string, transcript: string, segments?: AlignerEvent['segments']) => {
+    const a = new PassageAligner(tokenizePassage(reference));
+    a.handleEvent(ev(transcript, true, 3000, segments));
+    return a;
+  };
+  for (const [words, compact] of [
+    ['zero three five one', '0351'], ['two two eight seven', '2287'],
+    ['eight zero zero', '800'], ['1 2 0 6', '1206'], ['one zero two three four five six seven eight nine', '1023456789'],
+  ]) {
+    for (const [written, spoken] of [[words, compact], [compact, words]]) {
+      const a = read('Code ' + written + '.', 'code ' + spoken + '.');
+      assertEq(a.matchedCount, a.totalMatchable, written + ' matches ' + spoken);
+      assertEq(a.committedInsertions.length, 0, 'a formatted number adds no extra speech');
+    }
+  }
+  const digits = read('Zero three five one.', '0351.', [
+    { segment: '0351.', startTimeMillis: 50, endTimeMillis: 1250, confidence: 0.99 },
+  ]);
+  assertEq(digits.timeline.map(w => w?.endMsInSegment), [350, 650, 950, 1250], 'split the original span in order');
+  assert(digits.timeline.every(w => w?.confidence == null), 'no per-digit confidence from the whole sequence');
+  const code = read('0351', 'zero three five one', [
+    { segment: 'zero three', startTimeMillis: 200, endTimeMillis: 700 },
+    { segment: 'five one', startTimeMillis: 800, endTimeMillis: 1500 },
+  ]);
+  assertEq([code.timeline[0]?.startMsInSegment, code.timeline[0]?.endMsInSegment], [200, 1500], 'one complete span');
+  for (const [written, spoken] of [
+    ['0351', 'three five one'], ['zero three five one', '0352'], ['one two three', '132'],
+    ['one two three', '1.23'], ['one two three', '$123'], ['123%', 'one two three'],
+    ['one two three', '-123'], ['one two three', '123rd'], ['1,234', 'one two three four'],
+    ['one two. Three', '123'], ['one — two three', '123'], ['123', 'one two. Three'],
+    ['one two three', '12.3%'], ['one two three', '12 30'], ['123', 'one $2 three'],
+  ]) {
+    const a = read('Code ' + written + ' ends.', 'code ' + spoken + ' ends');
+    assert(a.matchedCount < a.totalMatchable, spoken + ' must not satisfy ' + written);
+  }
+  const pause = read('123', 'one two three', [
+    { segment: 'one', startTimeMillis: 0, endTimeMillis: 500 },
+    { segment: 'two three', startTimeMillis: 2100, endTimeMillis: 3000 },
+  ]);
+  assertEq(pause.matchedCount, 0, 'do not join separate attempts across a long pause');
+}
+
 section('spoken percentages keep both the value and the unit');
 {
   const read = (reference: string, transcript: string, segments?: AlignerEvent['segments']) => {
