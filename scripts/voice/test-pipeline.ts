@@ -318,6 +318,17 @@ assert.deepEqual(wordChanges(before, after, pairs[1].judgment).map(c => [c.index
 ]);
 assert.equal(wordChanges(before, after, skips[1].judgment)[1].outcome, 'regressed');
 assert.equal(wordChanges(after, before, skips[1].judgment)[1].outcome, 'fixed');
+// A standalone dash inherits a display status. It is not a spoken word,
+// but the answer key still uses the display index of the following word.
+const punctuated = { ...before, words: before.words.map(w =>
+  w.word === 'thin' ? { ...w, word: '—' } : w) };
+const revised = { ...after, words: after.words.map(w =>
+  w.word === 'thin' ? { ...w, word: '—' } : w) };
+const labels = { ...pairs[1].judgment,
+  alternateVerdicts: pairs[1].judgment.alternateVerdicts.map(w => ({ ...w, index: 2 })) };
+assert.deepEqual(wordChanges(punctuated, revised, labels).map(c => [c.index, c.label, c.outcome]), [
+  [0, 'clean', 'regressed'], [2, 'alternate', 'regressed'],
+]);
 assert.throws(() => wordChanges(before, { ...after, words: after.words.slice(1) }, skips[1].judgment),
   /different reference/);
 console.log('Voice regression, recognition errors and detailed feedback replay passed.');

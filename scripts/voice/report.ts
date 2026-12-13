@@ -1,3 +1,4 @@
+import { normalizeToken } from '@/lib/passage-text';
 import { recommend } from '@/lib/recommendations';
 import { skillProfile } from '@/lib/stats';
 import { RECORD_SCHEMA_VERSION, type SessionRecord } from '@/types/history';
@@ -47,7 +48,8 @@ export function wordChanges(before: SessionResult, after: SessionResult, { omiss
   const swaps = new Set(alternateVerdicts.map(w => w.index));
   return current.flatMap(({ word, status }, index) => {
     const prior = old[index].status;
-    if (prior === status) return [];
+    // Keep display indices for the answer key, but judge only spoken tokens.
+    if (prior === status || !normalizeToken(word)) return [];
     const label = skips.has(index) ? 'omission' : swaps.has(index) ? 'alternate' : 'clean';
     const correct = (s: typeof status) =>
       label === 'clean' ? s === 'good' : label === 'omission' ? s === 'omitted' : s !== 'good';
