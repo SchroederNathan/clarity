@@ -172,6 +172,21 @@ function eventForms(rows: Finding[], kind: 'fillers' | 'markers') {
   return Object.fromEntries([...forms].sort(([a], [b]) => a.localeCompare(b)));
 }
 
+// A small per-word error rate can still interrupt many readers. Give
+// each reading equal weight, even if several words in it were flagged.
+function unchangedReadings(rows: Finding[]) {
+  let sessions = 0, withFalseFlags = 0, words = 0, falseFlags = 0;
+  for (const { judgment } of rows) {
+    const { clean, omitted, alternates } = judgment.expected;
+    if (!clean || omitted || alternates) continue;
+    sessions++;
+    words += clean;
+    falseFlags += judgment.falseFlags.length;
+    if (judgment.falseFlags.length) withFalseFlags++;
+  }
+  return { sessions, withFalseFlags, affectedRate: sessions ? withFalseFlags / sessions : null, words, falseFlags };
+}
+
 function totals(rows: Finding[]) {
   const sum = (get: (j: Judgment) => number) => rows.reduce((n, row) => n + get(row.judgment), 0);
   const clean = sum(j => j.expected.clean);
@@ -210,6 +225,7 @@ function totals(rows: Finding[]) {
     sessions: rows.length, flagged: rows.filter(row => row.judgment.issues.length).length, issues,
     recognition: words ? { words, edits, wordErrorRate: edits / words } : null,
     clean, falseFlags, falseOmissions, falseMispronunciations, falseFlagRate: clean ? falseFlags / clean : null,
+    unchangedReadings: unchangedReadings(rows),
     coverage: assessments.length ? {
       sessions: assessments.length, assessed, missing, unanchored, reference: assessed + missing,
       rate: assessed + missing ? assessed / (assessed + missing) : null,

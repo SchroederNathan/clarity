@@ -473,6 +473,27 @@ const skips = (await Promise.all([
 ])).map(row => ({ ...row, contrastPair: undefined, omissionPair: String(Math.ceil(row.session / 2)) }));
 const skipMetrics = summarize(skips).totals;
 assert.equal(skipMetrics.pairedTargets, null);
+assert.deepEqual(skipMetrics.unchangedReadings, {
+  sessions: 7, withFalseFlags: 2, affectedRate: 2 / 7, words: 21, falseFlags: 2,
+});
+// Two word warnings on the same control affect one reading. An unrelated
+// timing issue on a different control should not raise the warning rate.
+const cleanTake = skips[0];
+const flaggedTake = skips[4];
+const warnings = summarize([
+  { ...cleanTake, judgment: { ...cleanTake.judgment, issues: ['pace'] } },
+  { ...flaggedTake, judgment: { ...flaggedTake.judgment, falseFlags: [
+    ...flaggedTake.judgment.falseFlags, { index: 2, word: 'again', verdict: 'omitted' },
+  ] } },
+  skips[1], pairs[1],
+]);
+assert.deepEqual(warnings.totals.unchangedReadings, {
+  sessions: 2, withFalseFlags: 1, affectedRate: 0.5, words: 6, falseFlags: 2,
+});
+assert.deepEqual(warnings.speakers[0].unchangedReadings, warnings.totals.unchangedReadings);
+assert.deepEqual(summarize([pairs[1], skips[1]]).totals.unchangedReadings, {
+  sessions: 0, withFalseFlags: 0, affectedRate: null, words: 0, falseFlags: 0,
+});
 assert.deepEqual(skipMetrics.pairedOmissions, {
   targets: 7, alteredOnly: 4, cleanOnly: 1, both: 1, neither: 1,
 }, 'flagging a skipped word as mispronounced does not identify the omission');

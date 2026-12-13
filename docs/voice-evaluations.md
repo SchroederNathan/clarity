@@ -430,6 +430,14 @@ consonant and keeps the provider's word score.
   omitted or mispronounced. The summary separates `falseOmissions` and
   `falseMispronunciations`. Omission precision, recall and F1 exclude
   controlled substitutions. Undefined rates are reported as null.
+- **Readings with a false flag** show how often a reader would see at
+  least one unwarranted word warning. `unchangedReadings` includes takes
+  with at least one reference word and no scripted skip or substitution.
+  A pause, filler or repetition can still occur. `withFalseFlags` counts
+  affected readings once each. `affectedRate` divides that count by
+  `sessions` and is null without eligible readings. `words` and
+  `falseFlags` give the word totals for that same subset. In human
+  recordings, the reference may itself differ from what was spoken.
 - **Fillers and discourse markers** have separate counts and event metrics.
   Both assessment modes use the live aligner's insertion evidence. Within
   each take, a detection can match one injection of the same form within

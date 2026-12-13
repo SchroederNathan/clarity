@@ -118,6 +118,8 @@ try {
   assert.equal(paired.status, 0, paired.stderr);
   const pairedFolder = paired.stdout.match(/output\/voice-eval\/scripted-contrasts-42-\w+/)![0];
   const metrics = JSON.parse(readFileSync(join(dir, pairedFolder, 'summary.json'), 'utf8')).totals;
+  assert.equal(metrics.unchangedReadings.sessions, 10);
+  assert.equal(metrics.unchangedReadings.affectedRate, 0);
   assert.deepEqual(metrics.pairedTargets, {
     targets: 50, alteredOnly: metrics.flaggedAlternates, cleanOnly: 0, both: 0, neither: 50 - metrics.flaggedAlternates,
   });
@@ -134,12 +136,14 @@ try {
   const mixedFolder = mixedReadings.stdout.match(/output\/voice-eval\/scripted-mixed-42-\w+/)![0];
   const mixedMetrics = JSON.parse(readFileSync(join(dir, mixedFolder, 'summary.json'), 'utf8')).totals;
   assert.equal(mixedMetrics.sessions, 4);
+  assert.equal(mixedMetrics.unchangedReadings.sessions, 1);
   const oneChange = { targets: 1, alteredOnly: 1, both: 0, cleanOnly: 0, neither: 0 };
   assert.deepEqual(mixedMetrics.mixedTargets, { withoutGap: oneChange, withGap: oneChange });
   assert.equal(mixedMetrics.pairedTargets.targets, 2);
   assert.deepEqual(mixedMetrics.pairedOmissions, { ...oneChange, targets: 12, alteredOnly: 12 });
   assert.deepEqual(JSON.parse(cli('--replay', mixedFolder).stdout), mixedMetrics);
   const alone = JSON.parse(cli('--replay', join(mixedFolder, 'alex-00004')).stdout);
+  assert.equal(alone.unchangedReadings.affectedRate, null);
   assert.deepEqual(alone.mixedTargets, { withoutGap: null, withGap: null });
   assert.equal(alone.pairedOmissions, null);
   assert.match(cli('--paired-mixed', '--contrasts').stderr, /cannot be combined/);
