@@ -49,7 +49,7 @@ export function OnboardingScreen({
   const { scheme } = useTheme();
   const headerHeight = use(OnboardingHeaderHeightContext);
   const insets = useScreenInsets();
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, fontScale } = useWindowDimensions();
   const sideSlack = Math.max(0, (windowWidth - onboarding.contentWidth) / 2);
   const safeLeft = Math.max(0, insets.left - sideSlack);
   const safeRight = Math.max(0, insets.right - sideSlack);
@@ -78,8 +78,10 @@ export function OnboardingScreen({
       ? -Math.min(0, height.value + interpolate(progress.value, [0, 1], [0, bottomPad - spacing.xxl]))
       : 0,
   }));
+  // Fabric can reuse pre-resize text bounds on the next scroll. Recreate the
+  // native layout here, below the step that owns the user's draft and choices.
   return (
-    <View style={styles.screen}>
+    <View key={fontScale} style={styles.screen}>
       <Animated.View style={[styles.screen, centeredViewportStyle]}>
         <KeyboardAwareScrollView
           enabled={!centered}
