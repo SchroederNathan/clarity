@@ -1444,6 +1444,68 @@ section('a hesitation alternative that needs the next final word');
   assertEq(reset.forScoring().fillerCount, 0, 'no alternatives from an earlier reading');
 }
 
+section('local hesitation evidence across finals after an unrelated reranking');
+{
+  const segment = (segment: string, startTimeMillis: number, endTimeMillis: number, confidence = 0.95) =>
+    ({ segment, startTimeMillis, endTimeMillis, confidence });
+  const point = (word: string, start: number, end: number) =>
+    ev(word, true, end, [segment(word, start, end)]);
+  const option = (sound = 'um', confidence = 0.3, start = 2010, cut = 2250, end = 2550) => ({
+    transcript: sound + ' agree', confidence: 0.3,
+    segments: [segment(sound, start, cut, confidence), segment('agree', cut, end)],
+  });
+  function read(choices: LiveRecognitionHypothesis[], options: {
+    before?: boolean; after?: boolean; gap?: boolean; pause?: boolean; resume?: boolean; already?: boolean;
+    suffix?: boolean;
+  } = {}) {
+    const ref = options.gap ? 'Here we both agree now' : 'Here we agree now';
+    const a = new PassageAligner(tokenizePassage(ref));
+    // The passage helped choose an earlier phrase, so a global replay
+    // cannot independently confirm the whole transcript.
+    a.handleEvent({ ...point('here', 1200, 1450), nativeTop: point('hear', 1200, 1450) });
+    if (options.already) a.handleEvent(point('um', 1450, 1660));
+    const left = point('we', 1710, 2010);
+    if (options.before) left.nativeTop = point('wee', 1710, 2010);
+    if (options.suffix) {
+      applyRecognition(a, [{ ...left, confidence: 0.98 }, {
+        transcript: 'we uh', confidence: 0.3, segments: [
+          segment('we', 1710, 1870), segment('uh', 1870, 2010, 0.3),
+        ],
+      }], true, 2010);
+    } else {
+      a.handleEvent(left);
+    }
+    if (options.resume) a.beginSegment(1);
+    const start = options.pause ? 3510 : 2.01 * 1000;
+    const right = { ...point('agree', start, start + 540), confidence: 0.98,
+      ...(options.after ? { nativeTop: point('agreed', start, start + 540) } : {}) };
+    applyRecognition(a, [right, ...choices], true, start + 540);
+    return a;
+  }
+  const a = read([option('uhm', 0.15), option('umm')]);
+  const scored = a.forScoring();
+  assertEq(scored.committedInsertions.map(i => [i.norm, i.afterMatchableIndex, i.alternativeOnly, i.endMsInSegment]),
+    [['um', 1, true, null]], 'count the supported hesitation once without borrowing an alternative timestamp');
+  assertEq(scored.timeline, a.timeline, 'preserve all selected words and timings');
+  assertEq(a.forScoring().fillerCount, 1, 'repeated Stop does not accumulate events');
+  assertEq(a.fillerCount, 0, 'the live counter stays independent');
+  assertEq(read([], { suffix: true }).forScoring().fillerCount, 1, 'also check a split on the earlier phrase');
+  assertEq(read([option('uhh')]).forScoring().committedInsertions[0]?.norm, 'uh', 'normalize a vowel hesitation');
+  assertEq(read([option()], { already: true }).forScoring().fillerCount, 1, 'keep a nearby real filler only');
+  const overlap = option();
+  overlap.segments[1].startTimeMillis--;
+  for (const live of [
+    read([option()], { suffix: true }), read([option('uh'), option('um')]),
+    read([option('um', 0.149)]), read([option('um', 2)]),
+    read([option('um', 0.3, 2010, 2129)]), read([option('um', 0.3, 2011)]), read([overlap]),
+    read([{ ...option(), segments: [segment('um agree', 2010, 2550)] }]),
+    read([{ ...option(), segments: [] }]), read([{ ...option(), transcript: 'uh agree' }]),
+    read([option()], { before: true }), read([option()], { after: true }),
+    read([option()], { gap: true }), read([option()], { resume: true }),
+    read([option('um', 0.3, 3510, 3750, 4050)], { pause: true }),
+  ]) assert(live.forScoring() === live, 'decline a weak, misplaced, conflicting or interrupted split');
+}
+
 section('single-word alternatives stay anchored to the selected transcript');
 {
   const transcript = 'Say best again';

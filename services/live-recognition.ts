@@ -98,9 +98,9 @@ export function buildContextualStrings(
  * timestamps; without them the engine falls back to recognition-event arrival
  * times, which lag the audio and can hand Azure the wrong seconds entirely.
  *
- * On both platforms the recognizer attaches segments only to the FIRST
- * alternative, so preferring a rescored alternative silently threw the timings
- * away. This bonus is small enough that a clearly better transcript still wins,
+ * A recognizer may time only the first alternative, so preferring a
+ * rescored alternative can silently discard those timings. This bonus
+ * is small enough that a clearly better transcript still wins,
  * and large enough that a near-tie keeps the timings.
  */
 const TIMED_HYPOTHESIS_BONUS = 3.5;
@@ -170,6 +170,26 @@ export function withBorrowedTimings(
   return chosen;
 }
 
+// A second reading can split the first or last word into a hesitation
+// and that same word. Require two independently timed parts covering
+// exactly the selected word. A phrase average cannot establish a split.
+function timedHesitation(
+  chosen: LiveRecognitionHypothesis, alternative: LiveRecognitionHypothesis, other: string[], at: number,
+) {
+  if (other.length < 2 || (at !== 0 && at !== other.length - 1) ||
+      alternative.segments?.length !== other.length || chosen.segments?.length !== other.length - 1) return false;
+  const parts = tokenizeTranscript(alternative.transcript, alternative.segments);
+  const original = tokenizeTranscript(chosen.transcript, chosen.segments);
+  if (parts.length !== other.length || original.length !== other.length - 1 ||
+      parts.some((t, i) => t.norm !== other[i] || t.startMs == null || t.endMs == null ||
+        !Number.isFinite(t.endMs) || !(t.endMs > t.startMs) || t.startMs < (parts[i - 1]?.endMs ?? 0))) return false;
+  const extra = parts[at];
+  const i = at === 0 ? 0 : at - 1;
+  return extra.confidence != null && extra.confidence >= 0.15 && extra.confidence <= 1 &&
+    extra.endMs! - extra.startMs! >= 120 && parts[i].startMs === original[i].startMs &&
+    parts[i].endMs === parts[i + 1].startMs && parts[i + 1].endMs === original[i].endMs;
+}
+
 /**
  * Keep only a single insertion or replacement that leaves the rest of
  * the selected phrase unchanged. Never transfer timings between readings.
@@ -181,6 +201,7 @@ export function alternativeEvidence(
 ): Pick<AlignerEvent, 'hesitations' | 'wordAlternatives'> {
   const words = (text: string) => text.split(/\s+/).map(normalizeToken).filter(Boolean);
   const candidates = new Map<number, AlternativeHesitation['form'] | null>();
+  const splits = new Set<number>();
   const wordAlternatives = new Map<number, string[]>();
   let offset = 0;
   for (const [n, chosen] of choices.entries()) {
@@ -202,6 +223,7 @@ export function alternativeEvidence(
       if (!form || plain.some((word, i) => word !== other[i < at ? i : i + 1])) continue;
       const index = offset + at;
       positions.add(index);
+      if (chosen === phrases[n][0] && timedHesitation(chosen, alternative, other, at)) splits.add(index);
       candidates.set(index, candidates.has(index) && candidates.get(index) !== form ? null : form);
     }
     // Two incompatible readings of one phrase do not prove two sounds.
@@ -216,7 +238,9 @@ export function alternativeEvidence(
   if (tokens.length !== norms.length || tokens.some((t, i) => t.norm !== norms[i])) return {};
   const result: AlternativeHesitation[] = [];
   for (const [index, form] of candidates) {
-    if (form && !candidates.has(index - 1) && !candidates.has(index + 1)) result.push({ index, form });
+    if (form && !candidates.has(index - 1) && !candidates.has(index + 1)) {
+      result.push(splits.has(index) ? { index, form, timedSplit: true } : { index, form });
+    }
   }
   return {
     ...(result.length ? { hesitations: result } : {}),

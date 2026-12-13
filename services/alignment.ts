@@ -59,6 +59,8 @@ export type AlternativeHesitation = {
   /** Boundary in the selected, normalized transcript, before token at this index. */
   index: number;
   form: 'uh' | 'um';
+  /** A timed alternative divides a first-choice word at a phrase edge. */
+  timedSplit?: true;
 };
 
 export type AlignerEvent = {
@@ -707,7 +709,7 @@ export class PassageAligner {
   // wins. Null means the original timings could not be verified.
   private finalNative?: TimedToken[] | null;
   private finalBoundaries: number[] = [];
-  private readonly finalHesitations = new Map<number, AlternativeHesitation['form']>();
+  private readonly finalHesitations = new Map<number, AlternativeHesitation>();
   private readonly finalAlternatives = new Map<number, string[]>();
   private cumulativeFinal = false;
 
@@ -1185,7 +1187,7 @@ export class PassageAligner {
    * transcript. Require the two actual tokens to anchor one unique boundary
    * in this final result. A cumulative callback cannot revisit old matches. */
   private commitHesitations(
-    event: AlignerEvent, tokens: Token[], matches: AlignmentMatch[],
+    event: Pick<AlignerEvent, 'hesitations' | 'atActiveMs'>, tokens: Token[], matches: AlignmentMatch[],
   ) {
     for (const { index, form } of event.hesitations ?? []) {
       const left = tokens[index - 1];
@@ -1379,14 +1381,14 @@ export class PassageAligner {
     // Alternative offsets refer to normalized tokens in this phrase, even
     // when one of the anchors is in the previous or next callback.
     for (const [i, readings] of event.wordAlternatives ?? []) this.finalAlternatives.set(boundary + i, readings);
-    for (const { index, form } of event.hesitations ?? []) {
+    for (const { index, form, timedSplit } of event.hesitations ?? []) {
       const slot = boundary + index;
       const old = this.finalHesitations.get(slot);
-      if ((old && old !== form) || this.finalHesitations.has(slot - 1) || this.finalHesitations.has(slot + 1)) {
+      if ((old && old.form !== form) || this.finalHesitations.has(slot - 1) || this.finalHesitations.has(slot + 1)) {
         this.finalTokens = null;
         return;
       }
-      this.finalHesitations.set(slot, form);
+      this.finalHesitations.set(slot, { index: slot, form, timedSplit: old?.timedSplit ?? timedSplit });
     }
   }
 
@@ -1626,7 +1628,34 @@ export class PassageAligner {
   forScoring(): PassageAligner {
     const tokens = this.finalTokens;
     if (!tokens || this.interim || !this.finalBoundaries.length) return this;
-    const scored = this.alignFinal(tokens);
+    const scored = this.joinSplitFillers(this.alignFinal(tokens), tokens);
+    if (!this.finalHesitations.size) return scored;
+
+    // An unrelated reranking can rule out a global replay. A timed
+    // split still has two independent first choices at this boundary.
+    const hesitations = [...this.finalHesitations.values()].filter(({ index, timedSplit }) =>
+      timedSplit && this.finalBoundaries.includes(index) && tokens[index].startMs - tokens[index - 1].endMs < PAUSE_MIN_MS);
+    if (!hesitations.length) return scored;
+    const exact = new Map<number, WordCommit>();
+    for (const word of scored.timeline) {
+      if (word?.matchKind === 'exact' && !word.alternativeOnly && word.startMsInSegment != null) {
+        exact.set(word.startMsInSegment, word);
+      }
+    }
+    const matches: AlignmentMatch[] = [];
+    for (const token of tokens) {
+      const word = exact.get(token.startMs);
+      if (word && !token.reranked && word.heardNorm === token.norm && word.endMsInSegment === token.endMs) {
+        matches.push({ token, refIdx: word.matchableIndex, kind: 'exact' });
+      }
+    }
+    const copy = scored.copyForScoring();
+    copy.committedInsertions.push(...scored.committedInsertions);
+    copy.commitHesitations({ atActiveMs: tokens.at(-1)!.endMs, hesitations }, tokens, matches);
+    return copy.fillerCount > scored.fillerCount ? copy : scored;
+  }
+
+  private joinSplitFillers(scored: PassageAligner, tokens: TimedToken[]): PassageAligner {
     const extras = scored.committedInsertions;
     if (extras.length < 2) return scored;
 
@@ -1667,7 +1696,7 @@ export class PassageAligner {
     const gapStart = this.singleGapStart(tokens);
     const contrasts = tokens.length === this.totalMatchable ? this.splitContrasts(tokens) : null;
     const extra = tokens.length > this.totalMatchable && this.hasSplitExtra(tokens);
-    const hesitations = Array.from(this.finalHesitations, ([index, form]) => ({ index, form }))
+    const hesitations = Array.from(this.finalHesitations.values())
       .filter(({ index }) => !this.finalBoundaries.includes(index) ||
         tokens[index].startMs - tokens[index - 1].endMs < PAUSE_MIN_MS);
     const boundaryHesitation = hesitations.some(h => this.finalBoundaries.includes(h.index));

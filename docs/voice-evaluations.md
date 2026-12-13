@@ -266,6 +266,12 @@ or out-of-order winners provide no reliable sound name.
   all its other words match the selected phrase. Both surrounding words
   must align exactly at a unique boundary. For two copies of the same
   word, the words just outside the pair must also align exactly.
+  When a different phrase was reranked, Stop can still check a
+  hesitation between two final callbacks. The first choices on both
+  sides must be exact. An alternative must split one of those words
+  into the same word and a hesitation, with separate, adjacent times
+  covering exactly the original span. This extra check requires a
+  hesitation lasting at least 120 ms with word confidence at least 0.15.
   Conflicting alternatives or a nearby counted filler prevent the
   addition. Such insertions carry
   `alternativeOnly: true`. They have no timestamps and do not move the
