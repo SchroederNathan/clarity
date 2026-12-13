@@ -1050,7 +1050,16 @@ export class PassageAligner {
       // the same spoken forms that established the two exact matches.
       const before = this.refForms[j];
       const after = this.refForms[j + 1];
-      if (next.refIdx !== j + 1 || before === after) continue;
+      if (next.refIdx !== j + 1) continue;
+      if (before === after) {
+        // An immediate repetition can surround a genuine hesitation.
+        // Locate both copies between two other independently matched words.
+        const prior = matches[at - 1];
+        const following = matches[at + 2];
+        if (prior?.token !== tokens[index - 2] || prior?.kind !== 'exact' || prior.refIdx !== j - 1 ||
+            following?.token !== tokens[index + 1] || following?.kind !== 'exact' || following.refIdx !== j + 2 ||
+            this.refForms[j - 1] === before || this.refForms[j + 2] === after) continue;
+      }
       if (this.refForms.some((word, i) => i !== j && word === before && this.refForms[i + 1] === after)) continue;
       if (this.committedInsertions.some(i => i.afterMatchableIndex === j ||
           (i.filler && Math.abs(i.afterMatchableIndex - j) <= 1))) continue;

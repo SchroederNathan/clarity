@@ -147,6 +147,13 @@ pronunciation flag. A low sound score without a phoneme name cannot
 establish which sound the speaker made. Actual word swaps can still get
 full marks from the reference-guided recognizer.
 
+An uncertain word between two independently recognized words can also
+have a one-word alternative. Clarity checks for a matching sound change
+before flagging the attempt. This leaves the transcript, timings and
+basic alignment intact. For a specific sound correction, the first
+phoneme candidate must score higher than every other candidate. Tied
+or out-of-order winners provide no reliable sound name.
+
 ## Read the metrics
 
 - **Word error rate** divides transcript edits by the number of intended
@@ -168,8 +175,10 @@ full marks from the reference-guided recognizer.
   as “uhh” match “uh”. “Um” and “uh” remain distinct.
   A final alternative can also supply a single extra “uh” or “um” when
   all its other words match the selected phrase. Both surrounding words
-  must align exactly at a unique boundary. Conflicting alternatives or a
-  nearby counted filler prevent the addition. Such insertions carry
+  must align exactly at a unique boundary. For two copies of the same
+  word, the words just outside the pair must also align exactly.
+  Conflicting alternatives or a nearby counted filler prevent the
+  addition. Such insertions carry
   `alternativeOnly: true`. They have no timestamps and do not move the
   selected words, audio clips, pace or pause measurements.
   `judgment.events` lists the pairs, misses and extras. Strict runs flag

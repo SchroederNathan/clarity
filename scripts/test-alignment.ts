@@ -898,6 +898,20 @@ section('an otherwise identical alternative can locate one extra hesitation');
     assertEq(read('we agree', 'we agree', ...variants).fillerCount, 0, 'ambiguous or unsupported evidence');
   }
   assertEq(read('we agree we agree', 'we agree', 'we um agree').fillerCount, 0, 'repeated reference pair');
+  const repeated = read('but they they want', 'but they they want', 'but they uh they want');
+  assertEq(repeated.committedInsertions.map(i => [i.norm, i.afterMatchableIndex]), [['uh', 1]],
+    'an exact word outside each copy locates a unique hesitation');
+  assertEq(repeated.matchedCount, 4, 'both spoken copies keep their credit');
+  for (const [written, plain, other] of [
+    ['they they want', 'they they want', 'they uh they want'],
+    ['but they they', 'but they they', 'but they um they'],
+    ['but they they want', 'but they they wants', 'but they uh they wants'],
+    ['but they they both want', 'but they they want', 'but they uh they want'],
+    ['but they they they want', 'but they they they want', 'but they uh they they want'],
+    ['but they they want and they they go', 'but they they want', 'but they uh they want'],
+  ]) {
+    assertEq(read(written, plain, other).fillerCount, 0, 'two copies need a unique, fully anchored boundary');
+  }
   assertEq(read('we have three choices', 'we have 3 choices', 'we have um 3 choices').fillerCount, 1,
     'a formatted numeral is still an exact anchor');
   assertEq(read('we have three and have 3', 'we have 3', 'we have um 3').fillerCount, 0,
