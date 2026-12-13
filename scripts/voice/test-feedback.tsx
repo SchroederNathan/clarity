@@ -118,4 +118,27 @@ for (const data of [saved, { ...saved, spokenWords: 9 }, { ...saved, durationMs:
   await act(async () => view.unmount());
 }
 records = [];
-console.log('Partial assessment coverage, saved scores, accessibility labels and word details passed.');
+// The saved format has no per-word source. Reopening an unscored match
+// or omission must not turn either one into a pronunciation claim.
+for (const unmatched of [true, false]) {
+  const view = await openReport({
+    ...saved, words: saved.words.filter(w => unmatched || w.status !== 'omitted'),
+    wordCounts: { ...saved.wordCounts, omitted: Number(unmatched) },
+  });
+  const buttons = () => view.root.findAll(node => String(node.type) === 'Pressable');
+  const text = () => view.root.findAll(node => String(node.type) === 'ThemedText')
+    .map(node => node.children.filter(c => typeof c === 'string').join('')).join('\n');
+  assert.match(text(), /2 matched/);
+  assert.doesNotMatch(text(), /clear|sharpen/i);
+  await act(async () => { buttons()[0].props.onPress(); });
+  if (unmatched) {
+    assert.match(text(), /UNMATCHED/);
+    assert.doesNotMatch(text(), /SKIPPED|Needs work/);
+    assert.match(text(), /All words \(3\)/);
+    await act(async () => { buttons().at(-1)!.props.onPress(); });
+  }
+  assert.match(text(), /again\nMATCHED/);
+  assert.match(text(), /92/);
+  await act(async () => view.unmount());
+}
+console.log('Partial coverage, live and saved feedback, score eligibility and accessibility labels passed.');

@@ -25,6 +25,7 @@ import { useScreenInsets } from '@/hooks/use-screen-insets';
 import { useSessionRecords } from '@/hooks/use-session-history';
 import { useTheme } from '@/hooks/use-theme';
 import { formatMonthDay, timeAgo } from '@/lib/format';
+import { normalizeToken } from '@/lib/passage-text';
 import { speakingScore } from '@/lib/score';
 import { savedFeedbackEntries, subscribeFeedback, subscribePro } from '@/services/pro-access';
 import type { SessionRecord } from '@/types/history';
@@ -242,20 +243,25 @@ function AssessmentReportCard({
   const { colors } = useTheme();
   const [expanded, setExpanded] = useState(false);
 
+  // Saved assessments can mix detailed grades with transcript matches.
+  // The archive format cannot distinguish an ungraded omission from a
+  // provider omission. Describe the match without inferring a skip.
+  const words = useMemo(() => item.data.words.filter(w => normalizeToken(w.word)), [item.data.words]);
+  const ungraded = words.some(w => w.status === 'good' && w.score == null);
   const troubleWords = useMemo(
     () =>
-      item.data.words.filter(
+      words.filter(
         (word) =>
           word.status !== 'good' ||
           word.prosody?.unexpectedBreak ||
           word.prosody?.missingBreak ||
           word.prosody?.monotone,
       ),
-    [item.data.words],
+    [words],
   );
 
   const [showAllWords, setShowAllWords] = useState(troubleWords.length === 0);
-  const visibleWords = showAllWords || troubleWords.length === 0 ? item.data.words : troubleWords;
+  const visibleWords = showAllWords || troubleWords.length === 0 ? words : troubleWords;
 
   const toggle = () => {
     Haptics.selectionAsync();
@@ -336,19 +342,19 @@ function AssessmentReportCard({
           {troubleWords.length > 0 ? (
             <View style={[styles.statusChip, { backgroundColor: colors.focusBg }]}>
               <ThemedText variant="caption" weight="semibold" tone="focus" style={styles.tabular}>
-                {troubleWords.length} {troubleWords.length === 1 ? 'word' : 'words'} to sharpen
+                {troubleWords.length} {troubleWords.length === 1 ? 'word' : 'words'} to review
               </ThemedText>
             </View>
           ) : (
             <View style={[styles.statusChip, { backgroundColor: colors.positiveBg }]}>
               <ThemedText variant="caption" weight="semibold" tone="positive">
-                Every word clear
+                No words flagged
               </ThemedText>
             </View>
           )}
           <View style={[styles.statusChip, { backgroundColor: colors.fill }]}>
             <ThemedText variant="caption" tone="secondary" style={styles.tabular}>
-              {item.data.wordCounts.good} clear
+              {item.data.wordCounts.good} {ungraded ? 'matched' : 'clear'}
             </ThemedText>
           </View>
         </View>
@@ -356,7 +362,7 @@ function AssessmentReportCard({
 
       {expanded && (
         <View style={[styles.expandedSection, { borderTopColor: colors.divider }]}>
-          {troubleWords.length > 0 && troubleWords.length < item.data.words.length && (
+          {troubleWords.length > 0 && troubleWords.length < words.length && (
             <View style={styles.wordFilterRow}>
               <Pressable
                 accessibilityRole="button"
@@ -374,7 +380,7 @@ function AssessmentReportCard({
                   weight="semibold"
                   tone={!showAllWords ? 'inverse' : 'secondary'}
                   style={styles.tabular}>
-                  Needs work ({troubleWords.length})
+                  Review ({troubleWords.length})
                 </ThemedText>
               </Pressable>
               <Pressable
@@ -393,7 +399,7 @@ function AssessmentReportCard({
                   weight="semibold"
                   tone={showAllWords ? 'inverse' : 'secondary'}
                   style={styles.tabular}>
-                  All words ({item.data.words.length})
+                  All words ({words.length})
                 </ThemedText>
               </Pressable>
             </View>
@@ -410,10 +416,12 @@ function AssessmentReportCard({
               word.status === 'mispronounced'
                 ? { label: 'Unclear', bg: colors.focusBg, tone: 'focus' as const }
                 : word.status === 'omitted'
-                  ? { label: 'Skipped', bg: colors.fill, tone: 'danger' as const }
+                  ? { label: 'Unmatched', bg: colors.fill, tone: 'secondary' as const }
                   : word.status === 'inserted'
                     ? { label: 'Added', bg: colors.fill, tone: 'secondary' as const }
-                    : null;
+                    : word.score == null
+                      ? { label: 'Matched', bg: colors.fill, tone: 'secondary' as const }
+                      : null;
 
             return (
               <View

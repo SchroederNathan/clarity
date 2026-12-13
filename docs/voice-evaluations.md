@@ -213,6 +213,12 @@ shows how many words it covered. A word marked `basicOnly` retains its
 transcript verdict. It cannot count as a clear pronunciation. An explicit
 omission still counts as assessed even without a numeric score.
 
+Saved reports use the same speaking score and eligibility rules as Results.
+The saved word format has no per-word source. In the archive, “Unmatched”
+covers both an assessment omission and a transcript miss. A match without
+a word score is labeled “Matched”. Reopening a report or syncing it from
+another device does not turn that match into a pronunciation grade.
+
 When a spoken word lacks a usable interval or a clip fails partway
 through a reading, Clarity keeps the full reading's basic pace and pause
 measurements. Missing assessment rows do not establish silence. Playback
