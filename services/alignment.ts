@@ -140,6 +140,8 @@ type Token = {
   confidence?: number;
 };
 
+type TimedToken = Token & { startMs: number; endMs: number };
+
 type MatchKind = 'exact' | 'fuzzy' | 'prefix';
 
 type AlignmentMatch = {
@@ -577,8 +579,8 @@ export class PassageAligner {
 
   // Keep the original, timed first choices for one bounded pass at Stop.
   // A recognizer may finalize "you know" before the words that disambiguate it.
-  private finalTokens: (Token & { startMs: number; endMs: number })[] | null = [];
-  private ambiguousBoundary = false;
+  private finalTokens: TimedToken[] | null = [];
+  private finalBoundaries: number[] = [];
 
   fillerCount = 0;
   /** Ambiguous markers in committed insertions. Not part of any score. */
@@ -1220,20 +1222,51 @@ export class PassageAligner {
       }
       saved.push({ ...token, startMs, endMs });
     }
-    // A pair crosses a boundary, ends there or has only one word of right
-    // context. A repeat can look like a jump ahead ("gazed ... and gazed").
-    if (saved.length > boundary && [boundary - 1, boundary - 2, boundary - 3].some(i =>
-      i >= 0 && (fillerPair(saved[i], saved[i + 1]) ||
-        (saved[i].norm === saved[i + 1].norm && saved[i + 1].startMs - saved[i].endMs < PAUSE_MIN_MS)))) {
-      this.ambiguousBoundary = true;
-    }
+    if (boundary && saved.length > boundary) this.finalBoundaries.push(boundary);
   }
 
-  /** Use the completed reading only for scoring. A tentative alignment
-   * must never rewind the live cursor or change confirmed omissions. */
+  // A phrase crosses a boundary, ends there or has only one word of
+  // right context. A repeat can look like a jump ("gazed ... and gazed").
+  private hasSplitExtra(tokens: TimedToken[]): boolean {
+    return this.finalBoundaries.some(boundary => {
+      for (let i = Math.max(0, boundary - 3); i < boundary; i++) {
+        const left = tokens[i], right = tokens[i + 1];
+        if (fillerPair(left, right) ||
+            (left.norm === right.norm && right.startMs - left.endMs < PAUSE_MIN_MS)) return true;
+      }
+      return false;
+    });
+  }
+
+  // In "coat and | coat" the first update cannot tell whether the
+  // fuzzy match is the other drill word. Wait for a complete timed pair.
+  private splitContrasts(tokens: TimedToken[]): Set<number> {
+    const spoken = tokens.map(t => t.norm);
+    const positions = new Set<number>();
+    for (const boundary of this.finalBoundaries) {
+      for (const i of [boundary - 2, boundary - 1]) {
+        const left = tokens[i], right = tokens[i + 2];
+        if (!left || !right || left.norm !== right.norm ||
+            sentenceAt(this.tokenized, this.refDisplay[i]).start !== this.refDisplay[i] ||
+            tokens[i + 1].startMs - left.endMs >= PAUSE_MIN_MS ||
+            right.startMs - tokens[i + 1].endMs >= PAUSE_MIN_MS) continue;
+        for (const j of [i, i + 2]) {
+          if (spoken[j] !== this.refNorms[j] &&
+              heardOtherMember(this.tokenized, this.refDisplay[j], spoken, j, tokens[j].confidence)) {
+            positions.add(j);
+          }
+        }
+      }
+    }
+    return positions;
+  }
+
+  /** Use the completed reading only for scoring, leaving the live cursor alone. */
   forScoring(): PassageAligner {
     const tokens = this.finalTokens;
-    if (!tokens || this.interim || !this.ambiguousBoundary || tokens.length <= this.totalMatchable) return this;
+    if (!tokens || this.interim || !this.finalBoundaries.length || tokens.length < this.totalMatchable) return this;
+    const contrasts = tokens.length === this.totalMatchable ? this.splitContrasts(tokens) : null;
+    if (contrasts ? !contrasts.size : !this.hasSplitExtra(tokens)) return this;
     const joined = new PassageAligner(this.tokenized);
     joined.handleEvent({
       isFinal: true, atActiveMs: tokens.at(-1)!.endMs, transcript: tokens.map(t => t.raw).join(' '),
@@ -1241,6 +1274,22 @@ export class PassageAligner {
         segment: t.raw, startTimeMillis: t.startMs, endTimeMillis: t.endMs, confidence: t.confidence,
       })),
     });
+    if (contrasts) {
+      // Keep every unrelated match and previously localized replacement.
+      const prior = new Map(this.committedInsertions.map(i => [i.substitutionMatchableIndex, i.norm]));
+      const attempts = new Map(joined.committedInsertions.map(i => [i.substitutionMatchableIndex, i.norm]));
+      if (attempts.has(undefined) || !joined.committedInsertions.some(i =>
+        i.substitutionMatchableIndex != null && contrasts.has(i.substitutionMatchableIndex))) return this;
+      for (const [i, token] of tokens.entries()) {
+        const match = joined.timeline[i];
+        if (match) {
+          if (match.heardNorm !== token.norm || this.timeline[i]?.heardNorm !== token.norm) return this;
+        } else if (attempts.get(i) !== token.norm || (!contrasts.has(i) && prior.get(i) !== token.norm)) {
+          return this;
+        }
+      }
+      return joined;
+    }
     // Every word must be present in order. Extra tokens must be fillers
     // or copies of the immediately adjacent passage word.
     if (joined.fillerCount < this.fillerCount ||
@@ -1298,7 +1347,7 @@ export class PassageAligner {
 
   reset(): void {
     this.finalTokens = [];
-    this.ambiguousBoundary = false;
+    this.finalBoundaries = [];
     this.committed = new Array(this.refNorms.length).fill('unspoken');
     this.timeline.fill(null);
     this.committedInsertions.length = 0;

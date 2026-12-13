@@ -377,6 +377,39 @@ section('repeated words at a timed phrase boundary');
 }
 
 // ---------------------------------------------------------------------------
+section('a complete pair split across recognition updates');
+{
+  function split(first: string, second: string, confidence = 0.96, pause = 0, reference = 'Coat and goat.') {
+    const a = new PassageAligner(tokenizePassage(reference));
+    let clock = 0;
+    for (const text of [first, second]) {
+      const segments = text.split(' ').map(segment => ({
+        segment, startTimeMillis: clock, endTimeMillis: clock += 300, confidence,
+      }));
+      a.handleEvent(ev(text, true, clock, segments));
+      clock += pause;
+    }
+    return a;
+  }
+  for (const [first, second, missed] of [
+    ['goat', 'and goat', 0], ['goat and', 'goat', 0], ['coat', 'and coat', 2], ['coat and', 'coat', 2],
+  ] as const) {
+    const a = split(first, second);
+    const b = a.forScoring();
+    assertEq(b.refWordStatuses()[missed], 'skipped', 'a repeated drill word is not the other word');
+    assertEq(b.committedInsertions.map(i => i.substitutionMatchableIndex), [missed],
+      'the spoken replacement keeps its correct reference position');
+    assertEq(b.committedInsertions[0]?.startMsInSegment, 300 * missed, 'time of the actual attempt');
+    assertEq(b.timeline[2 - missed]?.heardNorm, missed ? 'coat' : 'goat', 'the correct side stays matched');
+  }
+  for (const a of [
+    split('coat and', 'goat'), split('goat and', 'goat', 0.3), split('goat', 'and goat', 0.96, 1600),
+    split('goat', 'and goat again', 0.96, 0, 'Coat and goat again.'),
+    split('goat', 'or goat'), split('goat', 'goat'),
+  ]) assert(a.forScoring() === a, 'leave clean, uncertain, paused and incomplete pairs alone');
+}
+
+// ---------------------------------------------------------------------------
 section('a hesitation fused to the next word');
 {
   const a = new PassageAligner(tokenizePassage('An important decision'));
