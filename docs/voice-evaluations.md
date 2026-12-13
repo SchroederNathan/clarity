@@ -16,6 +16,7 @@ Run from the repository root after `bun install --frozen-lockfile`.
 | `bun run test:voice:audio` | Check noise, silence, timing and a fixed clean take through Apple recognition. |
 | `bun run eval:voice --audio --seed 1337` | Synthesize and transcribe 50 WAV files. |
 | `bun run eval:voice --audio --speaker sarah --session 5 --seed 42` | Regenerate just one take. |
+| `bun run eval:voice --retranscribe <directory>` | Run Apple recognition again on the identical saved audio. |
 | `bun run eval:voice:human` | Fetch and verify ten LibriSpeech controls on first use, then run Apple recognition locally. |
 
 A speaker's identity, voice and habits persist across runs. A seed, speaker ID
@@ -46,7 +47,7 @@ speaker has its own in-memory history. Nothing is saved to app accounts.
   replay. It also records skill estimates and recommended exercises. The app
   needs three scorable sessions before it chooses a weakest skill.
 - Each `case.json` contains the reference, labels and inputs. Audio cases include
-  the recognized transcript, timings, requested hints and a hash of the adjacent
+  the top transcript, timed alternatives, requested hints and a hash of the adjacent
   `recording.wav`. Detailed assessments include saved responses in `azure/`.
 - Each `report.json` includes expected measurements, actual word verdicts,
   positions, insertions, audio chunks and the validated coaching payload.
@@ -56,6 +57,10 @@ Run `bun run eval:voice --replay <directory>` on the whole batch or one case.
 Replay reads the saved inputs and prints the new measurements without
 rewriting the baseline or contacting speech services. A change to the audio
 slice or reference invalidates the corresponding saved Azure response.
+For a new local Apple recognition pass, use `--retranscribe <directory>`.
+This verifies WAV hashes and writes a new batch with fresh recognition.
+It accepts synthetic or human recordings and never contacts Azure, even
+when the input directory includes previous detailed assessments.
 Use `--strict` to exit with status 1 on any judgment discrepancy. Exploration
 reports discrepancies without failing by default. Setup and processing errors
 always fail.
@@ -71,7 +76,9 @@ then replay the original batch and try a fresh seed.
 ## Read the metrics
 
 - **Word error rate** divides transcript edits by the number of intended
-  spoken words, including inserted material. Normalization removes casing
+  spoken words, including inserted material. This uses Apple's original
+  top transcript. The `selected` field in each new audio report separately
+  shows the transcript and edits after reranking. Normalization removes casing
   and most punctuation. A recognizer can expand a contraction and still
   produce the right Clarity judgment.
 - **False flags** count reference positions labeled clean that Clarity marks
@@ -96,9 +103,12 @@ Apple runs require Apple silicon, macOS 26 or later, a matching Swift SDK
 and an installed English (US) SpeechTranscriber model. Synthesis uses the
 system `say` voices and FFmpeg for tempo correction. All files are mono
 16 kHz PCM16 WAVs. The bridge requests the app's English (US) locale and
-vocabulary hints. Apple's file transcriber may ignore hints. It returns one
-final hypothesis for a continuous recording. This leaves microphone capture,
-interim alternatives, mobile recognition and device routing for device QA.
+vocabulary hints. Apple's file transcriber may ignore hints. The runner saves
+up to five native alternatives for each final phrase. It uses Practice's
+passage-aware selector on those phrases, then compares the combined result
+with the original top transcript before scoring. Replay of older runs uses
+the single saved hypothesis. Microphone capture, interim results, mobile
+recognition and device routing still need device QA.
 
 The human download uses ten distinct readers from the
 [LibriSpeech test-clean set](https://www.openslr.org/12/) by Vassil Panayotov,

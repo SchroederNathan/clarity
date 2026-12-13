@@ -53,6 +53,9 @@ try {
   const replay = cli('--replay', folder, '--strict');
   assert.equal(replay.status, 0, replay.stderr);
   assert.deepEqual(JSON.parse(replay.stdout), summary.totals);
+  assert.match(cli('--retranscribe', folder).stderr, /requires saved audio/);
+  assert.match(cli('--retranscribe', folder, '--azure').stderr, /accepts only --strict/);
+  assert.match(cli('--retranscribe', folder, '--replay', folder).stderr, /accepts only --strict/);
   assert.notEqual(cli('--speaker', 'missing').status, 0);
   assert.notEqual(cli('--sessions', '0').status, 0);
   assert.notEqual(cli('--azure', '--corpus', 'any.json').status, 0);
@@ -127,6 +130,7 @@ try {
   assert.match(retry().stderr, /requires saved synthetic audio/);
   writeFileSync(file, JSON.stringify({ ...input, wavHash: 'changed' }));
   assert.match(retry().stderr, /Changed recording/);
+  assert.match(cli('--retranscribe', first).stderr, /Changed recording/);
   const budget = requestBudget(0);
   await assert.rejects(budget.send(new URL('https://example.org'), {}), /Stopped at --max-requests/);
   assert.equal(budget.used, 0);

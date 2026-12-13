@@ -18,7 +18,7 @@ const { values } = parseArgs({
     seed: { type: 'string' }, speaker: { type: 'string' }, sessions: { type: 'string' },
     session: { type: 'string' }, audio: { type: 'boolean' }, azure: { type: 'boolean' },
     corpus: { type: 'string' }, replay: { type: 'string' }, strict: { type: 'boolean' }, help: { type: 'boolean' },
-    reassess: { type: 'string' }, 'max-requests': { type: 'string' },
+    reassess: { type: 'string' }, retranscribe: { type: 'string' }, 'max-requests': { type: 'string' },
     contrasts: { type: 'boolean' },
   },
 });
@@ -26,12 +26,14 @@ if (values.help) {
   console.log(`bun run eval:voice [--seed N] [--speaker ID] [--sessions N | --session N] [--audio] [--azure] [--strict]
 bun run eval:voice --corpus <manifest.json> [--strict]
 bun run eval:voice --replay <run or take directory> [--strict]
+bun run eval:voice --retranscribe <audio directory> [--strict]
 bun run eval:voice --reassess <synthetic audio directory> --azure --max-requests N
 
 Default: fresh seed, five transcript sessions per speaker.
 --audio   Synthesize WAVs and run local macOS recognition.
 --contrasts  Pair each voice's clean read with five similar-sounding word swaps.
 --corpus  Run local recognition on labeled human WAV recordings.
+--retranscribe  Run Apple recognition on saved WAVs locally in a new directory.
 --azure   Also submit synthesized speech to Azure (billable, requires --audio).
 --reassess  Reuse saved synthetic WAVs, recognition and matching assessments in a new run.
 --max-requests  Cap billable calls across the batch. Mandatory for reassessment.
@@ -148,37 +150,51 @@ async function main() {
   const rows: Finding[] = [];
   let output: string | undefined;
   const reassess = values.reassess !== undefined;
-  const replay = values.reassess ?? values.replay;
+  const retranscribe = values.retranscribe !== undefined;
+  const replay = values.reassess ?? values.retranscribe ?? values.replay;
   if (replay !== undefined) {
     if (reassess) {
       if (!replay || !values.azure || limit === undefined ||
           Object.keys(values).some(k => !['strict', 'reassess', 'azure', 'max-requests'].includes(k))) {
         throw new Error('--reassess requires a synthetic audio directory, --azure and --max-requests');
       }
-    } else if (!replay || Object.keys(values).some(k => k !== 'strict' && k !== 'replay')) {
-      throw new Error('--replay requires a take or run directory and accepts only --strict');
+    } else {
+      const action = retranscribe ? 'retranscribe' : 'replay';
+      if (!replay || Object.keys(values).some(k => k !== 'strict' && k !== action)) {
+        throw new Error(`--${action} requires a take or run directory and accepts only --strict`);
+      }
     }
     const files = readdirSync(replay, { withFileTypes: true });
     const paths = files.some(f => f.name === 'case.json') ? [replay]
       : files.filter(f => f.isDirectory()).map(f => join(replay, f.name)).sort();
     if (!paths.length) throw new Error('No saved cases found');
-    if (reassess) {
-      // Reject mixed or corrupt batches before the first billable operation.
-      for (const path of paths) loadSaved(path, true);
-      azureConfig();
+    if (reassess || retranscribe) {
+      // Reject mixed or corrupt batches before invoking either speech engine.
+      for (const path of paths) {
+        if (!loadSaved(path, reassess).wav) throw new Error('Retranscription requires saved audio');
+      }
+      if (reassess) azureConfig();
       mkdirSync(root, { recursive: true });
-      output = mkdtempSync(join(root, 'reassessed-'));
-      console.log(`Reassessing ${paths.length} sessions • ${output}`);
+      output = mkdtempSync(join(root, reassess ? 'reassessed-' : 'retranscribed-'));
+      console.log(`${reassess ? 'Reassessing' : 'Retranscribing'} ${paths.length} sessions • ${output}`);
     }
+    const binary = retranscribe && output && compileApple(output);
     for (const original of paths) {
       const { input, wav } = loadSaved(original, reassess);
       const path = output ? join(output, basename(resolve(original))) : original;
       if (output) {
         mkdirSync(path);
+        const file = join(path, 'recording.wav');
+        writeFileSync(file, wav!);
+        if (binary) {
+          // Retranscription is strictly local, even for a prior Azure run.
+          delete input.azure;
+          measureAudio(wav!);
+          Object.assign(input, captureApple(binary, file, input.take.reference));
+        }
         save(join(path, 'case.json'), input);
-        writeFileSync(join(path, 'recording.wav'), wav!);
       }
-      const { row, details } = await evaluate(input, path, wav, !reassess, original);
+      const { row, details } = await evaluate(input, path, wav, !output, original);
       rows.push(row);
       if (paths.length === 1) console.log(JSON.stringify(details.judgment, null, 2));
     }
