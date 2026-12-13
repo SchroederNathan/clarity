@@ -344,6 +344,9 @@ try {
   const clockProbe = (path = controls) => spawnSync(process.execPath,
     [resolve('scripts/voice/probe-clock.ts'), path],
     { cwd: dir, encoding: 'utf8', timeout: 10_000 });
+  const coverageProbe = (path: string) => spawnSync(process.execPath,
+    [resolve('scripts/voice/probe-coverage.ts'), path],
+    { cwd: dir, encoding: 'utf8', timeout: 10_000 });
   const fixture = (transcript: string) => writeFileSync(join(reader, 'case.json'), JSON.stringify({
     take: { ...entry, reference: 'red fox', passageId: 'corpus-1', targetWpm: 150,
       locale: 'en-US', session: 1, recording: true, omitted: [] },
@@ -397,6 +400,7 @@ try {
   assert.deepEqual(callbacks.whole, callbacks.streamed);
   assert.deepEqual(callbacks.changes, []);
   assert.match(cli('--replay', reader, '--phrases', '--cached').stderr, /saved synthetic Azure case/);
+  assert.match(coverageProbe(reader).stderr, /saved synthetic Azure case/);
   assert.equal(cli('--replay', reader, '--phrases').stdout, phraseReplay.stdout);
   writeFileSync(join(reader, 'case.json'), JSON.stringify({ ...captured, recognition: annotated.recognition }));
   assert.match(cli('--replay', reader, '--phrases').stderr, /do not match/);
@@ -582,6 +586,7 @@ try {
   writeFileSync(file, JSON.stringify(input));
   writeFileSync(join(first, 'recording.wav'), wav);
   const retry = () => cli('--reassess', first, '--azure', '--max-requests', '0');
+  assert.match(coverageProbe(first).stderr, /No saved Azure response/);
   assert.match(retry().stderr, /Stopped at --max-requests/);
   assert.match(cli('--reassess', first, '--azure').stderr, /requires/);
   const previous = azureAssessor(join(first, 'azure'), settings, async () => Response.json({
@@ -601,6 +606,12 @@ try {
   const result = JSON.parse(offlineComparison.stdout);
   assert.equal(result.before.coverage.rate, 1);
   assert.deepEqual(result.before, result.after);
+  const hidden = coverageProbe(first);
+  assert.equal(hidden.status, 0, hidden.stderr);
+  assert.deepEqual(JSON.parse(hidden.stdout), {
+    recordings: 1, assessed: result.before.coverage.assessed, withheld: result.before.coverage.assessed,
+    wordTrials: 4, clipTrials: 1, fullFallbacks: 1,
+  });
   assert.equal(readFileSync(file, 'utf8'), JSON.stringify(input));
 
   // Detailed comparisons require the same audio and passage slice on both

@@ -17,11 +17,12 @@ export function audioPaths(root: string) {
 
 /** Recover the original recognition and verify the adjacent PCM before an offline probe. */
 export function savedAudio(path: string) {
-  const { take, recognition, recognizer, wavHash }: {
+  const { take, recognition, recognizer, wavHash, azure }: {
     take: Recording | Take; recognition: LiveRecognitionHypothesis; recognizer?: AppleRecognizer; wavHash: string;
+    azure?: boolean;
   } = JSON.parse(readFileSync(join(path, 'case.json'), 'utf8'));
   if (!wavHash || !recognition) throw new Error('Expected a saved recording with recognition in ' + path);
   const wav = readFileSync(join(path, 'recording.wav'));
   if (createHash('sha256').update(wav).digest('hex') !== wavHash) throw new Error('Changed recording in ' + path);
-  return { take, recognition, recognizer, wavHash, wav, audio: measureAudio(wav) };
+  return { take, recognition, recognizer, wavHash, azure, wav, audio: measureAudio(wav) };
 }

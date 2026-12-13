@@ -31,6 +31,7 @@ Run from the repository root after `bun install --frozen-lockfile`.
 | `bun scripts/voice/probe-substitutions.ts <human run or take> [--seed N]` | Change one reference word per eligible human control and compare basic judgments on the same audio. |
 | `bun scripts/voice/probe-stream.ts <scripted run or take> [--seed N]` | Split a saved script into timed recognition updates and check the final feedback offline. |
 | `bun scripts/voice/probe-clock.ts <audio run or take>` | Check whether the iOS timestamp conversion affects scoring on saved Apple phrases. |
+| `bun scripts/voice/probe-coverage.ts <saved synthetic Azure run or take>` | Withhold word scores and whole clips in memory. Check fallback judgments and timing offline. |
 | `bun scripts/voice/probe-pace.ts <audio run or take> [--seed N]` | Add randomized quiet time to a saved reading and check basic pace and pauses offline. |
 
 A speaker's identity, voice and habits persist across runs. A seed, speaker ID
@@ -216,6 +217,16 @@ When a spoken word lacks a usable interval or a clip fails partway
 through a reading, Clarity keeps the full reading's basic pace and pause
 measurements. Missing assessment rows do not establish silence. Playback
 remains available for words with valid times.
+
+Use `probe-coverage.ts` to reproduce these failures without submitting audio.
+Four replays withhold every fourth assessment row in turn, keeping the
+word text to preserve alignment. Another replay per clip simulates a
+missing response. Each assessed position must lose its detailed verdict
+at least once. The probe checks that uncovered words use exactly their
+basic feedback, that covered verdicts stay the same, and that missing
+speech times fall back to the full reading's pace and pauses. When no
+words can be assessed, the whole result reverts to basic feedback.
+An invalid or missing cache entry fails the probe.
 
 File recognition records no interim results or callback arrival times.
 Replay estimates arrival from the last timed word or, for an untimed phrase,
