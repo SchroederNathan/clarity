@@ -610,6 +610,34 @@ section('scoring: azure aggregation + word mapping');
   assertEq(partial?.accuracy, 90, 'scores from a chunk with no assessed reference positions stay out');
   assertEq(partial?.words.length, 6, 'unusable chunks keep their live words without stray insertions');
 
+  const inserted = (word: string, startMs: number | null) => ({
+    word, startMs, durationMs: 150, accuracyScore: null, errorType: 'Insertion' as const,
+  });
+  const across = (nextSegment: number) => buildAzureResult({
+    ...params,
+    chunks: [
+      { ...chunks[0], startMs: 0, endMs: 1550, displayEnd: 3, matchableEnd: 3, matchableCount: 3,
+        referenceText: 'Alpha beta gamma.' },
+      { ...chunks[0], startMs: 700, segmentIndex: nextSegment, displayStart: 3, matchableStart: 3,
+        matchableCount: 3, referenceText: 'Delta epsilon zeta.' },
+    ],
+    assessments: [
+      { ...assessment, words: [
+        ...assessment.words.slice(0, 2),
+        { word: 'gamma', accuracyScore: 95, errorType: 'None', startMs: 880, durationMs: 180 },
+        inserted('um', 1070), inserted('delta', 1250),
+      ] },
+      { ...assessment, words: [
+        inserted('gamma', 200), inserted('um', 390), inserted('well', null),
+        { ...assessment.words[4], startMs: 550 }, ...assessment.words.slice(5),
+      ] },
+    ],
+  })!.words.map(w => w.word);
+  assertEq(across(0), ['Alpha', 'beta', 'gamma.', 'um', 'well', 'Delta', 'epsilon', 'zeta.'],
+    'overlap includes a single hesitation and no repeated boundary words');
+  assertEq(across(1), ['Alpha', 'beta', 'gamma.', 'um', 'delta', 'gamma', 'um', 'well', 'Delta', 'epsilon', 'zeta.'],
+    'a new recording can repeat the same words at the same offsets');
+
   assert(result !== null, 'azure result built');
   if (result) {
     assertEq(result.source, 'azure', 'source azure');

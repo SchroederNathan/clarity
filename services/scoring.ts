@@ -17,7 +17,7 @@ import type {
   SessionResult,
   WordVerdict,
 } from '@/types/session';
-import { mapAssessedWords } from './assessment-mapping';
+import { mapAssessedWords, type MappedAssessment } from './assessment-mapping';
 import { reconcileAssessment } from './assessment-evidence';
 import type { CommittedInsertion, RefWordStatus, WordCommit } from './alignment';
 import type { AzureWordResult, ChunkAssessment } from './azure-assessment';
@@ -38,7 +38,7 @@ export const MAX_CHUNK_MS = 28_000;
  * little lead cuts the first word's onset consonant off, and Azure grades a
  * beheaded word as a mispronunciation. Overlapping into a neighbour is cheap by
  * comparison: `EnableMiscue` reports the intruding word as an Insertion, which
- * `mapAssessedWords` anchors and discards.
+ * we can match to its timed occurrence in the adjacent chunk.
  */
 export const CHUNK_LEAD_MS = 400;
 const CHUNK_TAIL_MS = 600;
@@ -465,6 +465,53 @@ export type SegmentGeometry = {
   activeStartMs: readonly number[];
 };
 
+type ClipWord = WordTiming & { segmentIndex: number };
+type ClipInsertions = { chunk: SentenceChunk; insertions: MappedAssessment['insertions'] };
+
+function sameAudio(a: ClipWord, b: ClipWord) {
+  if (a.segmentIndex !== b.segmentIndex) return false;
+  const shorter = Math.min(a.endMs - a.startMs, b.endMs - b.startMs);
+  const overlap = Math.min(a.endMs, b.endMs) - Math.max(a.startMs, b.startMs);
+  return shorter > 0 && overlap >= shorter / 2;
+}
+
+/** Leading and trailing padding can contain the neighbouring clip's
+ * speech. Drop only the same word at the same time. Keep repetitions,
+ * untimed extras, and new utterances after pausing the microphone. */
+function assessmentInsertions(
+  tokenized: TokenizedPassage,
+  groups: ClipInsertions[],
+  spoken: Map<number, ClipWord>,
+) {
+  const result = new Map<number, ResultWord[]>();
+  const seen = new Map<number, { clip: SentenceChunk; norm: string; time: ClipWord }[]>();
+  for (const { chunk, insertions } of groups) {
+    for (const { word, afterDisplay, startMs, endMs } of insertions) {
+      // -1 denotes the start of this clip, which can be mid-passage.
+      const after = afterDisplay < 0 ? chunk.displayStart - 1 : afterDisplay;
+      if (startMs != null && endMs != null) {
+        const time = {
+          segmentIndex: chunk.segmentIndex, startMs: chunk.startMs + startMs, endMs: chunk.startMs + endMs,
+        };
+        const norm = normalizeToken(word);
+        const neighbor = tokenized.matchableIndices[
+          afterDisplay < 0 ? chunk.matchableStart - 1 : chunk.matchableEnd
+        ];
+        const adjacent = spoken.get(neighbor);
+        if (adjacent && norm === tokenized.norms[neighbor] && sameAudio(time, adjacent)) continue;
+        const prior = seen.get(after) ?? [];
+        if (prior.some(p => p.clip !== chunk && p.norm === norm && sameAudio(p.time, time))) continue;
+        prior.push({ clip: chunk, norm, time });
+        seen.set(after, prior);
+      }
+      const list = result.get(after) ?? [];
+      list.push({ word, status: 'inserted' });
+      result.set(after, list);
+    }
+  }
+  return result;
+}
+
 /**
  * Aggregate Azure chunk assessments into a SessionResult. Returns null when
  * every chunk failed (caller then uses the live fallback). Chunks that
@@ -483,7 +530,8 @@ export function buildAzureResult(
   const succeeded: { chunk: SentenceChunk; assessment: ChunkAssessment }[] = [];
 
   const verdicts = baseVerdicts(tokenized, statuses);
-  const azureInsertions = new Map<number, ResultWord[]>();
+  const extras: ClipInsertions[] = [];
+  const spoken = new Map<number, ClipWord>();
   /** Spoken-word spans on the active-ms clock, for pace and pauses. */
   const timings: WordTiming[] = [];
   let unanchored = 0;
@@ -523,6 +571,13 @@ export function buildAzureResult(
       if (word.phonemes) cell.phonemes = word.phonemes;
       if (word.syllables) cell.syllables = word.syllables;
       if (word.prosody) cell.prosody = word.prosody;
+      if ((displayIndex === refDisplayIndices[0] || displayIndex === refDisplayIndices[refDisplayIndices.length - 1]) &&
+          word.startMs != null && word.endMs != null) {
+        spoken.set(displayIndex, {
+          segmentIndex: chunk.segmentIndex,
+          startMs: chunk.startMs + word.startMs, endMs: chunk.startMs + word.endMs,
+        });
+      }
       // Azure's offsets are the only accurate word timings in the pipeline. The
       // recognizer's are interpolated across an utterance at best and event
       // arrival times at worst, so prefer these for playback, pace, and pauses.
@@ -534,11 +589,7 @@ export function buildAzureResult(
       verdicts[displayIndex] = cell;
     }
 
-    for (const insertion of mapped.insertions) {
-      const list = azureInsertions.get(insertion.afterDisplay) ?? [];
-      list.push({ word: insertion.word, status: 'inserted' });
-      azureInsertions.set(insertion.afterDisplay, list);
-    }
+    extras.push({ chunk, insertions: mapped.insertions });
   }
 
   if (IS_DEV && unanchored > 0) {
@@ -557,7 +608,7 @@ export function buildAzureResult(
     else previous = verdicts[d].verdict;
   }
 
-  const words = assembleWords(tokenized, verdicts, azureInsertions);
+  const words = assembleWords(tokenized, verdicts, assessmentInsertions(tokenized, extras, spoken));
 
   // Word-count-weighted aggregation.
   const totalWeight = succeeded.reduce((sum, c) => sum + c.chunk.matchableCount, 0);
