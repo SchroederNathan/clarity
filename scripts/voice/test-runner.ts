@@ -709,7 +709,7 @@ try {
     assert.deepEqual(streamed.after, streamed.editedFlags, 'the original transcript had no errors');
     assert.equal(gaps().stdout, gapRun.stdout, 'older seeds keep their interior gaps');
   }
-  assert.match(mixed(controls, '42', '--opening').stderr, /opening/, 'only the gap probe supports an opening');
+  assert.match(swaps(controls, '42', '--opening').stderr, /opening/, 'an opening requires a gap probe');
   assert.equal(readFileSync(join(reader, 'case.json'), 'utf8'), gapInput);
   const stopped = stops();
   assert.equal(stopped.status, 0, stopped.stderr || stopped.stdout);
@@ -763,6 +763,7 @@ try {
   const mixedSummary = JSON.parse(together.stdout);
   assert.deepEqual(mixedSummary.whole, mixedSummary.streamed);
   assert.equal(mixedSummary.whole.trials, 1);
+  assert.equal(mixedSummary.gapPosition, undefined);
   const trial = mixedSummary.trials[0];
   assert.deepEqual([trial.omitted[0], trial.index, trial.replacement], [3, 5, 'sink'],
     'place two spoken words between the skip and the change, across punctuation');
@@ -781,6 +782,25 @@ try {
   assert.equal(customMixed.gapSource, 'passages');
   assert.equal(customMixed.trials[0].replacement, 'drink');
   assert(!/\b(think|drink)\b/.test(customMixed.trials[0].phrase));
+  for (const extra of [[], ['--passage-gaps', '--word-pairs', pairFile]]) {
+    const result = mixed(reader, '42', '--opening', ...extra);
+    assert(result.stdout, result.stderr);
+    assert.equal(mixed(controls, '42', '--opening', ...extra).stdout, result.stdout);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.gapPosition, 'opening');
+    assert.equal(report.gapSource, extra.length ? 'passages' : undefined);
+    assert.equal(report.wordPairsHash, extra.length ? customResult.wordPairsHash : undefined);
+    assert.deepEqual(report.whole, report.streamed);
+    const { phrase, omitted, index, replacement, streamed } = report.trials[0];
+    assert.deepEqual(omitted, phrase.split(' ').map((_: string, i: number) => i));
+    assert(!/\b(red|think|sink|drink)\b/.test(phrase));
+    assert.deepEqual([index, replacement], [5, extra.length ? 'drink' : 'sink']);
+    assert.equal(streamed.withoutGap, 'alteredOnly');
+    assert.equal(report.streamed.withGap[streamed.withGap], 1);
+    assert(!streamed.combinedFlags.includes(index));
+    assert.equal(result.status, report.streamed.complete ? 0 : 1);
+  }
+  assert.equal(mixed().stdout, together.stdout, 'opening trials do not change the default interior draw');
   assert.equal(readFileSync(join(reader, 'case.json'), 'utf8'), mixedInput);
   gapFixture('red fox jumps high horse again', false, mixedPrompt);
   const indistinct = mixed();
@@ -789,6 +809,9 @@ try {
   assert.equal(JSON.parse(indistinct.stdout).streamed, null);
   gapFixture('red fox jumps high think', true, 'Red fox jumps high think.');
   assert.match(mixed().stderr, /No eligible/, 'require at least one word after the changed target');
+  assert.match(mixed(reader, '42', '--opening').stderr, /No eligible/);
+  gapFixture('fox think again', true, '— Fox — think again.');
+  assert.match(mixed(reader, '42', '--opening').stderr, /No eligible/, 'punctuation cannot separate the edits');
   assert.match(mixed(controls, '-1').stderr, /Usage/);
   fixture('red fox');
   assert.match(swaps().stderr, /No eligible/);

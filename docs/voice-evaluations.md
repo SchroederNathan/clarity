@@ -30,7 +30,7 @@ Run from the repository root after `bun install --frozen-lockfile`.
 | `bun run eval:voice:human` | Fetch and verify ten LibriSpeech controls on first use, then run Apple recognition locally. |
 | `bun scripts/voice/probe-omissions.ts <human run directory> [--seed N]` | Test skipped words locally using the saved human hypotheses. |
 | `bun scripts/voice/probe-gaps.ts <human run or take> [--seed N] [--passage-gaps] [--opening]` | Add a short phrase to the reference and check whether basic feedback resumes at the right word. |
-| `bun scripts/voice/probe-mixed.ts <human run or take> [--seed N] [--passage-gaps] [--word-pairs FILE]` | Check a skipped phrase and a separate word change together, with controls for both edits. |
+| `bun scripts/voice/probe-mixed.ts <human run or take> [--seed N] [--opening] [--passage-gaps] [--word-pairs FILE]` | Check a skipped phrase and a separate word change together, with controls for both edits. |
 | `bun scripts/voice/probe-stops.ts <human run or take> [--seed N]` | Extend the prompt after the recording ends and check for credit on unread words. |
 | `bun scripts/voice/probe-substitutions.ts <human run or take> [--seed N] [--word-pairs FILE]` | Change one reference word per eligible human control and compare basic judgments on the same audio. |
 | `bun scripts/voice/probe-stream.ts <scripted run or take> [--seed N]` | Split a saved script into timed recognition updates and check the final feedback offline. |
@@ -734,11 +734,14 @@ positions. `cleared` lists original flags that disappeared. All positions
 start at zero and include punctuation-only tokens. An incomplete trial
 in either whole or streamed scoring exits with status 1.
 
-Use `--opening` to put the gap at the beginning, before any punctuation.
-This simulates a reader starting several words into the passage. The
-first spoken word cannot appear in the inserted phrase. The report
-sets `gapPosition` to `opening`. Check `detected` for the unspoken
-opening and `newAfter` for additional warnings on the recorded speech.
+Both the gap and mixed probes accept `--opening`. This places the
+skipped phrase before any punctuation, as if the reader started several
+words late. The first spoken word cannot appear in the inserted phrase.
+The report sets `gapPosition` to `opening`. In the gap probe, check
+`detected` for the unspoken opening and `newAfter` for extra warnings
+on the recorded speech. In the mixed probe, compare `withGap` and
+`withoutGap` to see whether starting late hides a later word change.
+Check `missedTogether` for skipped words that received credit.
 
 Both the gap and mixed probes use the same six phrases by default.
 With `--passage-gaps`, each recording draws one candidate per length
