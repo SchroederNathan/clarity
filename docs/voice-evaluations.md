@@ -207,6 +207,20 @@ needs a word of at least four letters and both confidences must reach
 0.75. Each recovered word must keep its original start and end times.
 A fuzzy match between the pairs stays unmatched.
 
+A short update can place “the” inside a skipped phrase, leaving the
+remaining words unmatched. At Stop, two independent timed phrases can
+locate the reader after the skip. A short pair like “on the” needs a
+third word to identify its position. A hesitation between the phrases
+keeps its original time and counts once.
+
+For a reading with a separate word change, try the mixed probe as well.
+If Clarity has to move later matches, the complete transcript must fit
+one unambiguous skip of 2 to 12 words and one disputed word. Every other
+word must match literally at its own time. The first choices on either
+side must identify the new position, and the disputed word needs
+confidence of at least 0.75. That word counts toward pace and stays
+unmatched. The correction leaves the live cursor alone.
+
 A reader can finish the last sentence while the live cursor is still
 in the preceding sentence. Before assessment, Clarity can include that
 closing sentence in the same audio clip if two consecutive words earned
@@ -229,6 +243,14 @@ The saved word format has no per-word source. In the archive, “Unmatched”
 covers both an assessment omission and a transcript miss. A match without
 a word score is labeled “Matched”. Reopening a report or syncing it from
 another device does not turn that match into a pronunciation grade.
+
+The coaching request keeps its existing format for installed clients.
+The server leaves the overall grade out of the prompt because it cannot
+verify how the session ended. Basic coaching uses timing, fillers and
+transcript matches. Freestyle uses the transcript excerpt when supplied.
+Detailed coaching can use measured accuracy, fluency, completeness,
+sounds and prosody flags. The prompt omits numeric intonation because
+a report without a prosody score can carry a copy of the fluency score.
 
 When a spoken word lacks a usable interval or a clip fails partway
 through a reading, Clarity keeps the full reading's basic pace and pause
