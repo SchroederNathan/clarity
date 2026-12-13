@@ -496,6 +496,43 @@ section('a spoken hesitation stays between two phrases after a skip');
   }
 }
 
+section('short words at either edge of a phrase after a skip');
+{
+  function read(phrase: string, weak = '', repeat = false) {
+    const lead = repeat ? 'the narrow river wound' : 'we turned';
+    const ref = lead + ' behind the large wooden gate in the garden ' + phrase + ' river before taking another path';
+    const live = new PassageAligner(tokenizePassage(ref));
+    let ms = 0;
+    for (const segment of (lead + ' ' + phrase + ' forest before taking another path').split(' ')) {
+      const startTimeMillis = ms;
+      const endTimeMillis = ms += 270;
+      live.handleEvent(ev(segment, true, ms, [{
+        segment, startTimeMillis, endTimeMillis, confidence: segment === weak ? 0.749 : 0.92,
+      }]));
+    }
+    return live;
+  }
+  for (const phrase of ['on the narrow road', 'later at the']) {
+    const live = read(phrase);
+    const joined = live.forScoring();
+    const words = phrase.split(' ');
+    assertEq(joined.timeline.map(t => t?.heardNorm ?? null), [
+      'we', 'turned', ...Array(8).fill(null), ...words, null, 'before', 'taking', 'another', 'path',
+    ], 'one longer word locates the adjacent short words at their own times');
+    assertEq(joined.committedInsertions.map(t => [t.norm, t.substitutionMatchableIndex]),
+      [['forest', 10 + words.length]], 'the changed word remains a separate attempt');
+    assertEq(live.timeline[3]?.heardNorm, 'the', 'the premature match stays in the live transcript');
+  }
+  for (const live of [
+    read('on the narrow road', 'on'), read('on the narrow road', 'narrow'), read('later at the', 'at'),
+    read('on the narrow road', '', true), read('on the old'),
+  ]) {
+    const original = live.timeline.find(t => t?.heardNorm === 'the' && t.startMsInSegment! > 0);
+    assert(!!original && live.forScoring().timeline[original.matchableIndex] === original,
+      'keep the earlier match when a word is weak or the longer pair is ambiguous');
+  }
+}
+
 section('a short ending after a long skip');
 {
   function read({

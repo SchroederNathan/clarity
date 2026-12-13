@@ -1495,7 +1495,7 @@ export class PassageAligner {
   }
 
   // A short final can put “at” inside a skip before we hear the rest
-  // of “time at which”. Look for two independent pairs in the ordinary
+  // of “time at which”. Look for two independent phrases in the ordinary
   // whole reading, starting immediately after that gap.
   private rejoinsAfterGap(joined: PassageAligner, tokens: TimedToken[]): boolean {
     if (this.cumulativeFinal || joined.matchedCount < this.matchedCount + 2 ||
@@ -1512,9 +1512,14 @@ export class PassageAligner {
     const first = tokens.findIndex(t => t.startMs === joined.timeline[end]!.startMsInSegment);
     if (before.matchKind !== 'exact' || joined.timeline[start - 2]?.matchKind !== 'exact' ||
         first < 2 || tokens[first - 1].endMs !== before.endMsInSegment) return false;
-    const anchors = joined.confirmedWords(tokens, true);
+    const anchors = joined.confirmedWords(tokens, 'resume');
+    // "On the narrow" needs the third word to locate the first two.
+    // Do not count that same word towards the second phrase.
+    const shortStart = this.refForms[end].length < 4 && this.refForms[end + 1]?.length < 4;
+    const next = end + (shortStart ? 3 : 2);
     if (!anchors.has(end) || !anchors.has(end + 1) ||
-        ![...anchors].some(i => i >= end + 2 && anchors.has(i + 1))) return false;
+        ![...anchors].some(i => i >= next && anchors.has(i + 1) &&
+          (this.refForms[i].length >= 4 || this.refForms[i + 1].length >= 4))) return false;
     // A lone hesitation can survive the correction if both phrases
     // locate it independently and it is the same timed sound.
     if (this.fillerCount) {
@@ -1764,7 +1769,7 @@ export class PassageAligner {
   // the next word arrived later. Require a unique, literal phrase in
   // both readings at the original timestamps. A third word can locate
   // an otherwise ambiguous short pair, as in "before you go".
-  private confirmedWords(tokens: TimedToken[], strongPairsOnly = false): Set<number> {
+  private confirmedWords(tokens: TimedToken[], use: 'opening' | 'resume' | 'assessment' = 'assessment'): Set<number> {
     const confirmed = new Set<number>();
     const heard = tokens.map(spokenToken);
     const literal = (i: number, j: number) => {
@@ -1773,7 +1778,8 @@ export class PassageAligner {
         hit?.matchKind === 'exact' && !hit.alternativeOnly && hit.heardNorm === t.norm &&
         hit.startMsInSegment === t.startMs && hit.endMsInSegment === t.endMs;
     };
-    for (const width of strongPairsOnly ? [2] : [2, 3]) {
+    for (const width of use === 'opening' ? [2] : [2, 3]) {
+      const pairs = use === 'resume' && width === 3 ? new Set(confirmed) : null;
       const written = uniquePhrases(this.refForms, width);
       for (const [key, i] of uniquePhrases(heard, width)) {
         const j = written.get(key);
@@ -1785,7 +1791,12 @@ export class PassageAligner {
             this.refForms[j - 1] === words[0] || this.refForms[j + width] === last ||
             words.some((w, k) => !/^[a-z']+$/.test(w) || !literal(i + k, j + k))) continue;
         const strong = words.map((_, k) => tokens[i + k].confidence! >= 0.75);
-        if (strongPairsOnly && !strong.every(Boolean)) continue;
+        if (use !== 'assessment' && !strong.every(Boolean)) continue;
+        // After a skip, extend an independently located pair by one
+        // short word ("on the narrow", "later at the"). A repeated
+        // pair or a weak word cannot supply its own location.
+        if (pairs && (words[1].length >= 4 || !pairs.has(j + 1) ||
+            (words[0].length >= 4 && last.length >= 4))) continue;
         if (width === 3 && strong.filter(Boolean).length < 2) continue;
         for (let k = 0; k < width; k++) {
           // Only a short connector can borrow support from both sides.
@@ -1805,7 +1816,7 @@ export class PassageAligner {
     if (joined.matchedCount < 4 || extras.length !== tokens.length ||
         extras.some(t => t.substitution || t.filler || t.discourseMarker || t.alternativeOnly) ||
         tokens.some((t, i) => i && t.startMs - tokens[i - 1].endMs >= PAUSE_MIN_MS)) return this;
-    const confirmed = joined.confirmedWords(tokens, true);
+    const confirmed = joined.confirmedWords(tokens, 'opening');
     if (confirmed.size < 4) return this;
     const positions = new Map(Array.from(confirmed, i => [joined.timeline[i]!.startMsInSegment, i]));
     const moves = new Map<CommittedInsertion, number>();
