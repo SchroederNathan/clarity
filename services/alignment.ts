@@ -1611,7 +1611,55 @@ export class PassageAligner {
     const plan = (partial.length ? phraseMoves(extras, matches.concat(partial)) : null) ??
       phraseMoves(extras, matches) ?? phraseMoves(extras, matches.filter(m => !m.distant));
     if (!plan?.moves.size) return this;
-    const { moves, last } = plan;
+    return this.moveWords(plan.moves, plan.last);
+  }
+
+  // A single different word can strand the rest of a short ending.
+  // Locate the ending by two independent first choices and restore
+  // only strong literal matches. Never move an existing attempt.
+  private recoverEnding(tokens: TimedToken[]): PassageAligner {
+    const after = this.lastCommittedMatch;
+    if (after < 1 || this.matchedCount < 2 || this.committedInsertions.length < 3) return this;
+    const extras = this.committedInsertions.filter(t => t.afterMatchableIndex === after);
+    const n = extras.length;
+    const start = this.totalMatchable - n;
+    const gap = start - after - 1;
+    const anchor = this.timeline[after];
+    if (n < 3 || n > 5 || gap < 2 || gap > ALIGNMENT_LOOKAHEAD ||
+        this.refForms[start - 1] === this.refForms[after] ||
+        anchor?.endMsInSegment == null || anchor.alternativeOnly) return this;
+
+    const spoken = tokens.slice(-n);
+    const forms = spoken.map(spokenToken);
+    if (new Set(forms).size !== n || new Set(this.refForms.slice(start)).size !== n) return this;
+    let end = anchor.endMsInSegment;
+    const strong: number[] = [];
+    let different = 0;
+    for (const [i, extra] of extras.entries()) {
+      const t = spoken[i];
+      if (t.reranked || extra.substitution || extra.filler || extra.discourseMarker || extra.alternativeOnly ||
+          extra.norm !== t.norm || extra.startMsInSegment !== t.startMs || extra.endMsInSegment !== t.endMs ||
+          t.startMs < end || t.startMs - end >= PAUSE_MIN_MS) return this;
+      end = t.endMs;
+      if (forms[i] !== this.refForms[start + i]) {
+        if (++different > 1 || this.refForms.slice(after).includes(forms[i])) return this;
+        continue;
+      }
+      if (t.confidence == null || !(t.confidence >= 0.5 && t.confidence <= 1)) return this;
+      if (t.confidence >= 0.75 && /^[a-z']+$/.test(forms[i]) &&
+          !this.refForms.slice(after, start).includes(forms[i])) strong.push(i);
+    }
+    if (strong.length < 2 || !strong.some(i => forms[i].length >= 4)) return this;
+    // Even a partial earlier ending can repeat the anchors. Start the
+    // search at the first strong word, ignoring the disputed position.
+    const first = strong[0];
+    const ambiguous = (words: string[]) => words.some((_, j) => j < words.length - n + first &&
+      strong.every(i => words[j + i - first] === forms[i]));
+    if (ambiguous(this.refForms) || ambiguous(tokens.map(spokenToken))) return this;
+    return this.moveWords(new Map(strong.map(i => [extras[i], start + i])), start + strong.at(-1)!);
+  }
+
+  private moveWords(moves: Map<CommittedInsertion, number>, last: number): PassageAligner {
     const recovered = this.copyForScoring();
     recovered.committedMatched += moves.size;
     recovered.anchorRef = Math.max(this.anchorRef, last + 1);
@@ -1711,8 +1759,10 @@ export class PassageAligner {
     if (!tokens || this.interim) return this;
     const start = this.singleGapStart(tokens);
     const requireEnd = start != null && !tokens.some(t => t.reranked) && this.clearEnding(tokens, start);
-    if (!this.finalBoundaries.length && !requireEnd) return this;
-    const scored = this.joinSplitFillers(this.alignFinal(tokens, start, requireEnd), tokens);
+    const joined = this.finalBoundaries.length || requireEnd
+      ? this.joinSplitFillers(this.alignFinal(tokens, start, requireEnd), tokens)
+      : this;
+    const scored = start == null && !this.cumulativeFinal ? joined.recoverEnding(tokens) : joined;
     if (!this.finalHesitations.size) return scored;
 
     // An unrelated reranking can rule out a global replay. A timed

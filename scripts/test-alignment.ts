@@ -425,10 +425,10 @@ section('a short ending after a long skip');
   function read({
     start = 'we walk', gap = 'through the park past the little bridge towards',
     ending = 'hidden caves tonight', spoken = ending, scores = [0.5, 0.75, 0.75],
-    split = false, pause = 0, resume = false, reranked = false,
+    split = false, pause = 0, resume = false, reranked = false, cumulative = false, untimed = false,
   }: {
     start?: string; gap?: string; ending?: string; spoken?: string; scores?: (number | undefined)[];
-    split?: boolean; pause?: number; resume?: boolean; reranked?: boolean;
+    split?: boolean; pause?: number; resume?: boolean; reranked?: boolean; cumulative?: boolean; untimed?: boolean;
   } = {}) {
     const live = new PassageAligner(tokenizePassage([start, gap, ending].join(' ')));
     const first = start.split(' ').length;
@@ -439,10 +439,11 @@ section('a short ending after a long skip');
         confidence: i < first ? 0.97 : scores[i - first] };
     });
     const parts = split ? [segments.slice(0, first), ...segments.slice(first).map(t => [t])] : [segments];
-    for (const [i, part] of parts.entries()) {
+    for (const [i, fresh] of parts.entries()) {
       if (resume && i === 1) live.beginSegment(1);
+      const part = cumulative ? segments.slice(0, first + i) : fresh;
       live.handleEvent({
-        ...ev(part.map(t => t.segment).join(' '), true, part.at(-1)!.endTimeMillis, part),
+        ...ev(part.map(t => t.segment).join(' '), true, part.at(-1)!.endTimeMillis, untimed ? undefined : part),
         ...(reranked && i === 0 ? { nativeTop: { transcript: 'another reading' } } : {}),
       });
     }
@@ -486,6 +487,29 @@ section('a short ending after a long skip');
     read({ start: 'we walk hidden caves tonight and go' }),
     read({ gap: 'through the park past the little bridge walk' }),
   ]) assert(live.forScoring() === live, 'do not force an uncertain ending or an ambiguous skip');
+
+  const changed = { ending: 'smooth gray stones', spoken: 'smooth green stones', scores: [0.75, 0.99, 0.75] };
+  for (const split of [false, true]) {
+    const live = read({ ...changed, split });
+    const scored = live.forScoring();
+    assertEq(scored.refWordStatuses().slice(2), [...Array(8).fill('skipped'), 'matched', 'skipped', 'matched'],
+      'recover the two exact anchors and leave the disputed word unmatched');
+    assertEq(scored.timeline.slice(-3).map(t => t?.startMsInSegment ?? null), [600, null, 1200],
+      'only the literal words get timestamps');
+    assertEq(scored.committedInsertions.map(t => [t.norm, t.afterMatchableIndex]), [['green', 10]],
+      'keep the different word at its actual position');
+    assertEq(live.committedInsertions.length, 3, 'the cursor still has its original extras');
+    assertEq(live.matchedCount, 2, 'scoring leaves earlier progress alone');
+  }
+  for (const options of [
+    { scores: [0.749, 1, 0.8] }, { scores: [undefined, 1, 1] }, { scores: [1, 1, 1.01] },
+    { pause: 1500 }, { untimed: true }, { reranked: true }, { split: true, resume: true },
+    { split: true, cumulative: true }, { spoken: 'smooth um stones' }, { spoken: 'smooth green hills' },
+    { start: 'smooth blue stones we walk' }, { ending: 'smooth gray smooth', spoken: 'smooth green smooth' },
+  ]) {
+    const live = read({ ...changed, ...options });
+    assert(live.forScoring() === live, 'two distinct, reliable first choices must locate one uninterrupted ending');
+  }
 }
 
 section('recover first-choice phrases after a dropout without replacing other final decisions');

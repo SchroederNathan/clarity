@@ -226,6 +226,14 @@ Every word after the gap needs confidence of at least 0.5, with two at
 for every spoken word at its original time and preserve the entire gap.
 These checks leave the live reading cursor alone.
 
+When the last three to five words were treated as extra speech, one
+different word can block an otherwise clear ending. Clarity can recover
+two or more distinct first choices with confidence of at least 0.75
+when they locate just one ending. For example, hearing “smooth green
+stones” after a skip can restore “smooth” and “stones” in “smooth gray
+stones”. The skip and “gray” remain unmatched. An intervening hesitation,
+a pause or a repeated ending prevents this correction.
+
 For a new failure, compare the script to the recognition result and listen to
 the WAV. A discrepancy that reproduces with the intended transcript can be
 investigated in alignment or scoring. A discrepancy confined to audio may
