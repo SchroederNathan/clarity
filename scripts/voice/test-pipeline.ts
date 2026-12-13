@@ -45,6 +45,36 @@ assert.deepEqual(paired.insertions.map(i => [i.substitutionMatchableIndex, i.nor
 ], 'all four substituted words stay anchored, including first for thirst');
 assert.equal(replacements.spokenWords, 32, 'four substitutions in 36 words');
 
+// A marker-shaped word used in place of a target is still a spoken
+// attempt. Keep it available to cross-check a matching assessment insertion.
+for (const [reference, spoken, index] of [
+  ['light and right', 'right and right', 0],
+  ['like and bike', 'like and like', 2],
+] as const) {
+  const tokens = spoken.split(' ').map((text, i) => ({
+    text, index: i, kind: i === index ? 'substitution' as const : 'word' as const,
+    startMs: i * 1000, endMs: (i + 1) * 1000, pauseBeforeMs: 0,
+  }));
+  const pair = { ...james, reference, tokens };
+  const speech = scriptedSpeech(pair);
+  const segments = speech.segments!.map(s => ({ ...s, confidence: 0.95 }));
+  const bytes = new Uint8Array(44 + 32_000 * 3);
+  bytes.set(buildWavHeader({ channels: 1, sampleRate: 16000, bitsPerSample: 16 }, bytes.length - 44));
+  const reading = practice(pair, { ...speech, segments }, bytes);
+  assert.equal(reading.result.discourseMarkerCount, 0);
+  assert.equal(reading.result.paceWpm, 60);
+  assert.equal(reading.base.insertions[0].substitutionMatchableIndex, index);
+  const verified = await assess(reading, bytes, pair.locale, async () => ({
+    RecognitionStatus: 'Success', NBest: [{ AccuracyScore: 80, PronScore: 80,
+      Words: reference.split(' ').flatMap((Word, i) => i === index ? [
+        { Word, ErrorType: 'Omission' }, { Word: tokens[i].text, ErrorType: 'Insertion' },
+      ] : [{ Word, ErrorType: 'None' }]),
+    }],
+  }));
+  assert.equal(verified.result.words[index].status, 'mispronounced');
+  assert.equal(verified.result.words.length, 3, 'corroborated replacement consumed once');
+}
+
 const alex = generateTake(speakers[0], 1337, 1);
 const script = scriptedSpeech(alex);
 const dropped = { transcript: script.transcript.split(' ').slice(1).join(' '), confidence: 1 };

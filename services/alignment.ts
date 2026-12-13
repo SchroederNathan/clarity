@@ -784,7 +784,9 @@ export class PassageAligner {
           i += width || 1;
         }
         run.forEach((entry, j) => {
-          const discourseMarker = !fillerAt[j] && DISCOURSE_MARKERS.has(entry.token.norm);
+          // "Right" for "light" is a spoken attempt. Only an additional
+          // word can be a discourse marker in a passage.
+          const discourseMarker = !entry.substitution && !fillerAt[j] && DISCOURSE_MARKERS.has(entry.token.norm);
           if (discourseMarker) this.discourseMarkerCount++;
           this.committedInsertions.push({
             norm: entry.token.norm,
