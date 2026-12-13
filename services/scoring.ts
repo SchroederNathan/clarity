@@ -63,18 +63,30 @@ export type SentenceChunk = {
 type TimedInsertion = CommittedInsertion & { startMsInSegment: number; endMsInSegment: number };
 
 // Short callbacks can leave the live cursor a sentence behind the words
-// credited at Stop. Require two consecutive confirmed words at their exact
-// times in the trailing audio. A lone word cannot extend the reference.
-function creditedEnding(credited: readonly WordCommit[], start: number, tail: TimedInsertion[]) {
+// credited at Stop. Check their exact times against the trailing audio.
+function creditedEnding(
+  credited: readonly WordCommit[], start: number, tail: TimedInsertion[], passage: TokenizedPassage,
+) {
+  if (!credited.length || tail.length < 2) return false;
   const matches = (t: TimedInsertion, word: WordCommit) =>
     word.matchKind === 'exact' && !word.alternativeOnly && word.displayIndex >= start &&
     word.confidence != null && word.confidence >= 0.75 && word.confidence <= 1 &&
     word.segmentIndex === t.segmentIndex && word.heardNorm === t.norm &&
-    word.startMsInSegment === t.startMsInSegment && word.endMsInSegment === t.endMsInSegment;
+    t.endMsInSegment > t.startMsInSegment && word.startMsInSegment === t.startMsInSegment &&
+    word.endMsInSegment === t.endMsInSegment;
+  // A second credited word can be replaced by a distinct, confident
+  // ending at exactly the expected distance. This only locates audio.
+  const last = tail.at(-1)!;
+  const endpoint = last.norm.length >= 4 && last.confidence != null && last.confidence >= 0.9 &&
+    last.confidence <= 1 && last.endMsInSegment > last.startMsInSegment &&
+    passage.norms.indexOf(last.norm) === passage.matchableIndices.at(-1) &&
+    tail.find(t => t.norm === last.norm) === last;
   return credited.some((word, i) => {
+    const k = tail.findIndex(t => matches(t, word));
+    if (k < 0 || k + 1 >= tail.length) return false;
     const next = credited[i + 1];
-    if (next?.matchableIndex !== word.matchableIndex + 1) return false;
-    return tail.some((t, k) => k + 1 < tail.length && matches(t, word) && matches(tail[k + 1], next));
+    if (next?.matchableIndex === word.matchableIndex + 1 && matches(tail[k + 1], next)) return true;
+    return endpoint && tail.length - k === passage.matchableIndices.length - word.matchableIndex;
   });
 }
 
@@ -294,7 +306,7 @@ export function buildChunks(
     if (closing && sentenceIndex + 2 === tokenized.sentences.length && anchors.at(-1) === last &&
         final && last.endMsInSegment != null && final.startMsInSegment < duration &&
         final.endMsInSegment <= duration && fits(0, final.endMsInSegment) &&
-        creditedEnding(credited, closing.start, trailing)) {
+        creditedEnding(credited, closing.start, trailing, tokenized)) {
       const index = tokenized.matchableIndices.length - 1;
       anchors.push({
         ...final, matchableIndex: index, displayIndex: tokenized.matchableIndices[index], endMs: final.endMsInSegment,

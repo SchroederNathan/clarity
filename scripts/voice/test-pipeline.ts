@@ -180,13 +180,19 @@ wav.set(buildWavHeader({ channels: 1, sampleRate: 16000, bitsPerSample: 16 }, wa
 // establish where the reader continued without approving "stop" for "finish".
 {
   const sample = { ...alex, reference: 'We walk past many streets. Before you finish.' };
-  function read(confidence: number, last = 'stop', pause = 0) {
+  function read(confidence: number, last = 'stop', pause = 0, ending?: {
+    text: string; confidence?: number; reference?: string;
+  }) {
     let ms = 0;
-    return practiceUpdates(sample, ['we walk', 'ah', 'before', 'you', last].map(transcript => {
+    const phrases = ['we walk', 'ah', 'before', 'you', last];
+    if (ending) phrases.push(ending.text);
+    const reading = ending ? { ...sample, reference: ending.reference ??
+      'We walk past many streets. Before you pack again.' } : sample;
+    return practiceUpdates(reading, phrases.map((transcript, i) => {
       if (transcript === 'before') ms += pause;
       const segments = transcript.split(' ').map(segment => ({
         segment, startTimeMillis: ms, endTimeMillis: ms += 300,
-        confidence: segment === 'you' ? confidence : 0.98,
+        confidence: segment === 'you' ? confidence : i === 5 ? ending?.confidence ?? 0.98 : 0.98,
       }));
       return { isFinal: true, atActiveMs: ms, hypotheses: [{ transcript, confidence: 0.96, segments }] };
     }), wav);
@@ -203,6 +209,18 @@ wav.set(buildWavHeader({ channels: 1, sampleRate: 16000, bitsPerSample: 16 }, wa
   assert.equal(confirmed.chunks[0].endMs, 2400, 'include the disputed ending and the usual padding');
   for (const held of [single, read(0.49), read(0.98, 'stop', 1500)]) {
     assert.equal(held.chunks[0].matchableEnd, 5, 'one isolated match or a pause leaves the clip alone');
+  }
+  const endpoint = read(0.65, 'back', 0, { text: 'again', confidence: 0.9 });
+  assert.equal(endpoint.chunks[0].matchableEnd, 9, 'a confirmed word and the independent last word locate the sentence');
+  assert.equal(endpoint.result.words.at(-1)?.status, 'omitted', 'audio coverage alone gives no word credit');
+  assert.equal(endpoint.result.words.at(-2)?.status, 'omitted', 'keep the disputed pack/back position');
+  for (const ending of [
+    { text: 'again', confidence: 0.899 }, { text: 'later' }, { text: 'again again' },
+    { text: 'again', reference: 'We walk past many streets. Before you pack this again.' },
+    { text: 'again', reference: 'We walk again past streets. Before you pack again.' },
+  ]) {
+    assert.equal(read(0.65, 'back', 0, ending).chunks[0].matchableEnd, 5,
+      'the independent ending must be confident, literal, unique and at the expected distance');
   }
   const response = await assess(confirmed, wav, sample.locale, async (bytes, text) => {
     assert.equal(wavDurationMs(bytes), 2400);
