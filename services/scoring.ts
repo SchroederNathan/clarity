@@ -518,7 +518,7 @@ export type ResultBuildParams = {
   statuses: RefWordStatus[];
   /** Final live matches, indexed by matchable word, when available. */
   timeline?: readonly (WordCommit | null)[];
-  /** Continuous final speech, used only to corroborate assessed words. */
+  /** Recheck assessed words against the completed reading. Basic statuses already include confirmed attempts. */
   assessmentEvidence?: () => Pick<ResultBuildParams, 'timeline' | 'statuses' | 'insertions'>;
   insertions: CommittedInsertion[];
   /** Live-derived pace, used when Azure supplied no word timings. */

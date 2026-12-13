@@ -151,6 +151,31 @@ for (const session of [7, 130]) {
 const reference = 'the deep-sea northern';
 const wav = new Uint8Array(44 + 32_000 * 4);
 wav.set(buildWavHeader({ channels: 1, sampleRate: 16000, bitsPerSample: 16 }, wav.length - 44));
+// A later callback locates "before" after an alignment gap. Credit is
+// local to the feedback. The timing used to slice recorded audio stays put.
+{
+  const sample = { ...alex, reference: 'we walk past many streets before you finish' };
+  function read(confidence: number) {
+    let ms = 0;
+    return practiceUpdates(sample, ['we walk', 'ah', 'before', 'you', 'stop'].map(transcript => {
+      const segments = transcript.split(' ').map(segment => ({
+        segment, startTimeMillis: ms, endTimeMillis: ms += 250,
+        confidence: segment === 'before' ? confidence : segment === 'you' ? 0.5 : 0.96,
+      }));
+      return { isFinal: true, atActiveMs: ms, hypotheses: [{ transcript, confidence: 0.96, segments }] };
+    }), wav);
+  }
+  const weak = read(0.49), confirmed = read(0.95);
+  assert.deepEqual(confirmed.chunks, weak.chunks);
+  assert.deepEqual(confirmed.base.timeline, weak.base.timeline);
+  assert.equal(confirmed.result.paceWpm, 60);
+  assert.equal(confirmed.result.paceWpm, weak.result.paceWpm);
+  assert.equal(confirmed.result.fillerCount, 1);
+  assert.equal(weak.result.spokenWords, 2);
+  assert.equal(confirmed.result.spokenWords, 3);
+  assert.deepEqual(confirmed.result.words.filter(w => w.status === 'good').map(w => w.word), ['we', 'walk', 'before']);
+}
+
 // The recognizer finalized “jest” before “again” located the substitution.
 // Detailed feedback can now check that sound without changing the basic
 // result, the audio slice, or the fallback on an unassessed word.

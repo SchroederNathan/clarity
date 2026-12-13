@@ -14,6 +14,7 @@ import {
   applyRecognition,
   type LiveRecognitionHypothesis,
   buildContextualStrings,
+  liveProgress,
   selectBestHypothesis,
   withBorrowedTimings,
 } from '@/services/live-recognition';
@@ -755,6 +756,53 @@ section('prefix partial match on trailing interim token');
 }
 
 // ---------------------------------------------------------------------------
+section('basic word credit when a later final locates an earlier attempt');
+{
+  const reference = 'we walk past many streets before you finish';
+  function read({
+    ref = reference, phrases = ['we walk', 'ah', 'before', 'you', 'stop'],
+    target = 0.75, neighbour = 0.5, rerank = '', pause = 0,
+  }: {
+    ref?: string; phrases?: string[]; target?: number | null; neighbour?: number;
+    rerank?: string; pause?: number;
+  } = {}) {
+    const live = new PassageAligner(tokenizePassage(ref));
+    let ms = 0;
+    for (const transcript of phrases) {
+      if (transcript === 'before') ms += pause;
+      const segments = transcript.split(' ').map(segment => ({
+        segment, startTimeMillis: ms, endTimeMillis: ms += 250,
+        confidence: segment === 'before' ? target ?? undefined : segment === 'you' ? neighbour : 0.96,
+      }));
+      const nativeTop = rerank === transcript
+        ? { transcript: 'something', segments: [{ ...segments[0], segment: 'something' }] } : undefined;
+      live.handleEvent({ transcript, segments, nativeTop, isFinal: true, atActiveMs: ms });
+    }
+    const scored = live.forScoring();
+    const before = scored.refWordStatuses();
+    const evidence = live.assessmentEvidence();
+    const result = liveProgress(scored, 4000, undefined, evidence);
+    assertEq(scored.refWordStatuses(), before, 'the scoring alignment stays intact');
+    assertEq(live.refWordStatuses(), before, 'the live cursor stays intact');
+    assertEq(liveProgress(scored, 4000, undefined, evidence), result, 'repeatable final judgment');
+    return { ...result, gained: result.statuses.flatMap((s, i) => s !== before[i] ? [i] : []) };
+  }
+  const result = read();
+  assertEq(result.gained, [5], 'a weaker neighbour places the confident word only');
+  assertEq(result.statuses[5], 'matched', 'the timed first choice earns credit');
+  assertEq(result.paceWpm, 60, 'four attempts still count once each');
+  assertEq(read({ neighbour: 0.75 }).gained, [5, 6], 'both words have independent support');
+  for (const uncertain of [
+    { target: 0.749 }, { target: null }, { target: 1.01 }, { neighbour: 0.499 },
+    { rerank: 'before' }, { rerank: 'you' }, { pause: 1500 },
+    { ref: reference + ' before you go' }, { ref: reference.replace('you finish', 'you you finish') },
+    { phrases: ['we walk', 'ah', 'before', 'you', 'you', 'stop'] },
+    { phrases: ['we walk', 'ah', 'before', 'you', 'before', 'you', 'stop'] },
+    { phrases: ['we walk', 'ah', 'before', 'he', 'stop'] },
+    { ref: 'we past many streets before you finish', phrases: ['we', 'ah', 'before', 'you', 'stop'] },
+  ]) assertEq(read(uncertain).gained, [], 'uncertain, repeated or interrupted speech gets no credit');
+}
+
 section('fuzzy substitution recovery');
 {
   const tokenized = tokenizePassage('A bright light shines through the quiet night.');

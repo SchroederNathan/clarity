@@ -1595,11 +1595,37 @@ export class PassageAligner {
     return recovered;
   }
 
+  // A timed first choice may have been called extra speech because
+  // the next word arrived later. Require a unique, literal pair in both
+  // readings and the original timestamps on both words. A weaker word
+  // can help locate its neighbour without earning credit for itself.
+  private confirmedWords(tokens: TimedToken[]): Set<number> {
+    const confirmed = new Set<number>();
+    const heard = tokens.map(t => t.norm);
+    const written = uniquePhrases(this.refNorms, 2);
+    const literal = (i: number, j: number) => {
+      const t = tokens[i], hit = this.timeline[j];
+      return !t.reranked && t.confidence != null && t.confidence >= 0.5 && t.confidence <= 1 &&
+        hit?.matchKind === 'exact' && !hit.alternativeOnly && hit.heardNorm === t.norm &&
+        hit.startMsInSegment === t.startMs && hit.endMsInSegment === t.endMs;
+    };
+    for (const [key, i] of uniquePhrases(heard, 2)) {
+      const j = written.get(key);
+      if (i < 0 || j == null || j < 0 || !literal(i, j) || !literal(i + 1, j + 1)) continue;
+      const a = heard[i], b = heard[i + 1];
+      if (a === b || !/^[a-z']+ [a-z']+$/.test(key) || Math.max(a.length, b.length) < 4 ||
+          heard[i - 1] === a || heard[i + 2] === b || this.refNorms[j - 1] === a || this.refNorms[j + 2] === b) continue;
+      if (tokens[i].confidence! >= 0.75) confirmed.add(j);
+      if (tokens[i + 1].confidence! >= 0.75) confirmed.add(j + 1);
+    }
+    return confirmed;
+  }
+
   /**
-   * Snapshot the completed transcript for pace and a possible assessment.
+   * Snapshot the completed transcript for final feedback.
    * A word finalized alone may look like an insertion until the next
    * phrase supplies its right neighbour. Recheck the wording without
-   * moving the cursor, reslicing audio or changing basic word judgments.
+   * moving the cursor or reslicing audio.
    */
   assessmentEvidence() {
     const tokens = this.finalTokens;
@@ -1612,15 +1638,18 @@ export class PassageAligner {
     const selected = tokens.slice();
     const native = first?.slice();
     const wordAlternatives = new Map(this.finalAlternatives);
-    // Only align again if pace needs it or detailed feedback is requested.
+    // Only align again for unresolved attempts or detailed feedback.
     // A new take can reset the live aligner before that happens.
-    return () => {
+    return ({ checkPairs = false } = {}) => {
       const joined = new PassageAligner(passage);
       joined.handleEvent({
         isFinal: true, atActiveMs: selected.at(-1)!.endMs, ...timedTranscript(selected),
         nativeTop: native && timedTranscript(native), wordAlternatives,
       });
-      return { timeline: joined.timeline, statuses: joined.refWordStatuses(), insertions: joined.committedInsertions };
+      return {
+        timeline: joined.timeline, statuses: joined.refWordStatuses(), insertions: joined.committedInsertions,
+        confirmed: checkPairs ? joined.confirmedWords(selected) : undefined,
+      };
     };
   }
 

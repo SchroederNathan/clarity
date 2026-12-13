@@ -146,8 +146,9 @@ A missing or invalid response for the assembled transcript always fails.
 For detailed feedback, a word finalized on its own can use the next
 phrase to locate a possible substitution. Practice keeps the selected
 words, the recognizer's original choice and any competing readings.
-It checks them together against assessed words only. This leaves the
-live cursor, basic word judgments, audio slices and unassessed words unchanged.
+It checks them together against assessed words only. Unassessed words
+keep their basic judgments. This check leaves the live cursor and audio
+slices unchanged.
 The check requires complete, nonoverlapping word times on one recording
 and at most 256 words. A pending interim, a pause of 1.5 seconds or more,
 or a revision to an earlier final keeps the original live evidence.
@@ -159,6 +160,14 @@ exact match. A disputed word needs both neighbours. Fillers, markers,
 echoes of a neighbour and ambiguous replacements inside asides do not
 add attempts. The total cannot exceed the number of attempts in the
 completed reading when this adjustment raises the pace.
+
+An attempt can also earn basic word credit if the recognizer's first
+choice and the next or previous word form a unique pair in both the
+passage and the timed transcript. One word must have at least four
+letters. The word needs confidence of at least 0.75 and its neighbour
+at least 0.5. A weaker neighbour can locate the word without earning
+credit itself. A repeated edge or an intervening live match blocks
+the correction. This does not move the cursor or change audio slices.
 
 File recognition records no interim results or callback arrival times.
 Replay estimates arrival from the last timed word or, for an untimed phrase,
