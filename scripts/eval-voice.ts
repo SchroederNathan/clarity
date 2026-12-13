@@ -11,7 +11,7 @@ import { measureAudio, renderTake, verifyRender } from './voice/render';
 import { historyRecord, pairedChanges, summarize, wordChanges, type Finding } from './voice/report';
 import {
   generateContrast, generateEndingPair, generateGapPair, generateOmissionPair, generateRotatedTake, generateTake,
-  generateMixedReading, generateSingleContrast, generateVariedContrast, speakers, type Take,
+  generateMixedReading, generateOpeningPair, generateSingleContrast, generateVariedContrast, speakers, type Take,
 } from './voice/speakers';
 
 const root = 'output/voice-eval';
@@ -23,7 +23,8 @@ const { values } = parseArgs({
     corpus: { type: 'string' }, replay: { type: 'string' }, strict: { type: 'boolean' }, help: { type: 'boolean' },
     reassess: { type: 'string' }, retranscribe: { type: 'string' }, 'max-requests': { type: 'string' },
     contrasts: { type: 'boolean' }, 'varied-contrasts': { type: 'boolean' }, 'paired-omissions': { type: 'boolean' },
-    'paired-gaps': { type: 'boolean' }, 'paired-endings': { type: 'boolean' }, 'paired-mixed': { type: 'boolean' },
+    'paired-gaps': { type: 'boolean' }, 'paired-openings': { type: 'boolean' },
+    'paired-endings': { type: 'boolean' }, 'paired-mixed': { type: 'boolean' },
     'verify-render': { type: 'boolean' }, 'rotate-voices': { type: 'boolean' }, compare: { type: 'boolean' },
     phrases: { type: 'boolean' }, cached: { type: 'boolean' }, 'single-contrasts': { type: 'boolean' },
   },
@@ -44,6 +45,7 @@ Default: fresh seed, five transcript sessions per speaker.
 --single-contrasts  Change one word per sentence. 48 sessions cover all 24 contrasts per voice.
 --paired-omissions  Pair a clean read with the same skipped words across all voices.
 --paired-gaps  Pair a clean read with a version missing three to eight consecutive words.
+--paired-openings  Pair a clean sentence with a reading starting three to eight words late.
 --paired-endings  Pair a clean sentence with a skip just before its last three to five words.
 --paired-mixed  Read each prompt four times: clean, word change, skipped phrase, both.
 --corpus  Run local recognition on labeled human WAV recordings.
@@ -215,6 +217,7 @@ function loadSaved(path: string, reassess: boolean) {
       : 'variedContrasts' in take && take.variedContrasts ? generateVariedContrast
       : take.passageId === 'drill-contrast' ? generateContrast
       : 'pairedOmissions' in take && take.pairedOmissions === 'mixed' ? generateMixedReading
+      : 'pairedOmissions' in take && take.pairedOmissions === 'opening' ? generateOpeningPair
       : 'pairedOmissions' in take && take.pairedOmissions === 'ending' ? generateEndingPair
       : 'pairedOmissions' in take && take.pairedOmissions === 'phrase' ? generateGapPair
       : 'pairedOmissions' in take && take.pairedOmissions ? generateOmissionPair
@@ -240,12 +243,13 @@ function plan() {
   if (values['verify-render'] && !values.audio) throw new Error('--verify-render requires --audio');
   const pairedOmissions = values['paired-omissions'];
   const gaps = values['paired-gaps'];
+  const openings = values['paired-openings'];
   const mixed = values['paired-mixed'];
   const endings = values['paired-endings'];
   const varied = values['varied-contrasts'];
   const single = values['single-contrasts'];
   const modes = [
-    'paired-mixed', 'paired-endings', 'paired-gaps', 'single-contrasts', 'varied-contrasts',
+    'paired-mixed', 'paired-endings', 'paired-openings', 'paired-gaps', 'single-contrasts', 'varied-contrasts',
     'paired-omissions', 'contrasts', 'rotate-voices',
   ] as const;
   const selected = modes.filter(mode => values[mode]);
@@ -257,7 +261,7 @@ function plan() {
   if (values.sessions !== undefined && values.session !== undefined) throw new Error('Use either --session or --sessions');
   const seed = values.seed === undefined ? randomInt(2 ** 32) : number(values.seed, 0, 2 ** 32 - 1);
   const first = number(values.session ?? '1');
-  const paired = values.contrasts || pairedOmissions || varied || single || gaps || endings;
+  const paired = values.contrasts || pairedOmissions || varied || single || gaps || openings || endings;
   const count = values.session !== undefined ? 1 : number(values.sessions ?? (mixed ? '4' : paired ? '2' : '5'));
   const profiles = speakers.filter(s => values.speaker === undefined || s.id === values.speaker);
   if (!profiles.length) throw new Error('Unknown speaker. Use --help to list profiles.');
@@ -266,6 +270,7 @@ function plan() {
     : varied ? ['-varied-contrasts-', generateVariedContrast] as const
     : single ? ['-single-contrasts-', generateSingleContrast] as const
     : mixed ? ['-mixed-', generateMixedReading] as const
+    : openings ? ['-openings-', generateOpeningPair] as const
     : endings ? ['-endings-', generateEndingPair] as const
     : gaps ? ['-gaps-', generateGapPair] as const
     : pairedOmissions ? ['-omissions-', generateOmissionPair] as const

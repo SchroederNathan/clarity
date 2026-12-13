@@ -15,7 +15,8 @@ import { loadCorpus, recordingTranscript } from './corpus';
 import { judge, practice, scriptedSpeech } from './pipeline';
 import { EmptySpeechError, verifyRender } from './render';
 import {
-  generateGapPair, generateOmissionPair, generateRotatedTake, generateSingleContrast, generateTake, generateVariedContrast, speakers,
+  generateGapPair, generateOmissionPair, generateOpeningPair, generateRotatedTake, generateSingleContrast,
+  generateTake, generateVariedContrast, speakers,
 } from './speakers';
 
 // Apple reported "UMU" and a lower-confidence, timed "UM you" over the
@@ -202,6 +203,23 @@ try {
   assert.equal(gapMetrics.sessions, 12);
   assert.deepEqual(gapMetrics.pairedOmissions, { targets: 33, alteredOnly: 33, cleanOnly: 0, both: 0, neither: 0 });
   assert.deepEqual(JSON.parse(cli('--replay', gapFolder).stdout), gapMetrics);
+  const openings = cli('--seed', '42', '--paired-openings', '--speaker', 'alex', '--sessions', '24');
+  assert.equal(openings.status, 0, openings.stderr || openings.stdout);
+  const openingFolder = openings.stdout.match(/output\/voice-eval\/scripted-openings-42-\w+/)![0];
+  const openingMetrics = JSON.parse(readFileSync(join(dir, openingFolder, 'summary.json'), 'utf8')).totals;
+  assert.equal(openingMetrics.sessions, 24);
+  assert.equal(openingMetrics.pairedOmissions.targets, 66);
+  const openingReplay = JSON.parse(cli('--replay', openingFolder, '--compare').stdout);
+  assert.deepEqual(openingReplay.after, openingMetrics);
+  assert.deepEqual(openingReplay.changes, []);
+  const singleOpening = cli('--seed', '42', '--paired-openings', '--speaker', 'alex', '--session', '17');
+  const singleOpeningFolder = singleOpening.stdout.match(/output\/voice-eval\/scripted-openings-42-\w+/)![0];
+  assert.equal(readFileSync(join(dir, singleOpeningFolder, 'alex-00017/case.json'), 'utf8'),
+    readFileSync(join(dir, openingFolder, 'alex-00017/case.json'), 'utf8'));
+  assert.equal(JSON.parse(cli('--replay', singleOpeningFolder).stdout).pairedOmissions, null);
+  for (const mode of ['--paired-gaps', '--paired-endings', '--paired-mixed', '--single-contrasts']) {
+    assert.match(cli('--paired-openings', mode).stderr, /cannot be combined/);
+  }
   const endings = cli('--seed', '42', '--paired-endings', '--speaker', 'alex', '--sessions', '36');
   assert.equal(endings.status, 0, endings.stderr || endings.stdout);
   const endingFolder = endings.stdout.match(/output\/voice-eval\/scripted-endings-42-\w+/)![0];
@@ -214,6 +232,7 @@ try {
   assert.match(cli('--paired-endings', '--paired-gaps').stderr, /cannot be combined/);
   for (const mode of ['--paired-omissions', '--varied-contrasts', '--contrasts', '--rotate-voices']) {
     assert.match(cli('--paired-gaps', mode).stderr, /cannot be combined/);
+    assert.match(cli('--paired-openings', mode).stderr, /cannot be combined/);
     assert.match(cli('--paired-endings', mode).stderr, /cannot be combined/);
   }
   assert.match(cli('--retranscribe', folder).stderr, /requires saved audio/);
@@ -866,6 +885,12 @@ try {
   writeFileSync(file, JSON.stringify(phraseInput));
   assert.match(retry().stderr, /Stopped at --max-requests/);
   writeFileSync(file, JSON.stringify({ ...phraseInput, take: { ...skippedPhrase, pairedOmissions: true } }));
+  assert.match(retry().stderr, /requires saved synthetic audio/);
+  const skippedOpening = generateOpeningPair(speakers[1], 42, 2);
+  const openingInput = { ...input, take: skippedOpening, recognition: scriptedSpeech(skippedOpening) };
+  writeFileSync(file, JSON.stringify(openingInput));
+  assert.match(retry().stderr, /Stopped at --max-requests/);
+  writeFileSync(file, JSON.stringify({ ...openingInput, take: { ...skippedOpening, pairedOmissions: 'ending' } }));
   assert.match(retry().stderr, /requires saved synthetic audio/);
   writeFileSync(file, JSON.stringify({ ...input, take: { ...take, recording: true } }));
   assert.match(retry().stderr, /requires saved synthetic audio/);

@@ -336,4 +336,4 @@ for (const speaker of speakers) {
     assert.deepEqual([...lengths].sort(), [3, 4, 5, 6, 7, 8]);
   }
 }
-console.log('Voice profiles passed (10 speakers, 1,000 seeded takes, 1,440 single changes, 10 contrast, 1,000 omission, 600 gap and 540 ending pairs, 180 mixed groups).');
+console.log('Voice profiles passed (10 speakers, 1,000 seeded takes, 1,440 single changes, 10 contrast, 1,000 omission, 600 gap, 720 opening and 540 ending pairs, 180 mixed groups).');

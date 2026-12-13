@@ -21,6 +21,7 @@ Run from the repository root after `bun install --frozen-lockfile`.
 | `bun run eval:voice --audio --verify-render --single-contrasts --sessions 48` | Compare 240 pairs of recordings with one changed word per sentence. |
 | `bun run eval:voice --audio --paired-omissions --sessions 10` | Give each voice five clean passages and five versions with matching short words skipped. |
 | `bun run eval:voice --audio --paired-gaps --sessions 12` | Give each voice six pairs of readings with three to eight consecutive words missing from the second reading. |
+| `bun run eval:voice --audio --verify-render --paired-openings --sessions 24` | Compare 120 complete sentences with readings that start three to eight words late. |
 | `bun run eval:voice --paired-endings --sessions 36` | Test each skip length with three, four and five words left to read. Add `--audio` for local speech recognition. |
 | `bun run eval:voice --audio --paired-mixed --sessions 24` | Compare the same word change with and without a skipped phrase. Six groups per voice cover skips of three to eight words. |
 | `bun run eval:voice --audio --speaker sarah --session 5 --seed 42` | Regenerate just one take. |
@@ -52,7 +53,7 @@ usual voices. Rotated summaries group results by both profile (`speakers`)
 and synthesizer (`voices`). Paired runs already exercise every voice
 and keep the same voice on both sides. Choose just one of `--rotate-voices`,
 `--contrasts`, `--varied-contrasts`, `--single-contrasts`, `--paired-omissions`, `--paired-gaps`,
-`--paired-endings` and `--paired-mixed`.
+`--paired-openings`, `--paired-endings` and `--paired-mixed`.
 
 Use `--varied-contrasts` to check a change on different words from the
 original `--contrasts` drill. Each eight-session block contains four clean
@@ -86,6 +87,15 @@ With `--paired-gaps`, each voice reads at its usual pace. Every six pairs
 cover all six gap lengths once. Each gap has at least four spoken words
 on either side. The seed selects the passages, gap positions, order of
 lengths and timing.
+
+With `--paired-openings`, each voice reads 12 different sentences in a
+24-session block. An odd session reads the full sentence. The following
+even session skips its first three to eight words. Each skip length leaves
+one short reading (four to eight words) and one longer reading (at least
+nine words). The first spoken word never occurs in the skipped text.
+The two recordings use the same voice and requested pace. Synthesizing
+each separately lets the recognizer hear how the voice starts the shorter
+reading. A replay with an edited reference alone cannot test that effect.
 
 With `--paired-endings`, a speaker reads a single sentence twice. On the
 second read they miss three to eight words and resume with just three to
