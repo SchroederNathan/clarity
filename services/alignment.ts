@@ -247,7 +247,7 @@ type AlignmentResult = {
 };
 
 type DpStep =
-  | { kind: 'match'; matchKind: MatchKind; pair?: 'spoken' | 'written' | 'across-skip'; width?: number }
+  | { kind: 'match'; matchKind: MatchKind; pair?: 'spoken' | 'written'; width?: number; skipAt?: number }
   | { kind: 'substitute' }
   | { kind: 'insert' }
   | { kind: 'insert-pair' }
@@ -361,18 +361,25 @@ function contractedForm(first: Token, next: Token): string | null {
 // “led” is not evidence that the reader spelled three separate letters.
 function compactInitials(raw: string): string {
   const letters = raw.replace(/[.,;:!?]+$/, '').replace(/\./g, '');
-  return /^[A-Z]{3,8}$/.test(letters) ? letters.toLowerCase() : '';
+  return /^[A-Z]{2,8}$/.test(letters) ? letters.toLowerCase() : '';
 }
 
-function writtenInitials(words: string[], at: number): string {
+function writtenInitials(words: string[], at: number) {
   let letters = '';
-  for (let i = at; i < Math.min(at + 8, words.length); i++) {
+  let gap = 0;
+  for (let i = at; i < words.length && letters.length < 8; i++) {
     const raw = words[i];
-    if (!/^(?:[A-Z]|[A-Za-z]\.)[,;:!?]?$/.test(raw)) break;
+    if (!/^(?:[A-Z]|[A-Za-z]\.)[,;:!?]?$/.test(raw)) {
+      // The recognizer can join the remaining letters across a skipped
+      // connector (“A B and C” spoken as “ABC”). Never drop an initial.
+      if (gap || !letters || !/^[a-z]{1,4}$/.test(raw)) break;
+      gap = letters.length;
+      continue;
+    }
     letters += raw[0].toLowerCase();
     if (/[,;:!?]$/.test(raw)) break;
   }
-  return letters;
+  return letters.length >= 2 ? { letters, gap } : null;
 }
 
 function spokenInitials(tokens: Token[], at: number): string {
@@ -508,7 +515,7 @@ export class PassageAligner {
   private readonly refForms: string[];
   private readonly refDisplay: number[];
   private readonly compact: string[];
-  private readonly spelled: string[];
+  private readonly spelled: ReturnType<typeof writtenInitials>[];
   private readonly displayWordCount: number;
 
   /** Committed status per matchable index. */
@@ -536,7 +543,7 @@ export class PassageAligner {
     this.refForms = tokenized.matchableIndices.map((d) => spokenForm(tokenized.words[d], tokenized.norms[d]));
     this.refDisplay = tokenized.matchableIndices.slice();
     this.compact = this.refDisplay.map(d => compactInitials(tokenized.words[d]));
-    this.spelled = this.refDisplay.map(d => tokenized.norms[d].length === 1 ? writtenInitials(tokenized.words, d) : '');
+    this.spelled = this.refDisplay.map(d => tokenized.norms[d].length === 1 ? writtenInitials(tokenized.words, d) : null);
     this.displayWordCount = tokenized.words.length;
     this.committed = new Array(this.refNorms.length).fill('unspoken');
     this.timeline = new Array(this.refNorms.length).fill(null);
@@ -693,9 +700,14 @@ export class PassageAligner {
           }
           // Initialisms can arrive as one token on either side of the
           // alignment. Require every letter in order, without fuzzy joins.
-          if (acronym && j + acronym.length <= written.length && this.spelled[this.anchorRef + j].startsWith(acronym)) {
-            update(i + 1, j + acronym.length, cell.cost - credit, i, j,
-              { kind: 'match', matchKind: 'exact', pair: 'written', width: acronym.length });
+          const spelled = this.spelled[this.anchorRef + j];
+          if (acronym && spelled?.letters.startsWith(acronym)) {
+            const skipAt = spelled.gap < acronym.length ? spelled.gap : 0;
+            const end = j + acronym.length + Number(!!skipAt);
+            if (end <= written.length && (!skipAt || isFinal)) {
+              update(i + 1, end, cell.cost - credit + (skipAt ? DELETION_COST : 0), i, j,
+                { kind: 'match', matchKind: 'exact', pair: 'written', width: acronym.length, skipAt });
+            }
           }
           const compact = this.compact[this.anchorRef + j];
           if (compact && letters.startsWith(compact)) {
@@ -712,7 +724,7 @@ export class PassageAligner {
               this.refDisplay[this.anchorRef + j + 2] <
                 sentenceAt(this.tokenized, this.refDisplay[this.anchorRef + j]).end) {
             update(i + 1, j + 3, cell.cost + DELETION_COST - credit, i, j,
-              { kind: 'match', matchKind: 'exact', pair: 'across-skip' });
+              { kind: 'match', matchKind: 'exact', pair: 'written', skipAt: 1 });
           }
           const comparison = spoken[i] === written[j]
             ? { cost: 0, kind: 'exact' as const }
@@ -839,18 +851,18 @@ export class PassageAligner {
               }]);
             }
           }
-          if (entry.step.pair === 'written' || entry.step.pair === 'across-skip') {
+          if (entry.step.pair === 'written') {
             // Interpolate the one span over the letters or words actually
             // heard. An intervening skipped word gets no share of the time.
-            const gap = entry.step.pair === 'across-skip';
-            if (gap) skippedRefs.push(absoluteRef + 1);
-            lastMatch = absoluteRef + width - 1 + Number(gap);
+            const gap = entry.step.skipAt;
+            if (gap) skippedRefs.push(absoluteRef + gap);
+            lastMatch = absoluteRef + width - 1 + Number(!!gap);
             const time = (k: number) => token.startMs != null && token.endMs != null
               ? token.startMs + (token.endMs - token.startMs) * k / width : null;
             for (let k = 0; k < width; k++) {
               const part = { ...token, startMs: time(k), endMs: time(k + 1) };
               if (width > 2) part.confidence = undefined;
-              matches.push({ token: part, refIdx: gap && k === 1 ? lastMatch : absoluteRef + k, kind: matchKind });
+              matches.push({ token: part, refIdx: absoluteRef + k + (gap && k >= gap ? 1 : 0), kind: matchKind });
             }
             exactMatchCount += width - 1;
           } else {

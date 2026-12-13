@@ -399,6 +399,18 @@ section('joined and separated initials');
   joined.handleEvent(ev('use XML then pause', true, 1800));
   assertEq(joined.matchedCount, 6, 'punctuation can follow the last letter');
   assertEq(joined.timeline[2]?.endMsInSegment, null, 'no timings invented for untimed recognition');
+  for (const [reference, gap] of [['Check the L. and C. D. screen.', 3], ['Check the L. C. and D. screen.', 4]] as const) {
+    const missing = new PassageAligner(tokenizePassage(reference));
+    missing.handleEvent(ev('Check the LCD screen.', true, 1900, intervals));
+    assertEq(missing.refWordStatuses().map((s, i) => s === 'skipped' ? i : -1).filter(i => i >= 0),
+      [gap], 'only the missing connector was skipped');
+    assertEq(missing.timeline[gap], null, 'the skipped word gets no time');
+    assertEq(missing.timeline.filter(Boolean).map(t => t?.endMsInSegment),
+      a.timeline.map(t => t?.endMsInSegment), 'the initials keep their original timings');
+  }
+  const followed = new PassageAligner(tokenizePassage('A B C and D'));
+  followed.handleEvent(ev('ABC and D', true, 1800));
+  assertEq(followed.matchedCount, 5, 'a connector after the joined span remains spoken');
 
   const b = new PassageAligner(tokenizePassage('Use HTML today.'));
   b.handleEvent(ev('use h t m l today', true, 1800, [
@@ -411,6 +423,7 @@ section('joined and separated initials');
     ['Try L. E. D. today', 'try led today'],
     ['Try L. C. D. today', 'try LXD today'],
     ['Try L. C. D. today', 'try LD today'],
+    ['Try L. and the D. today', 'try LD today'],
     ['Try L. — C. D. today', 'try LCD today'],
     ['Try L, C D today', 'try LCD today'],
     ['Use HTML today', 'use h t l today'],
