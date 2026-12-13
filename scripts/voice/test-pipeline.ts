@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { coachingMeasurements } from '@/convex/coachPrompt';
 import { audioPauses } from '@/services/audio-pauses';
 import { buildWavHeader, wavDurationMs } from '@/services/wav';
 import response from '../fixtures/azure-phoneme-response.json';
@@ -85,6 +86,18 @@ assert.equal(basicGrade.coach.assessmentSource, 'live');
 assert.equal(basicGrade.coach.wordCounts.omitted, alex.omitted.length + 1, 'recognition gaps and actual skips look alike');
 assert.equal(basicGrade.coach.wordCounts.mispronounced, 0);
 assert.equal(basicGrade.coach.weakSounds, undefined);
+const liveCoach = coachingMeasurements(basicGrade.coach);
+assert('wordCounts' in liveCoach && liveCoach.wordCounts.omitted === alex.omitted.length + 1);
+assert.equal(liveCoach.paceWpm, basicGrade.coach.paceWpm);
+for (const key of ['overallScore', 'intonation', 'accuracy', 'fluency', 'completeness', 'weakSounds', 'prosodyFlags']) {
+  assert(!(key in liveCoach), 'live coaching excludes ' + key);
+}
+const freeCoach = coachingMeasurements({
+  ...basicGrade.coach, mode: 'freestyle', transcriptExcerpt: 'Today we', pauseCount: 0, durationSeconds: 1,
+});
+assert('transcriptExcerpt' in freeCoach && freeCoach.transcriptExcerpt === 'Today we');
+assert.equal(freeCoach.pauseCount, 0);
+assert(!('overallScore' in freeCoach || 'wordCounts' in freeCoach || 'challengingWords' in freeCoach));
 assert.equal(recognitionEdits(script.transcript, dropped.transcript).edits, 1);
 const hallucinated = { transcript: alex.reference, confidence: 1 };
 assert.deepEqual(judge(alex, practice(alex, hallucinated).result).missedOmissions.map(w => w.index), alex.omitted);
@@ -396,6 +409,12 @@ assert.equal(azureSummary.totals.basicFlaggedAlternates, 0);
 assert.deepEqual(graded.falseFlags, [{ index: 2, word: 'northern', verdict: 'mispronounced' }]);
 assert.deepEqual(graded.coach.challengingWords, ['northern']);
 assert.equal(graded.coach.weakSounds, undefined, 'a weak word does not imply any particular weak sound');
+const measuredCoach = coachingMeasurements({ ...graded.coach, durationSeconds: 1, overallScore: 87,
+  prosodyFlags: { unexpectedBreaks: 1 }, weakSounds: [{ word: 'northern', phoneme: 'n', score: 25 }] });
+assert(!('overallScore' in measuredCoach || 'intonation' in measuredCoach));
+assert('accuracy' in measuredCoach && measuredCoach.accuracy === graded.coach.accuracy);
+assert.deepEqual(measuredCoach.weakSounds, [{ word: 'northern', phoneme: 'n', score: 25 }]);
+assert.deepEqual(measuredCoach.prosodyFlags, { unexpectedBreaks: 1 });
 assert.equal(detailed.words[0].phonemes?.[0].heard?.[0].phoneme, 's');
 await assert.rejects(assess(run, wav, take.locale, async () => ({})), /Missing word assessment/);
 

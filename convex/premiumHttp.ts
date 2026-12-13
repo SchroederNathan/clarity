@@ -107,7 +107,8 @@ export async function processPremium(ctx: ActionCtx, request: Request, feature: 
     if (feature === 'coach') {
       const data = parsed as z.infer<typeof coach.requestSchema>;
       const generated = streamObject({ model: process.env.AI_COACH_MODEL || 'google/gemini-3.5-flash-lite', system: coach.SYSTEM_PROMPT,
-        prompt: `Create coaching tips for this session:\n${JSON.stringify(data.stats)}`, schema: coach.coachingSchema, maxOutputTokens: 500, maxRetries: 2,
+        prompt: `Create coaching tips from these session measurements.\n${JSON.stringify(coach.coachingMeasurements(data.stats))}`,
+        schema: coach.coachingSchema, maxOutputTokens: 500, maxRetries: 2,
         abortSignal: AbortSignal.timeout(45_000) });
       const stream = new ReadableStream<Uint8Array>({
         async start(controller) {
