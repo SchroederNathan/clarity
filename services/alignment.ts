@@ -1477,6 +1477,20 @@ export class PassageAligner {
     return start;
   }
 
+  // Copy the committed state at Stop. Each recovery supplies its own
+  // insertions and leaves the live word cursor and recording untouched.
+  private copyForScoring(): PassageAligner {
+    const copy = new PassageAligner(this.tokenized);
+    copy.committed = this.committed.slice();
+    copy.committedMatched = this.committedMatched;
+    copy.fillerCount = this.fillerCount;
+    copy.discourseMarkerCount = this.discourseMarkerCount;
+    copy.anchorRef = this.anchorRef;
+    copy.lastCommittedMatch = this.lastCommittedMatch;
+    for (let i = 0; i < this.anchorRef; i++) copy.timeline[i] = this.timeline[i];
+    return copy;
+  }
+
   // One dropout can strand the rest of the reading as extras. Keep earlier
   // decisions and only restore first choices in an otherwise empty gap.
   private recoverLiteralPhrases(tokens: TimedToken[]): PassageAligner {
@@ -1547,15 +1561,11 @@ export class PassageAligner {
       phraseMoves(extras, matches) ?? phraseMoves(extras, matches.filter(m => !m.distant));
     if (!plan?.moves.size) return this;
     const { moves, last } = plan;
-    const recovered = new PassageAligner(this.tokenized);
-    recovered.committed = this.committed.slice();
-    recovered.committedMatched = this.committedMatched + moves.size;
-    recovered.fillerCount = this.fillerCount;
-    recovered.discourseMarkerCount = this.discourseMarkerCount;
+    const recovered = this.copyForScoring();
+    recovered.committedMatched += moves.size;
     recovered.anchorRef = Math.max(this.anchorRef, last + 1);
     recovered.lastCommittedMatch = Math.max(this.lastCommittedMatch, last);
     for (let i = 0; i < recovered.anchorRef; i++) {
-      recovered.timeline[i] = this.timeline[i];
       if (recovered.committed[i] === 'unspoken') recovered.committed[i] = 'skipped';
     }
     let previous = -1;
