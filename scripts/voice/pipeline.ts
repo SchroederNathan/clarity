@@ -108,7 +108,7 @@ type AudioMeasures = { pauseCount: number; longestPauseMs: number; spanMs: numbe
 
 type SpeechEvent = { text: string; afterMatchableIndex: number };
 
-function eventForm(text: string) {
+export function eventForm(text: string) {
   const norm = text.split(/\s+/).map(normalizeToken).join(' ');
   switch (norm) {
     case 'umm':

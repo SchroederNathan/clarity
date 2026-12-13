@@ -2,7 +2,7 @@ import { recommend } from '@/lib/recommendations';
 import { skillProfile } from '@/lib/stats';
 import { RECORD_SCHEMA_VERSION, type SessionRecord } from '@/types/history';
 import type { SessionResult } from '@/types/session';
-import type { assess, Judgment } from './pipeline';
+import { eventForm, type assess, type Judgment } from './pipeline';
 import type { Recording } from './corpus';
 import type { Take } from './speakers';
 
@@ -107,6 +107,27 @@ function assessedTargets(rows: Finding[]) {
   };
 }
 
+// A high rate on a frequent phrase can hide a hesitation sound that the
+// recognizer systematically drops. Keep each normalized form visible,
+// including forms that only occur as false positives.
+function eventForms(rows: Finding[], kind: 'fillers' | 'markers') {
+  const forms = new Map<string, { matched: number; missed: number; extra: number }>();
+  const entry = (text: string) => {
+    const form = eventForm(text);
+    const value = forms.get(form) ?? { matched: 0, missed: 0, extra: 0 };
+    forms.set(form, value);
+    return value;
+  };
+  for (const { judgment } of rows) {
+    const events = judgment.events?.[kind];
+    if (!events) return null;
+    for (const { expected } of events.matched) entry(expected.text).matched++;
+    for (const event of events.missed) entry(event.text).missed++;
+    for (const event of events.extra) entry(event.text).extra++;
+  }
+  return Object.fromEntries([...forms].sort(([a], [b]) => a.localeCompare(b)));
+}
+
 function totals(rows: Finding[]) {
   const sum = (get: (j: Judgment) => number) => rows.reduce((n, row) => n + get(row.judgment), 0);
   const clean = sum(j => j.expected.clean);
@@ -156,6 +177,7 @@ function totals(rows: Finding[]) {
     injectedFillers: sum(j => j.expected.fillers), countedFillers: sum(j => j.coach.fillerCount),
     injectedMarkers: sum(j => j.expected.markers), countedMarkers: sum(j => j.coach.discourseMarkerCount ?? 0),
     fillerEvents: eventTotals('fillers'), markerEvents: eventTotals('markers'),
+    fillerForms: eventForms(rows, 'fillers'), markerForms: eventForms(rows, 'markers'),
     injectedAlternates: sum(j => j.expected.alternates),
     flaggedAlternates: sum(flaggedAlternates),
     pairedTargets: pairedTargets(rows),

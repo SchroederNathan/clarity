@@ -138,7 +138,10 @@ full marks from the reference-guided recognizer.
   event errors even when the totals agree. In `fillerEvents` and
   `markerEvents`, precision divides matched events by all detections,
   and recall divides matched events by all injections. Each speaker and
-  the batch use pooled event counts. `ambiguousLocations` counts cases
+  the batch use pooled event counts. `fillerForms` and `markerForms`
+  show matched, missed and extra events per normalized form. Check these
+  to see whether one phrase accounts for most of the successes or misses.
+  `ambiguousLocations` counts cases
   where an unmatched event falls on the other side of an identical
   reference phrase. For example, an extra “you know” can appear on
   either side of “you know”. These still count as location errors.

@@ -116,6 +116,12 @@ assert.deepEqual(eventSummary.totals.fillerEvents,
   { matched: 2, missed: 1, extra: 1, ambiguousLocations: 0, precision: 2 / 3, recall: 2 / 3 });
 assert.deepEqual(eventSummary.totals.markerEvents,
   { matched: 1, missed: 1, extra: 1, ambiguousLocations: 0, precision: 0.5, recall: 0.5 });
+assert.deepEqual(eventSummary.totals.fillerForms, {
+  'you know': { matched: 1, missed: 0, extra: 0 }, uh: { matched: 1, missed: 1, extra: 1 },
+}, 'a multi-word filler counts once and a spelling variant stays in the same group');
+assert.equal(eventSummary.totals.markerForms?.so.extra, 1, 'unexpected forms remain visible');
+assert.equal(eventSummary.totals.markerForms?.well.missed, 1);
+assert.deepEqual(eventSummary.speakers[1].fillerForms, {});
 assert.equal(eventSummary.speakers[0].markerEvents?.recall, null);
 assert.equal(eventSummary.speakers[1].fillerEvents?.precision, null);
 assert.equal(eventSummary.totals.coverage, null, 'basic feedback has no detailed coverage');
@@ -131,6 +137,9 @@ for (const session of [7, 130]) {
   assert.equal(report.events?.fillers.missed.length, 1);
   assert.equal(report.events?.fillers.extra.length, 1);
   assert.equal(report.coach.fillerCount, report.expected.fillers);
+  const summary = summarize([{ speaker: repeat.speaker, session, judgment: report, path: 'repeat',
+    record: historyRecord(repeat, reading.result, report) }]);
+  assert.equal(summary.totals.fillerForms?.['you know'].missed, 1, 'an ambiguous location stays a miss');
 }
 
 // Replay a captured provider response through slicing, parsing, anchoring and coaching.
