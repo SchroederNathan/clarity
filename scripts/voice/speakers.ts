@@ -26,7 +26,7 @@ export type Take = {
   voice: string;
   locale: string;
   rotatedVoice?: true;
-  pairedOmissions?: true | 'phrase' | 'ending';
+  pairedOmissions?: true | 'phrase' | 'ending' | 'mixed';
   variedContrasts?: true;
   passageId: string;
   reference: string;
@@ -237,10 +237,11 @@ export function generateEndingPair(speaker: Speaker, seed: number, session: numb
 
 function gapReading(
   speaker: Speaker, seed: number, session: number, extract: (typeof extracts)[number],
-  start: number, width: number, kind: 'phrase' | 'ending', random: () => number,
+  start: number, width: number, kind: 'phrase' | 'ending' | 'mixed', random: () => number,
 ): Take {
   const { words, matchableIndices } = tokenizePassage(extract.reference);
-  const omitted = session % 2 ? [] : Array.from({ length: width }, (_, i) => start + i);
+  const skip = kind === 'mixed' ? (session - 1) % 4 >= 2 : session % 2 === 0;
+  const omitted = skip ? Array.from({ length: width }, (_, i) => start + i) : [];
   const wpm = Math.round(speaker.rate[0] + random() * (speaker.rate[1] - speaker.rate[0]));
   let clock = 0;
   const tokens: Take['tokens'] = [];
@@ -283,6 +284,41 @@ export const readingPairs: readonly (readonly string[])[] = [
   ...contrasts, ...contrastGroups.flat(),
   ...Object.entries(alternates).map(([a, b]) => [a, b.toLowerCase()]),
 ];
+
+const leadIns = [
+  'for a moment', 'beside the open window', 'near the front of class',
+  'while the other children found seats', 'as the group settled into their seats',
+  'until the room was quiet enough to hear',
+];
+const readingFrames = [
+  ['The teacher paused', 'and then wrote', 'on the board.'],
+  ['My friend waited', 'and read the word', 'from the last card.'],
+  ['Our tutor stopped', 'before pointing to', 'in the margin.'],
+  ['The volunteer stood', 'before reading the word', 'to the group.'],
+];
+
+/** Four recordings of one prompt isolate the effect of a skip on a
+ * later word change. Choose every randomized detail before either edit. */
+export function generateMixedReading(speaker: Speaker, seed: number, session: number): Take {
+  const group = Math.floor((session - 1) / 4);
+  const order = randomFor('mixed-order/' + speaker.id, seed, 0);
+  const phrase = leadIns[(group + Math.floor(order() * leadIns.length)) % leadIns.length];
+  const random = randomFor('mixed/' + speaker.id, seed, group);
+  const [opening, bridge, ending] = readingFrames[Math.floor(random() * readingFrames.length)];
+  const context = tokenizePassage([opening, phrase, bridge, ending].join(' ')).norms;
+  const choices = readingPairs.filter(pair => pair.every(word => !context.includes(word)));
+  const pair = choices[Math.floor(random() * choices.length)];
+  const side = Math.floor(random() * 2);
+  const reference = [opening, phrase, bridge, pair[side], ending].join(' ');
+  const take = gapReading(speaker, seed, session, { reference, passageId: 'drill-mixed', targetWpm: 150 },
+    opening.split(' ').length, phrase.split(' ').length, 'mixed', random);
+  if (session % 2 === 0) {
+    const target = take.tokens.find(t => t.text === pair[side])!;
+    target.text = pair[1 - side];
+    target.kind = 'substitution';
+  }
+  return take;
+}
 
 const sentences = [
   'The list starts with * and ends with *. Between them I wrote * followed by * and finally * today.',

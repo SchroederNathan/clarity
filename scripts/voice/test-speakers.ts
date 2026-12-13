@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { normalizeToken, tokenizePassage } from '@/lib/passage-text';
 import {
   generateContrast, generateEndingPair, generateGapPair, generateOmissionPair, generateRotatedTake, generateTake,
-  generateVariedContrast, speakers,
+  generateMixedReading, generateVariedContrast, readingPairs, speakers,
 } from './speakers';
 
 assert.equal(new Set(speakers.map((speaker) => speaker.id)).size, 10);
@@ -221,4 +221,39 @@ for (const speaker of speakers) {
     assert.equal(combinations.size, 18);
   }
 }
-console.log('Voice profiles passed (10 speakers, 1,000 seeded takes, 10 contrast, 1,000 omission, 600 gap and 540 ending pairs).');
+for (const speaker of speakers) {
+  for (const seed of [0, 42, 2 ** 32 - 1]) {
+    const lengths = new Set<number>();
+    for (let group = 0; group < 6; group++) {
+      const readings = Array.from({ length: 4 }, (_, i) => generateMixedReading(speaker, seed, 4 * group + i + 1));
+      const [clean, change, skip, both] = readings;
+      const { words, matchableIndices } = tokenizePassage(clean.reference);
+      const swaps = both.tokens.filter(t => t.kind === 'substitution');
+      assert.equal(swaps.length, 1);
+      const target = swaps[0];
+      const gapEnd = both.omitted.at(-1)! + 1;
+      assert(target.index >= gapEnd + 3 && target.index < words.length - 2);
+      assert(readingPairs.some(pair => pair.includes(words[target.index]) && pair.includes(target.text)));
+      assert.notEqual(words[target.index], target.text);
+      lengths.add(both.omitted.length);
+      for (const take of readings) {
+        assert.deepEqual(take, generateMixedReading(speaker, seed, take.session));
+        assert.equal(take.reference, clean.reference);
+        assert.equal(take.voice, speaker.voice);
+        assert.equal(take.wpm, clean.wpm);
+        assert.deepEqual(take.omitted, take === clean || take === change ? [] : skip.omitted);
+        assert.deepEqual(take.tokens.map(t => t.index), matchableIndices.filter(i => !take.omitted.includes(i)));
+        for (const [i, t] of take.tokens.entries()) {
+          const replaced = (take === both || take === change) && t.index === target.index;
+          assert.equal(t.text, replaced ? target.text : words[t.index]);
+          assert.equal(t.kind, replaced ? 'substitution' : 'word');
+          assert.equal(t.startMs, take.tokens[i - 1]?.endMs ?? 0);
+          const original = clean.tokens[t.index];
+          assert.equal(t.endMs - t.startMs, original.endMs - original.startMs);
+        }
+      }
+    }
+    assert.deepEqual([...lengths].sort(), [3, 4, 5, 6, 7, 8]);
+  }
+}
+console.log('Voice profiles passed (10 speakers, 1,000 seeded takes, 10 contrast, 1,000 omission, 600 gap and 540 ending pairs, 180 mixed groups).');
