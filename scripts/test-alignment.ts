@@ -1146,6 +1146,56 @@ section('an otherwise identical alternative can locate one extra hesitation');
   assertEq(c.fillerCount, 0, 'unsafe offsets from partial segment text');
 }
 
+section('a hesitation alternative that needs the next final word');
+{
+  function split(first: string[], second: string[], gap = 0, reference = 'We agree today.') {
+    const a = new PassageAligner(tokenizePassage(reference));
+    let clock = 0;
+    for (const [top, ...others] of [first, second]) {
+      const segments = top.split(' ').map(segment => ({
+        segment, startTimeMillis: clock, endTimeMillis: clock += 250, confidence: 0.96,
+      }));
+      const options = others.map(transcript => ({ transcript, confidence: 0.3 }));
+      applyRecognition(a, [{ transcript: top, segments, confidence: 0.96 }, ...options], true, clock);
+      clock += gap;
+    }
+    return a;
+  }
+  for (const live of [
+    split(['we', 'we uh'], ['agree today']),
+    split(['we'], ['agree today', 'uh agree today']),
+    split(['we', 'we uh'], ['agree today', 'uh agree today']),
+  ]) {
+    const b = live.forScoring();
+    assertEq(b.fillerCount, 1, 'count the boundary once');
+    assertEq(b.committedInsertions.map(i => [i.norm, i.afterMatchableIndex, i.alternativeOnly, i.endMsInSegment]),
+      [['uh', 0, true, null]], 'no invented timing for a supporting alternative');
+    assertEq(b.timeline.map(t => t?.startMsInSegment), [0, 250, 500], 'all matched words keep their times');
+    assertEq(live.fillerCount, 0, 'the original live count stays independent');
+  }
+  for (const a of [
+    split(['we', 'we uh'], ['agree today', 'um agree today']),
+    split(['we', 'we uh'], ['agree today', 'agree um today']),
+    split(['we', 'we uh'], ['agree today'], 1600),
+    split(['we', 'we uh'], ['agreed today']),
+    split(['we', 'we uh'], ['agree today'], 0, 'We both agree today.'),
+    split(['we', 'we uh'], ['agree today'], 0, 'We agree today. We agree later.'),
+  ]) assert(a.forScoring() === a, 'do not invent evidence across a conflict, pause, fuzzy word or gap');
+  const mixed = split(['we', 'we uh'], ['agree say best again', 'agree say vest again'], 0,
+    'We agree. Say west again.');
+  assertEq(mixed.forScoring().fillerCount, 1, 'a separate word alternative does not hide a boundary event');
+  assertEq(mixed.forScoring().timeline[3]?.alternatives, ['vest'], 'keep the word alternative on its original token');
+  const cumulative = split(['we', 'we uh'], ['agree today']);
+  cumulative.handleEvent(ev('agree today again', true, 1000, ['agree', 'today', 'again'].map((segment, i) => ({
+    segment, startTimeMillis: 250 + i * 250, endTimeMillis: 500 + i * 250, confidence: 0.96,
+  }))));
+  assert(cumulative.forScoring() === cumulative, 'do not reuse alternative offsets after a cumulative revision');
+  const reset = split(['we', 'we uh'], ['agree today']);
+  reset.reset();
+  reset.handleEvent(ev('we agree today', true));
+  assertEq(reset.forScoring().fillerCount, 0, 'no alternatives from an earlier reading');
+}
+
 section('single-word alternatives stay anchored to the selected transcript');
 {
   const transcript = 'Say best again';

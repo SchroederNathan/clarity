@@ -614,6 +614,9 @@ export class PassageAligner {
   // A recognizer may finalize "you know" before the words that disambiguate it.
   private finalTokens: TimedToken[] | null = [];
   private finalBoundaries: number[] = [];
+  private readonly finalHesitations = new Map<number, AlternativeHesitation['form']>();
+  private readonly finalAlternatives = new Map<number, string[]>();
+  private cumulativeFinal = false;
 
   fillerCount = 0;
   /** Ambiguous markers in committed insertions. Not part of any score. */
@@ -1247,9 +1250,11 @@ export class PassageAligner {
     const saved = this.finalTokens;
     if (!saved || !tokens.length) return;
     const start = this.pendingStart(tokens);
-    // Never replace reranked results, lose alternative evidence or merge
-    // clocks after an interruption. Cap the quadratic alignment at Stop.
-    if (event.nativeTop || event.wordAlternatives?.size || event.hesitations?.length ||
+    this.cumulativeFinal ||= start > 0;
+    // A cumulative alternative might revise evidence already committed.
+    // Do not replace reranked results or merge clocks across interruptions.
+    if (event.nativeTop || (this.cumulativeFinal && (this.finalAlternatives.size || this.finalHesitations.size ||
+        event.wordAlternatives?.size || event.hesitations?.length)) ||
         (start > 0 && (start !== this.anchorTokens.length || this.anchorTokens.some((t, i) =>
           t.norm !== tokens[i].norm || t.startMs !== tokens[i].startMs || t.endMs !== tokens[i].endMs ||
           t.confidence !== tokens[i].confidence))) ||
@@ -1276,6 +1281,18 @@ export class PassageAligner {
       saved.push({ ...token, startMs, endMs });
     }
     if (boundary && saved.length > boundary) this.finalBoundaries.push(boundary);
+    // Alternative offsets refer to normalized tokens in this phrase, even
+    // when one of the anchors is in the previous or next callback.
+    for (const [i, readings] of event.wordAlternatives ?? []) this.finalAlternatives.set(boundary + i, readings);
+    for (const { index, form } of event.hesitations ?? []) {
+      const slot = boundary + index;
+      const old = this.finalHesitations.get(slot);
+      if ((old && old !== form) || this.finalHesitations.has(slot - 1) || this.finalHesitations.has(slot + 1)) {
+        this.finalTokens = null;
+        return;
+      }
+      this.finalHesitations.set(slot, form);
+    }
   }
 
   // A repeated first word ("you know you had") can leave the last two
@@ -1325,8 +1342,11 @@ export class PassageAligner {
   // A recognizer may finalize each word after a skip separately. None
   // alone can cross the gap. Only reclaim literal extras with a close,
   // exact neighbour. Keep all earlier matches and real replacements.
-  private recoversPhrase(joined: PassageAligner): boolean {
-    if (joined.matchedCount <= this.matchedCount) return false;
+  private recoversPhrase(joined: PassageAligner, boundaryHesitation: boolean): boolean {
+    const newHesitation = boundaryHesitation && joined.fillerCount > this.fillerCount &&
+      joined.committedInsertions.filter(t => t.alternativeOnly).length >
+      this.committedInsertions.filter(t => t.alternativeOnly).length;
+    if (joined.matchedCount <= this.matchedCount && !newHesitation) return false;
     const available = new Map(this.committedInsertions.filter(t => !t.substitution && !t.filler)
       .map(t => [t.startMsInSegment, t]));
     for (const [i, prior] of this.timeline.entries()) {
@@ -1343,8 +1363,10 @@ export class PassageAligner {
             !(right?.matchKind === 'exact' && right.startMsInSegment! - hit.endMsInSegment! < PAUSE_MIN_MS)) return false;
       }
     }
-    return this.committedInsertions.every(t => !t.substitution || joined.committedInsertions.some(s =>
-      s.substitutionMatchableIndex === t.substitutionMatchableIndex && s.startMsInSegment === t.startMsInSegment));
+    return this.committedInsertions.every(t => !(t.substitution || t.filler) || joined.committedInsertions.some(s =>
+      s.norm === t.norm && s.substitutionMatchableIndex === t.substitutionMatchableIndex &&
+      s.filler === t.filler && s.startMsInSegment === t.startMsInSegment &&
+      (!t.alternativeOnly || (s.alternativeOnly && s.afterMatchableIndex === t.afterMatchableIndex))));
   }
 
   /** Use the completed reading only for scoring, leaving the live cursor alone. */
@@ -1355,15 +1377,20 @@ export class PassageAligner {
     const extra = tokens.length > this.totalMatchable && this.hasSplitExtra(tokens);
     const stranded = this.matchedCount < this.totalMatchable &&
       this.committedInsertions.some(t => !t.filler && !t.substitution);
-    if (!contrasts?.size && !extra && !stranded) return this;
+    const hesitations = Array.from(this.finalHesitations, ([index, form]) => ({ index, form }))
+      .filter(({ index }) => !this.finalBoundaries.includes(index) ||
+        tokens[index].startMs - tokens[index - 1].endMs < PAUSE_MIN_MS);
+    const boundaryHesitation = hesitations.some(h => this.finalBoundaries.includes(h.index));
+    if (!contrasts?.size && !extra && !stranded && !boundaryHesitation) return this;
     const joined = new PassageAligner(this.tokenized);
     joined.handleEvent({
       isFinal: true, atActiveMs: tokens.at(-1)!.endMs, transcript: tokens.map(t => t.raw).join(' '),
+      hesitations, wordAlternatives: this.finalAlternatives,
       segments: tokens.map(t => ({
         segment: t.raw, startTimeMillis: t.startMs, endTimeMillis: t.endMs, confidence: t.confidence,
       })),
     });
-    if (stranded && this.recoversPhrase(joined)) return joined;
+    if ((stranded || boundaryHesitation) && this.recoversPhrase(joined, boundaryHesitation)) return joined;
     if (contrasts?.size) {
       // Keep every unrelated match and previously localized replacement.
       const prior = new Map(this.committedInsertions.map(i => [i.substitutionMatchableIndex, i.norm]));
@@ -1438,6 +1465,9 @@ export class PassageAligner {
   reset(): void {
     this.finalTokens = [];
     this.finalBoundaries = [];
+    this.finalHesitations.clear();
+    this.finalAlternatives.clear();
+    this.cumulativeFinal = false;
     this.committed = new Array(this.refNorms.length).fill('unspoken');
     this.timeline.fill(null);
     this.committedInsertions.length = 0;
