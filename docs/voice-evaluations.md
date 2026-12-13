@@ -310,6 +310,16 @@ basic alignment intact. For a specific sound correction, the first
 phoneme candidate must score higher than every other candidate. Tied
 or out-of-order winners provide no reliable sound name.
 
+For a one-syllable word, the two recognizers can agree on the first
+consonant even when they disagree on the ending. For example, hearing
+“beaks” for “peak” can support a correction from /b/ to /p/. This
+requires a single replacement in the original transcript between two
+exact first choices. The timed words must overlap by at least half the
+longer duration. The first sound must be the only lowest score among
+at least three named sounds, and the leading candidate must beat the
+expected sound by at least 40 points. Clarity identifies only that
+consonant and keeps the provider's word score.
+
 ## Read the metrics
 
 - **Word error rate** divides transcript edits by the number of intended

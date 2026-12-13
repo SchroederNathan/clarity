@@ -682,6 +682,45 @@ section('detailed scoring cross-checks recognition and sound evidence');
   ] })), null, 'two equally weak sounds cannot identify one target');
   assertEq(check('ship', assessed).status, 'good', 'a phoneme alternative alone is inconclusive');
   assertEq(check('shop', assessed).status, 'good', 'wrong vowel alternative cannot corroborate the live word');
+  // The recognizer can disagree on the ending, yet both engines can
+  // independently identify the same change at the start of a word.
+  const peak = tokenizePassage('Say peak again.');
+  const initialP = { Phoneme: 'p', AccuracyScore: 28,
+    NBestPhonemes: [{ Phoneme: 'b', Score: 98 }, { Phoneme: 'p', Score: 12 }] };
+  const peakAudio = { ...assessed, Word: 'peak', Offset: 11_000_000, Duration: 7_000_000,
+    Syllables: [{ Syllable: 'pik', Grapheme: 'peak', AccuracyScore: 80 }],
+    Phonemes: [initialP, { Phoneme: 'i', AccuracyScore: 94 }, { Phoneme: 'k', AccuracyScore: 82 }] };
+  const beginning = (data: object, confidence = 0.8, first?: string, spoken = 'beaks') =>
+    result('Say ' + spoken + ' again', [data], peak, confidence, first).words[1];
+  const disputed = beginning(peakAudio);
+  assertEq(disputed.status, 'mispronounced', 'isolated replacement with a corroborated initial consonant');
+  assertEq(disputed.score, 94, 'retain the original assessment');
+  assertEq(disputed.contrastIndex, 0, 'the correction only identifies the first consonant');
+  assertEq(focusPhoneme(disputed)?.heard?.[0].phoneme, 'b', 'the named first choice agrees with the replacement');
+  assertEq(beginning(peakAudio, 0.8, undefined, 'peak').status, 'good', 'an unchanged control stays clear');
+  assertEq(beginning(peakAudio, 0.8, undefined, 'leaks').status, 'good', 'different first consonant');
+  assertEq(beginning(peakAudio, 0.8, undefined, 'baking').status, 'good', 'do not infer a longer word from its onset');
+  assertEq(beginning(peakAudio, 0.49).status, 'good', 'uncertain live replacement');
+  assertEq(beginning(peakAudio, 0.8, 'Say peak again').status, 'good', 'only a reranked replacement');
+  assertEq(result('Say beaks again', [peakAudio], peak, 0.95, undefined, ['Say peak again']).words[1].status,
+    'good', 'the expected word survives among the other readings');
+  assertEq(beginning(peakAudio, 0.8, 'They beaks again').status, 'good', 'only a reranked anchor');
+  assertEq(beginning({ ...peakAudio, Offset: 3_000_000 }).status, 'good', 'unrelated audio interval');
+  assertEq(beginning({ ...peakAudio, Duration: 0 }).status, 'good', 'untimed sound');
+  assertEq(beginning({ ...peakAudio, Syllables: [] }).status, 'good', 'no syllable evidence');
+  assertEq(beginning({ ...peakAudio, Syllables: [...peakAudio.Syllables, ...peakAudio.Syllables] }).status,
+    'good', 'do not infer a multisyllable word from its onset');
+  for (const [name, first] of [
+    ['strong sound', { ...initialP, AccuracyScore: 80 }],
+    ['narrow margin', { ...initialP, NBestPhonemes: [{ Phoneme: 'b', Score: 98 }, { Phoneme: 'p', Score: 65 }] }],
+    ['tied alternatives', { ...initialP, NBestPhonemes: [{ Phoneme: 'b', Score: 98 }, { Phoneme: 'f', Score: 98 }] }],
+    ['no symbol', { ...initialP, Phoneme: '' }],
+  ] as const) {
+    assertEq(beginning({ ...peakAudio, Phonemes: [first, ...peakAudio.Phonemes.slice(1)] }).status,
+      'good', 'an ambiguous beginning stays clear with ' + name);
+  }
+  assertEq(beginning({ ...peakAudio, Phonemes: [initialP, { Phoneme: 'i', AccuracyScore: 28 }, peakAudio.Phonemes[2]] })
+    .status, 'good', 'two equally weak sounds cannot localize a change');
   const unnamed = { ...assessed, Phonemes: assessed.Phonemes.map(p => ({ AccuracyScore: p.AccuracyScore })) };
   assertEq(check('sheep', unnamed).status, 'good', 'a fuzzy match plus unnamed sounds cannot identify the vowel');
   assertEq(result('Say sheep again', [unnamed], ship, 0.9).words[1].status,

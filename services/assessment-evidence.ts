@@ -17,6 +17,36 @@ const vowelSymbols: Record<string, readonly string[]> = {
   u: ['ʌ', 'ʊ', 'u'], ee: ['i', 'iː'], ea: ['i', 'iː', 'ɛ'], oa: ['oʊ', 'əʊ'],
 };
 
+const consonantFamilies = [
+  ['p', 'b'], ['t', 'd'], ['k', 'g'], ['f', 'v'], ['s', 'z', 'ʃ'], ['tʃ', 'dʒ'],
+  ['l', 'ɹ'], ['v', 'w'], ['v', 'b'], ['θ', 's', 't', 'f'],
+];
+
+function consonantContrast(from: string, to: string) {
+  return from !== to && consonantFamilies.some(group => group.includes(from) && group.includes(to));
+}
+
+// An isolated replacement may include an extra ending, as in "beaks"
+// for "peak". Only name the initial consonant when both engines agree
+// on that change and it is the single weakest sound in one syllable.
+function namedInitial(word: MappedWord, expected: string, heard: string) {
+  const sounds = word.phonemes;
+  if (word.syllables?.length !== 1 || !sounds || sounds.length < 3 ||
+      sounds.length !== word.soundScores?.length) return false;
+  const first = sounds[0], best = first.heard?.[0];
+  const score = first.score;
+  if (score == null || score < 0 || score >= 80 || !best || best.score < 80 ||
+      !sounds.slice(1).every(s => s.score != null && s.score > score && s.score <= 100)) return false;
+  const prior = first.heard?.find(p => p.phoneme === first.phoneme);
+  if (best.score - (prior?.score ?? 0) < 40 || !consonantContrast(first.phoneme, best.phoneme)) return false;
+  const initial = (text: string) => {
+    if (!/^[a-z]{3,}$/.test(text)) return;
+    const [sound, vowel, ...ending] = soundSlots(text.replace(/^wh(?=[aei])/, 'w'));
+    if (vowel && /^[aeiou]/.test(vowel) && !ending.some(s => /^[aeiou]/.test(s))) return sound;
+  };
+  return initial(expected) === first.phoneme && initial(heard) === best.phoneme;
+}
+
 // Return the position that explains the verdict. A different sound in
 // the same word can have a lower numeric score (ship → sheep, weak /p/).
 function contrastSlot(
@@ -57,11 +87,7 @@ function contrastSlot(
   // changed spelling alone are not evidence of a pronunciation problem.
   const score = word.soundScores[slot];
   if (score == null || score >= 80) return;
-  const families = [
-    ['p', 'b'], ['t', 'd'], ['k', 'g'], ['f', 'v'], ['s', 'z', 'ʃ'], ['tʃ', 'dʒ'],
-    ['l', 'ɹ'], ['v', 'w'], ['v', 'b'], ['θ', 's', 't', 'f'],
-  ];
-  const consonant = families.some(group => group.includes(from) && group.includes(to));
+  const consonant = consonantContrast(from, to);
   if (tentative) {
     // Without IPA a tentative live change needs a consonant contrast at
     // the single weakest sound. A tie cannot pinpoint the change.
@@ -211,8 +237,15 @@ export function reconcileAssessment(
           const candidate = contrastSlot(word, norms[display], alt, { tentative: true, anchoredFuzzy: true });
           if (candidate != null) slots.add(candidate);
         }
+        if (slots.size > 1) continue;
         if (slots.size === 1) slot = slots.values().next().value;
       }
+      if (slot == null && independentAnchors && substitute?.firstChoiceReplacement &&
+          substitute.confidence != null && substitute.confidence >= 0.5 && substitute.confidence <= 1 &&
+          substitute.startMsInSegment != null && substitute.endMsInSegment != null &&
+          overlapsAttempt(word, substitute.startMsInSegment, substitute.endMsInSegment, chunk.startMs) &&
+          ![-2, -1, 1, 2].some(offset => norms[matchableIndices[m + offset]] === disputed) &&
+          namedInitial(word, norms[display], disputed)) slot = 0;
       if (slot != null) {
         mapped.words.set(display, {
           ...word, verdict: 'mispronounced', ...(word.phonemes ? { contrastIndex: slot } : {}),

@@ -128,6 +128,8 @@ export type CommittedInsertion = {
   substitution?: boolean;
   /** Exact replaced position, even across successive skips or replacements. */
   substitutionMatchableIndex?: number;
+  /** This word alone replaced the same position in the recognizer's first choice. */
+  firstChoiceReplacement?: true;
   /** Other native readings of an isolated spoken replacement. */
   alternatives?: string[];
   /** Only an alternative supplied this sound. It has no independent timing. */
@@ -1320,9 +1322,13 @@ export class PassageAligner {
           const discourseMarker = !entry.substitution && !fillerAt[j] && DISCOURSE_MARKERS.has(entry.token.norm);
           if (discourseMarker) this.discourseMarkerCount++;
           const alternatives = entry.substitution && run.length === 1 && options?.get(entry.token);
+          const position = entry.substitutionMatchableIndex;
+          const firstChoiceReplacement = position != null && run.length === 1 &&
+            (!first || replacements.get(position) === entry.token.norm);
           this.committedInsertions.push({
             norm: entry.token.norm,
             raw: entry.token.raw,
+            ...(firstChoiceReplacement ? { firstChoiceReplacement: true } : {}),
             ...(alternatives ? { alternatives } : {}),
             ...(entry.token.confidence != null ? { confidence: entry.token.confidence } : {}),
             segmentIndex: this.segmentIndex,
