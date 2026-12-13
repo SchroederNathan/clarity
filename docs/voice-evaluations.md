@@ -207,6 +207,16 @@ limit including padding. Including audio never gives a disputed word
 basic credit. It can change the reference or clip and make a saved
 assessment ineligible for comparison.
 
+If only part of a reading gets a detailed assessment, the word breakdown
+shows how many words it covered. A word marked `basicOnly` retains its
+transcript verdict. It cannot count as a clear pronunciation. An explicit
+omission still counts as assessed even without a numeric score.
+
+When a spoken word lacks a usable interval or a clip fails partway
+through a reading, Clarity keeps the full reading's basic pace and pause
+measurements. Missing assessment rows do not establish silence. Playback
+remains available for words with valid times.
+
 File recognition records no interim results or callback arrival times.
 Replay estimates arrival from the last timed word or, for an untimed phrase,
 its relative position in the recording. Word times are never filled in from

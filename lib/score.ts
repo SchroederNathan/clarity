@@ -201,7 +201,7 @@ export function focusSkill(window: Record<SkillKey, SkillEstimate>): SkillKey | 
   return known.reduce((low, key) => (window[key].value < window[low].value ? key : low), known[0]);
 }
 
-/** Share of reference words spoken cleanly, 0–100 — the raw measure behind the
+/** Share of reference words without a flag, 0–100 — the raw measure behind the
  * Articulation caption. null when no reference words were assessed (freestyle). */
 export function cleanWordPct(counts: WordCounts): number | null {
   const assessed = counts.good + counts.mispronounced + counts.omitted;
@@ -213,7 +213,7 @@ export function cleanWordPct(counts: WordCounts): number | null {
  * actually measured in. Any of them may be null when the window had no eligible
  * session. */
 export type RawMeasures = {
-  /** Share of reference words spoken cleanly, 0–100. */
+  /** Share of reference words without a flag, including transcript matches. */
   cleanPct: number | null;
   avgWpm: number | null;
   targetWpm: number | null;
@@ -239,7 +239,7 @@ export function skillCaptions(
   framing: 'window' | 'session',
 ): Partial<Record<SkillKey, string>> {
   const out: Partial<Record<SkillKey, string>> = {};
-  if (raw.cleanPct != null) out.accuracy = `${raw.cleanPct}% of words clean`;
+  if (raw.cleanPct != null) out.accuracy = `No flags on ${raw.cleanPct}% of words`;
   if (raw.avgWpm != null && raw.targetWpm != null) {
     out.pace = `${Math.round(raw.avgWpm)} wpm · target ${Math.round(raw.targetWpm)}`;
   }

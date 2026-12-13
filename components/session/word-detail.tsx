@@ -39,6 +39,11 @@ function ipa(symbol: string): string {
  * copy fall back to talking about the word as a whole.
  */
 function guidance(word: ResultWord, canCompare: boolean, source: WordDetailProps['source']): string {
+  if (word.basicOnly) {
+    return word.status === 'good'
+      ? 'The transcript matched this word. Pronunciation feedback is unavailable.'
+      : 'The transcript missed this word. You may have said it. Listen to the line and try again.';
+  }
   if (word.status === 'omitted') {
     if (source === 'live') return 'Clarity couldn’t match this word. Listen to it, then try the line again.';
     return 'You skipped this word. Hear it, then read the line again.';
