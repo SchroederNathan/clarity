@@ -10,6 +10,7 @@ import { selectAppleRecognition } from './apple';
 import { azureAssessor, requestBudget } from './azure';
 import { loadCorpus } from './corpus';
 import { practice, scriptedSpeech } from './pipeline';
+import { verifyRender } from './render';
 import { generateTake, speakers } from './speakers';
 
 // Apple reported "UMU" and a lower-confidence, timed "UM you" over the
@@ -72,6 +73,8 @@ try {
   assert.notEqual(cli('--speaker', 'missing').status, 0);
   assert.notEqual(cli('--sessions', '0').status, 0);
   assert.notEqual(cli('--azure', '--corpus', 'any.json').status, 0);
+  assert.match(cli('--verify-render').stderr, /requires --audio/);
+  assert.match(cli('--corpus', 'any.json', '--verify-render').stderr, /only accepts --strict/);
 
   // Simulate a scoring regression against a previously saved answer key.
   const first = join(dir, folder, 'olivia-00001');
@@ -121,6 +124,22 @@ try {
   wav.set(buildWavHeader({ channels: 1, sampleRate: 16000, bitsPerSample: 16 }, wav.length - 44));
   new Int16Array(wav.buffer, 44).fill(2000, 8_000);
   const input = { take, recognition, wavHash: createHash('sha256').update(wav).digest('hex'), azure: true };
+  const samples = [wav.slice(0, -2), wav, wav.slice()];
+  const hashes = join(dir, 'render-hashes');
+  const verified = verifyRender(take, hashes, () => samples.shift()!);
+  assert.equal(verified.renderHashes.length, 3);
+  assert.equal(verified.seenBefore, false);
+  assert.notEqual(verified.renderHashes[0], input.wavHash);
+  assert.deepEqual(verified.renderHashes.slice(1), [input.wavHash, input.wavHash]);
+  assert.deepEqual(verified.wav, wav);
+  const repeated = verifyRender(take, hashes, () => wav);
+  assert.equal(repeated.seenBefore, true, 'the waveform recurs independently of any judgment');
+  assert.equal(repeated.renderHashes.length, 1);
+  assert.equal(verifyRender({ ...take, session: 99 }, hashes, () => wav).renderHashes.length, 2,
+    'a different script has no prior observations');
+  let renders = 0;
+  assert.throws(() => verifyRender(take, hashes, () => Uint8Array.of(++renders)), /Inconsistent render/);
+  assert.equal(renders, 8, 'never keep retrying inconsistent synthesis');
 
   // Exercise the human-control probe with a local PCM fixture and a
   // known transcript. Inserting "the" has only one possible location.

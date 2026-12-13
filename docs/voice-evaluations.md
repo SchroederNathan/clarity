@@ -175,7 +175,15 @@ full marks from the reference-guided recognizer.
 Apple runs require Apple silicon, macOS 26 or later, a matching Swift SDK
 and an installed English (US) SpeechTranscriber model. Synthesis uses the
 system `say` voices and FFmpeg for tempo correction. All files are mono
-16 kHz PCM16 WAVs. The bridge requests the app's English (US) locale and
+16 kHz PCM16 WAVs. The fixed audio smoke test uses `--verify-render`.
+It requires a newly synthesized WAV to match another render of the same
+take. The last 32 hashes per take survive across runs in
+`output/voice-eval/render-hashes/`. Each case records the current hashes
+and whether the match came from a previous batch. The test fails before
+scoring if eight renders find no match. Recognition runs once. Ordinary
+audio batches use the first render unless you include this flag.
+
+The bridge requests the app's English (US) locale and
 vocabulary hints. Apple's file transcriber may ignore hints. The runner saves
 up to five native alternatives for each final phrase. It uses Practice's
 passage-aware selector on those phrases, then compares the combined result

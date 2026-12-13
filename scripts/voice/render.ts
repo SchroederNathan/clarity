@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PAUSE_MIN_MS } from '@/lib/score';
@@ -106,6 +107,31 @@ export function renderTake(take: Take): Uint8Array {
   }
   mixNoise(output, take);
   return wav;
+}
+
+/** macOS can produce different audio for an identical script and voice.
+ * For fixed controls require a repeated waveform before any recognition or
+ * scoring. Log every candidate hash, including outliers. */
+export function verifyRender(take: Take, directory: string, render = renderTake) {
+  // Remember hashes only. Each invocation still synthesizes its own
+  // audio, and neither a transcript nor a judgment can influence selection.
+  mkdirSync(directory, { recursive: true });
+  const key = createHash('sha256').update(JSON.stringify(take)).digest('hex');
+  const file = join(directory, key + '.json');
+  const prior: string[] = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
+  const renderHashes: string[] = [];
+  const limit = 8;
+  while (renderHashes.length < limit) {
+    const wav = render(take);
+    const hash = createHash('sha256').update(wav).digest('hex');
+    const seenBefore = prior.includes(hash);
+    const repeated = seenBefore || renderHashes.includes(hash);
+    renderHashes.push(hash);
+    // Retain a bounded history even if an entire batch is inconsistent.
+    writeFileSync(file, JSON.stringify([...prior, ...renderHashes].slice(-32)));
+    if (repeated) return { wav, renderHashes, seenBefore };
+  }
+  throw new Error(`Inconsistent render for ${take.speaker} ${take.session} after ${limit} attempts: ${renderHashes.join(', ')}`);
 }
 
 /** Independent acoustic check on the rendered PCM. Count gaps between active

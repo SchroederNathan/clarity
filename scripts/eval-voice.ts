@@ -7,7 +7,7 @@ import { captureApple, compileApple, selectAppleRecognition, type AppleRecognize
 import { azureAssessor, azureConfig, requestBudget } from './voice/azure';
 import { loadCorpus, type Recording } from './voice/corpus';
 import { assess, judge, practice, recognitionEdits, scriptedSpeech } from './voice/pipeline';
-import { measureAudio, renderTake } from './voice/render';
+import { measureAudio, renderTake, verifyRender } from './voice/render';
 import { historyRecord, summarize, type Finding } from './voice/report';
 import { generateContrast, generateTake, speakers, type Take } from './voice/speakers';
 
@@ -19,7 +19,7 @@ const { values } = parseArgs({
     session: { type: 'string' }, audio: { type: 'boolean' }, azure: { type: 'boolean' },
     corpus: { type: 'string' }, replay: { type: 'string' }, strict: { type: 'boolean' }, help: { type: 'boolean' },
     reassess: { type: 'string' }, retranscribe: { type: 'string' }, 'max-requests': { type: 'string' },
-    contrasts: { type: 'boolean' },
+    contrasts: { type: 'boolean' }, 'verify-render': { type: 'boolean' },
   },
 });
 if (values.help) {
@@ -31,6 +31,7 @@ bun run eval:voice --reassess <synthetic audio directory> --azure --max-requests
 
 Default: fresh seed, five transcript sessions per speaker.
 --audio   Synthesize WAVs and run local macOS recognition.
+--verify-render  Require two identical renders before scoring each synthetic WAV.
 --contrasts  Pair each voice's clean read with five similar-sounding word swaps.
 --corpus  Run local recognition on labeled human WAV recordings.
 --retranscribe  Run Apple recognition on saved WAVs locally in a new directory.
@@ -57,6 +58,8 @@ type Input = {
   recognition?: LiveRecognitionHypothesis;
   recognizer?: AppleRecognizer;
   wavHash?: string;
+  renderHashes?: string[];
+  matchedPreviousRender?: boolean;
   azure?: boolean;
 };
 
@@ -132,6 +135,7 @@ function plan() {
     return { name: 'human', size: cases.length, audio: true, cases };
   }
   if (values.azure && !values.audio) throw new Error('--azure requires --audio');
+  if (values['verify-render'] && !values.audio) throw new Error('--verify-render requires --audio');
   if (values.azure) azureConfig();
   if (values.sessions !== undefined && values.session !== undefined) throw new Error('Use either --session or --sessions');
   const seed = values.seed === undefined ? randomInt(2 ** 32) : number(values.seed, 0, 2 ** 32 - 1);
@@ -215,7 +219,15 @@ async function main() {
       const input: Input = { take };
       let wav: Uint8Array | undefined;
       if (binary) {
-        wav = 'file' in item ? readFileSync(item.file) : renderTake(item.take);
+        if ('file' in item) wav = readFileSync(item.file);
+        else if (values['verify-render']) {
+          const verified = verifyRender(item.take, join(root, 'render-hashes'));
+          wav = verified.wav;
+          input.renderHashes = verified.renderHashes;
+          input.matchedPreviousRender = verified.seenBefore;
+          const source = verified.seenBefore ? 'prior batch' : 'this batch';
+          console.log(`${take.speaker} ${take.session}  repeated WAV from ${source} on render ${verified.renderHashes.length}`);
+        } else wav = renderTake(item.take);
         measureAudio(wav); // validate before passing the file to macOS
         const file = join(path, 'recording.wav');
         writeFileSync(file, wav);
