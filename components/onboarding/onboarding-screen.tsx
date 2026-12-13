@@ -33,7 +33,8 @@ export type OnboardingScreenProps = {
  * with the keyboard frame-for-frame instead of hiding behind it. The offset
  * replaces the safe-area padding with the same gap as the horizontal inset.
  *
- * The pager moves this whole page as one unit, without staggered entrances.
+ * At accessibility sizes the actions scroll with the question so a multi-line
+ * button and its secondary action can never cover the entire viewport.
  */
 export function OnboardingScreen({
   title,
@@ -50,11 +51,17 @@ export function OnboardingScreen({
   const headerHeight = use(OnboardingHeaderHeightContext);
   const insets = useScreenInsets();
   const { width: windowWidth, fontScale } = useWindowDimensions();
+  const scrollActions = fontScale >= onboarding.accessibilityFontScale;
+  const centerAboveKeyboard = centered && !scrollActions;
   const sideSlack = Math.max(0, (windowWidth - onboarding.contentWidth) / 2);
   const safeLeft = Math.max(0, insets.left - sideSlack);
   const safeRight = Math.max(0, insets.right - sideSlack);
   const bottomPad = Math.max(insets.bottom, spacing.lg);
   const [ctaHeight, setCtaHeight] = useState(0);
+  const overlayHeight = scrollActions ? 0 : ctaHeight;
+  const keyboardOffset = scrollActions
+    ? spacing.xxl
+    : Math.max(0, ctaHeight - bottomPad + spacing.xxl) + CHROME_BLUR_BLEED;
   // The same math as `KeyboardStickyView` (keyboard height, negative when
   // open, plus the `opened` offset), clamped so the CTA never moves DOWN.
   // Android reports a floating keyboard, a hardware keyboard, or Gboard's
@@ -74,35 +81,41 @@ export function OnboardingScreen({
   // Resize the centered viewport with the CTA so the question stays centered
   // above it while typing. Long choice screens keep keyboard-aware scrolling.
   const centeredViewportStyle = useAnimatedStyle(() => ({
-    marginBottom: centered
+    marginBottom: centerAboveKeyboard
       ? -Math.min(0, height.value + interpolate(progress.value, [0, 1], [0, bottomPad - spacing.xxl]))
       : 0,
   }));
+  const actions = (
+    <>
+      <PrimaryButton title={ctaTitle} onPress={onContinue} disabled={ctaDisabled} />
+      {footer}
+    </>
+  );
   // Fabric can reuse pre-resize text bounds on the next scroll. Recreate the
   // native layout here, below the step that owns the user's draft and choices.
   return (
     <View key={fontScale} style={styles.screen}>
       <Animated.View style={[styles.screen, centeredViewportStyle]}>
         <KeyboardAwareScrollView
-          enabled={!centered}
-          bottomOffset={Math.max(0, ctaHeight - bottomPad + spacing.xxl) + CHROME_BLUR_BLEED}
+          enabled={!centerAboveKeyboard}
+          bottomOffset={keyboardOffset}
           contentContainerStyle={[
             styles.content,
             centered && styles.centeredContent,
             {
               paddingTop: headerHeight + (centered ? spacing.xxl : spacing.xxxl),
-              paddingBottom: ctaHeight + spacing.xxl,
+              paddingBottom: scrollActions ? bottomPad : ctaHeight + spacing.xxl,
               paddingLeft: safeLeft + spacing.xxl,
               paddingRight: safeRight + spacing.xxl,
             },
           ]}
-          scrollIndicatorInsets={{ top: headerHeight, bottom: ctaHeight }}
+          scrollIndicatorInsets={{ top: headerHeight, bottom: overlayHeight }}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="interactive"
-          showsVerticalScrollIndicator={false}>
+          showsVerticalScrollIndicator={scrollActions}>
           <View style={styles.heading}>
             <ThemedText
-              variant={centered ? 'title' : 'largeTitle'}
+              variant={centered || scrollActions ? 'title' : 'largeTitle'}
               style={centered && styles.centeredText}
               accessibilityRole="header">
               {title}
@@ -119,29 +132,31 @@ export function OnboardingScreen({
               {note}
             </ThemedText>
           ) : null}
+          {scrollActions ? <View style={styles.inlineActions}>{actions}</View> : null}
         </KeyboardAwareScrollView>
       </Animated.View>
-      <Animated.View pointerEvents="box-none" style={[styles.ctaOverlay, stickyStyle]}>
-        <ProgressiveBlur
-          direction="bottom"
-          tint={scheme}
-          style={[StyleSheet.absoluteFill, { top: -CHROME_BLUR_BLEED }]}
-        />
-        <View
-          pointerEvents="box-none"
-          onLayout={(event) => setCtaHeight(event.nativeEvent.layout.height)}
-          style={[
-            styles.cta,
-            {
-              paddingBottom: bottomPad,
-              paddingLeft: safeLeft + spacing.xxl,
-              paddingRight: safeRight + spacing.xxl,
-            },
-          ]}>
-          <PrimaryButton title={ctaTitle} onPress={onContinue} disabled={ctaDisabled} />
-          {footer}
-        </View>
-      </Animated.View>
+      {!scrollActions ? (
+        <Animated.View pointerEvents="box-none" style={[styles.ctaOverlay, stickyStyle]}>
+          <ProgressiveBlur
+            direction="bottom"
+            tint={scheme}
+            style={[StyleSheet.absoluteFill, { top: -CHROME_BLUR_BLEED }]}
+          />
+          <View
+            pointerEvents="box-none"
+            onLayout={(event) => setCtaHeight(event.nativeEvent.layout.height)}
+            style={[
+              styles.cta,
+              {
+                paddingBottom: bottomPad,
+                paddingLeft: safeLeft + spacing.xxl,
+                paddingRight: safeRight + spacing.xxl,
+              },
+            ]}>
+            {actions}
+          </View>
+        </Animated.View>
+      ) : null}
     </View>
   );
 }
@@ -171,6 +186,9 @@ const styles = StyleSheet.create({
   },
   note: {
     marginTop: spacing.md,
+  },
+  inlineActions: {
+    marginTop: spacing.xxl,
   },
   ctaOverlay: {
     position: 'absolute',

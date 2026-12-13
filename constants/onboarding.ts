@@ -1,6 +1,8 @@
 /** Layout and control dimensions shared by the onboarding screens. */
 export const onboarding = {
   contentWidth: 560,
+  /** iOS accessibility sizes start just above this scale. */
+  accessibilityFontScale: 1.6,
   backSize: 44,
   iconSize: 22,
   iconStroke: 1.5,
