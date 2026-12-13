@@ -20,7 +20,7 @@ export function scriptedSpeech(take: Take): LiveRecognitionHypothesis {
     confidence: 1,
     transcript: take.tokens.map(t => t.text).join(' '),
     segments: take.tokens.map(t => ({
-      segment: t.text, startTimeMillis: t.startMs, endTimeMillis: t.endMs,
+      segment: t.text, startTimeMillis: t.startMs, endTimeMillis: t.endMs, confidence: 1,
     })),
   };
 }

@@ -9,6 +9,7 @@ struct Segment: Encodable {
     let segment: String
     let startTimeMillis: Int
     let endTimeMillis: Int
+    let confidence: Double?
 }
 
 struct Hypothesis: Encodable {
@@ -24,11 +25,13 @@ struct Hypothesis: Encodable {
         for (time, range) in text.runs[\.audioTimeRange] {
             let word = String(text[range].characters).trimmingCharacters(in: .whitespacesAndNewlines)
             guard let time, !word.isEmpty else { continue }
-            total += text[range].transcriptionConfidence ?? 0
+            let confidence = text[range].transcriptionConfidence
+            total += confidence ?? 0
             timed.append(Segment(
                 segment: word,
                 startTimeMillis: Int((time.start.seconds * 1000).rounded()),
-                endTimeMillis: Int((time.end.seconds * 1000).rounded())
+                endTimeMillis: Int((time.end.seconds * 1000).rounded()),
+                confidence: confidence
             ))
         }
         confidence = timed.isEmpty ? 0 : total / Double(timed.count)

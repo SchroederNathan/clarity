@@ -25,6 +25,11 @@ Selecting a single speaker leaves all those choices intact. New seeds explore
 new combinations. Save the run directory to preserve the exact inputs across
 generator changes, OS upgrades and model updates.
 
+Scripted replay assumes perfect transcription. Each intended token has
+confidence 1, including intentionally substituted words. Audio runs use
+the recognizer's own confidence when available. A phrase average does
+not establish confidence in each word of that phrase.
+
 | Speaker | What to look for |
 | --- | --- |
 | Alex | Fast reads with short words skipped |

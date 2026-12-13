@@ -58,11 +58,12 @@ section('tokenizeTranscript');
   assert(tokens.every((t) => t.endMs === null), 'no times without segments');
 
   const timed = tokenizeTranscript('ignored', [
-    { startTimeMillis: 1000, endTimeMillis: 2000, segment: 'one two' },
-    { startTimeMillis: 2000, endTimeMillis: 2500, segment: 'three' },
+    { startTimeMillis: 1000, endTimeMillis: 2000, segment: 'one two', confidence: 0.95 },
+    { startTimeMillis: 2000, endTimeMillis: 2500, segment: 'three', confidence: 0.85 },
   ]);
   assertEq(timed.map((t) => t.norm), ['one', 'two', 'three'], 'segment-derived tokens');
   assertEq(timed.map((t) => t.endMs), [1500, 2000, 2500], 'interpolated end times');
+  assertEq(timed.map(t => t.confidence), [undefined, undefined, 0.85], 'keep only per-word confidence');
 }
 
 // ---------------------------------------------------------------------------

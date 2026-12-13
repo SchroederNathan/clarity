@@ -51,6 +51,8 @@ export type TranscriptSegmentTiming = {
   endTimeMillis: number;
   /** The text portion covered by this timing span. */
   segment: string;
+  /** Native segment confidence. Some engines omit it or return -1. */
+  confidence?: number;
 };
 
 export type AlignerEvent = {
@@ -104,7 +106,13 @@ export type CommittedInsertion = {
   discourseMarker: boolean;
 };
 
-type Token = { raw: string; norm: string; startMs: number | null; endMs: number | null };
+type Token = {
+  raw: string;
+  norm: string;
+  startMs: number | null;
+  endMs: number | null;
+  confidence?: number;
+};
 
 type MatchKind = 'exact' | 'fuzzy' | 'prefix';
 
@@ -316,7 +324,7 @@ export function tokenizeTranscript(
   segments?: TranscriptSegmentTiming[],
 ): Token[] {
   const out: Token[] = [];
-  const pushTokens = (text: string, startMs: number | null, endMs: number | null) => {
+  const pushTokens = (text: string, startMs: number | null, endMs: number | null, confidence?: number) => {
     const raws = text.split(/\s+/).filter(Boolean);
     raws.forEach((raw, i) => {
       const norm = normalizeToken(raw);
@@ -327,14 +335,16 @@ export function tokenizeTranscript(
         tokenStart = startMs + ((endMs - startMs) * i) / raws.length;
         tokenEnd = startMs + ((endMs - startMs) * (i + 1)) / raws.length;
       }
-      out.push({ raw, norm, startMs: tokenStart, endMs: tokenEnd });
+      // A phrase average cannot establish confidence in an individual word.
+      out.push({ raw, norm, startMs: tokenStart, endMs: tokenEnd,
+        confidence: raws.length === 1 ? confidence : undefined });
     });
   };
 
   const usable = segments?.filter((s) => s.segment.trim().length > 0) ?? [];
   if (usable.length > 0) {
     for (const seg of usable) {
-      pushTokens(seg.segment, seg.startTimeMillis, seg.endTimeMillis);
+      pushTokens(seg.segment, seg.startTimeMillis, seg.endTimeMillis, seg.confidence);
     }
     if (out.length > 0) return out;
   }
