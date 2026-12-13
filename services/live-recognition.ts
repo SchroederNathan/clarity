@@ -337,15 +337,26 @@ function recoverAttempts(
   // distinctive words. Do not count surrounding extras as attempts.
   if (stable < 2) {
     if (credit.length < 4) return unchanged;
+    const strong = credit.filter(w => w.confidence != null && w.confidence >= 0.75 && w.confidence <= 1);
     const located = new Set<WordCommit>();
-    for (let i = 0; i + 4 <= credit.length; i++) {
-      const run = credit.slice(i, i + 4);
+    for (let i = 0; i + 4 <= strong.length; i++) {
+      const run = strong.slice(i, i + 4);
       const start = run[0].matchableIndex;
-      if (run.some((w, j) => w.matchableIndex !== start + j ||
-          w.confidence == null || !(w.confidence >= 0.75 && w.confidence <= 1) ||
-          (j && asides.has(start + j - 1)))) continue;
+      const middle = start + 2;
+      const split = run[2].matchableIndex === middle + 1;
+      if (run.some((w, j) => w.matchableIndex !== start + j + (split && j >= 2 ? 1 : 0) ||
+          (j && asides.has(w.matchableIndex - 1)))) continue;
       const forms = run.map(w => w.heardNorm!);
       if (new Set(forms).size < 4 || forms.filter(w => w.length >= 4).length < 2) continue;
+      if (split) {
+        // Each pair must identify itself. A single timed but disputed
+        // word between them never receives credit from this check.
+        const gap = words[middle] ?? replacements.get(middle);
+        if (!gap || asides.has(middle - 1) || gap.startMsInSegment == null || gap.endMsInSegment == null ||
+            gap.startMsInSegment < run[1].endMsInSegment! || gap.endMsInSegment > run[2].startMsInSegment! ||
+            run[3].matchableIndex === words.length - 1 ||
+            !forms.slice(0, 2).some(w => w.length >= 4) || !forms.slice(2).some(w => w.length >= 4)) continue;
+      }
       for (const w of run) located.add(w);
     }
     if (!located.size || located.size > total - attempts) return unchanged;

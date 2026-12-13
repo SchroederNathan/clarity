@@ -222,8 +222,26 @@ wav.set(buildWavHeader({ channels: 1, sampleRate: 16000, bitsPerSample: 16 }, wa
   assert.deepEqual(clear.result.words.map(w => w.status), [...Array(7).fill('omitted'), ...Array(7).fill('good')]);
   assert.equal(clear.result.spokenWords, 7, 'only the confirmed words count');
   assert.equal(clear.result.paceWpm, 105, 'count the overlapping groups once, excluding opening noise');
+  // A single timed attempt separates two independent pairs. It can
+  // sound uncertain or be a different word. Credit neither the attempt
+  // nor the unsupported words at the ends of the reading.
+  for (const partial of [
+    read(words, 0.749), read('gold leaves covered some winding paths today'),
+    read('gold leaves covered several winding paths yesterday', 0.749),
+  ]) {
+    assert.deepEqual(partial.result.words.filter(w => w.status === 'good').map(w => w.word),
+      ['leaves', 'covered', 'winding', 'paths']);
+    assert.equal(partial.result.spokenWords, 4);
+    assert.equal(partial.result.paceWpm, 60);
+    assert.deepEqual(partial.base.timeline, clear.base.timeline, 'keep the original live positions');
+    assert.deepEqual(partial.chunks, [], 'word credit alone cannot anchor an assessment');
+  }
   for (const uncertain of [
-    read('gold leaves covered'), read(words, 0.749), read(words, 0.98, 1500),
+    read('gold leaves covered'), read(words, 0.98, 1500), read(words, 0.749, 1500),
+    read(words, 0.749, 0, reference + ' Gold leaves covered several winding paths today.'),
+    read('gold leaves covered um several winding paths today', 0.749),
+    read('gold leaves covered several winding paths', 0.749, 0, reference.replace(' paths today.', ' paths.')),
+    read('gold leaves covered several winding leaves today', 0.749, 0, reference.replace('winding paths', 'winding leaves')),
     read(words, 0.98, 0, reference + ' Gold leaves covered several winding paths today.'),
     read('gold leaves covered winding paths today'), read('gold leaves covered um several winding paths'),
   ]) assert.equal(uncertain.result.spokenWords, 0, 'a gap, hesitation or ambiguous phrase cannot supply four words');
