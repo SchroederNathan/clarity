@@ -581,6 +581,16 @@ section('detailed scoring cross-checks recognition and sound evidence');
   assertEq(van([60, 60, 100], 0.42), 'good', 'a tied minimum is not localized');
   assertEq(van([60, 55, 100], 0.42), 'good', 'a below-average sound alone is insufficient');
   assertEq(van([65, 90, 100], 0.42), 'good', 'a moderately supported sound needs a stronger live word');
+  const weakFan = { ...unnamed, Word: 'fan',
+    Phonemes: [42, 80, 90].map(AccuracyScore => ({ AccuracyScore })) };
+  for (const reverse of [false, true]) {
+    const other = [{ Word: 'van' }, { Word: 'and' }];
+    const middle = reverse ? [...other, weakFan] : [weakFan, ...other.reverse()];
+    const phrase = tokenizePassage(reverse ? 'Say van and fan again.' : 'Say fan and van again.');
+    const echo = result('Say van and van again', middle, phrase, 0.42);
+    assertEq(echo.words[reverse ? 3 : 1].status, 'good',
+      'a tentative echo of a nearby word is not independent consonant evidence');
+  }
   const weakVowel = { ...unnamed, Phonemes: [90, 20, 100].map(AccuracyScore => ({ AccuracyScore })) };
   assertEq(result('Say sheep again', [weakVowel], ship, 0.42).words[1].status,
     'good', 'a uniquely weak vowel cannot confirm a tentative spelling');

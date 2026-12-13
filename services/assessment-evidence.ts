@@ -146,8 +146,12 @@ export function reconcileAssessment(
       ? live.alternativeOnly || !(live.confidence != null && live.confidence >= 0.75 && live.confidence <= 1)
       : substitute?.confidence != null && substitute.confidence !== -1 &&
         !(substitute.confidence >= 0.5 && substitute.confidence <= 1);
+    // Recognizers sometimes echo a close neighbour, especially across
+    // a short connector ("fan and van" heard as "van and van"). A weak
+    // numeric sound cannot distinguish that echo from a real replacement.
     const anchoredFuzzy = independentAnchors && live?.matchKind === 'fuzzy' &&
-      live.confidence != null && live.confidence >= 0 && live.confidence < 0.75;
+      live.confidence != null && live.confidence >= 0 && live.confidence < 0.75 &&
+      ![-2, -1, 1, 2].some(offset => norms[matchableIndices[m + offset]] === heard);
     if (word.verdict === 'good' && heard && anchored &&
         supportsContrast(word, norms[display], heard, { tentative, anchoredFuzzy })) {
       mapped.words.set(display, { ...word, verdict: 'mispronounced' });
