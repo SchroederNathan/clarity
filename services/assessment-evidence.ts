@@ -109,11 +109,20 @@ export function reconcileAssessment(
     }
 
     const scores = word.soundScores;
+    const anchored = timeline[m - 1]?.segmentIndex === chunk.segmentIndex &&
+      timeline[m + 1]?.segmentIndex === chunk.segmentIndex &&
+      timeline[m - 1]?.matchKind === 'exact' && timeline[m + 1]?.matchKind === 'exact';
+    // In connected speech a word can have middling support on every
+    // sound. Only lower the peak requirement when the native first choice
+    // independently supports the word and both neighbours. Keep severe
+    // word scores, individual sound failures and named conflicts intact.
+    const confident = anchored && !timeline[m - 1]?.alternativeOnly && !timeline[m + 1]?.alternativeOnly &&
+      live?.confidence != null && live.confidence >= 0.9 && live.confidence <= 1;
     if (word.verdict === 'mispronounced' && live?.matchKind === 'exact' && !live.alternativeOnly &&
         live.segmentIndex === chunk.segmentIndex && live.heardNorm === norms[display] &&
         (live.confidence == null || live.confidence === -1 || (live.confidence >= 0.5 && live.confidence <= 1)) &&
         word.score != null && word.score >= 30 && scores && scores.length >= 2 &&
-        scores.some(s => s != null && s >= 70) && !scores.some(s => s == null || s < 15) &&
+        scores.some(s => s != null && s >= (confident ? 50 : 70)) && !scores.some(s => s == null || s < 15) &&
         !clearSoundConflict(word)) {
       // Avoid a categorical correction for a marginal rating contradicted
       // by exact recognition. Keep the original score and all sound detail.
@@ -126,9 +135,7 @@ export function reconcileAssessment(
       ? live.alternativeOnly || !(live.confidence != null && live.confidence >= 0.75 && live.confidence <= 1)
       : substitute?.confidence != null && substitute.confidence !== -1 &&
         !(substitute.confidence >= 0.5 && substitute.confidence <= 1);
-    if (word.verdict === 'good' && heard &&
-        timeline[m - 1]?.segmentIndex === chunk.segmentIndex && timeline[m + 1]?.segmentIndex === chunk.segmentIndex &&
-        timeline[m - 1]?.matchKind === 'exact' && timeline[m + 1]?.matchKind === 'exact' &&
+    if (word.verdict === 'good' && heard && anchored &&
         supportsContrast(word, norms[display], heard, tentative)) {
       mapped.words.set(display, { ...word, verdict: 'mispronounced' });
       continue;

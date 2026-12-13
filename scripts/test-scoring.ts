@@ -551,6 +551,19 @@ section('detailed scoring cross-checks recognition and sound evidence');
     'mispronounced', 'choosing a reference-matching alternative is not independent agreement');
   assertEq(result('Say ship again', [marginal], ship, 0.55, 'They say ship again').words[1].status,
     'good', 'an earlier insertion does not invalidate an independently heard word');
+  const even = { ...marginal, Phonemes: [52, 55, 52].map(AccuracyScore => ({ AccuracyScore })) };
+  assertEq(result('Say ship again', [even], ship, 0.96).words[1].status, 'good',
+    'independent confident recognition between two exact neighbours resolves even marginal support');
+  assertEq(result('Say ship again', [even], ship, 0.65).words[1].status, 'mispronounced',
+    'ordinary confidence still needs at least one well supported sound');
+  assertEq(result('Say ship again', [even], ship, 0.99, 'Say shop again').words[1].status, 'mispronounced',
+    'a selected alternative cannot provide independent agreement');
+  assertEq(result('Say ship again', [even], ship, 0.99, 'They ship again').words[1].status, 'mispronounced',
+    'both local anchors must also come from the first choice');
+  assertEq(result('Say ship again', [{ ...even, AccuracyScore: 6 }], ship, 0.99).words[1].status, 'mispronounced',
+    'an exact transcript cannot dismiss a severe pronunciation rating');
+  assertEq(result('Say ship again', [{ ...even, Phonemes: [{ AccuracyScore: 0 }, ...even.Phonemes.slice(1)] }],
+    ship, 0.99).words[1].status, 'mispronounced', 'a failed sound remains visible');
   const thin = { ...unnamed, Word: 'thin', Phonemes: [65, 100, 100].map(AccuracyScore => ({ AccuracyScore })) };
   assertEq(result('Say sin again', [thin], tokenized, 0.05).words[1].status, 'good',
     'an uncertain replacement cannot establish a specific change from unnamed sounds');
