@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import { createElement, type ReactElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { colors } from '@/constants/theme';
+import { createHistoryStore, createMemoryKv } from '@/lib/history-store';
 import { skillCaptions, speakingScore } from '@/lib/score';
+import { summarizeWords } from '@/services/coach-stats';
 import type { ResultWord } from '@/types/session';
 
 // Render the same components as Results without native views, playback or billing.
@@ -28,6 +30,7 @@ mock.module('@/hooks/use-theme', () => ({ useTheme: () => ({ colors: colors.ligh
 let archive: { key: string; value: unknown }[] = [];
 mock.module('@/services/pro-access', () => ({
   isUpgradeError: () => false, savedFeedbackEntries: () => archive,
+  saveFeedback: (key: string, value: unknown) => { archive = [{ key, value }]; },
   subscribeFeedback: () => () => {}, subscribePro: () => () => {},
 }));
 mock.module('@/services/word-pronunciation', () => ({ speakWord: assert.fail, playOwnAttempt: assert.fail }));
@@ -106,11 +109,16 @@ async function openReport(value: unknown) {
   return view;
 }
 for (const data of [saved, { ...saved, spokenWords: 9 }, { ...saved, durationMs: 7900 },
+  { ...saved, intonation: saved.fluency, intonationMeasured: false }, { ...saved, intonation: 0 },
   { ...saved, endedReason: 'interrupted' as const }]) {
   records = 'endedReason' in data ? [{ id: 'practice', endedReason: data.endedReason, completedAt: 1234 }] : [];
   const view = await openReport('endedReason' in data ? saved : data);
   const expected = speakingScore(data);
   const find = (type: string) => view.root.findAll(node => String(node.type) === type);
+  const labels = find('ThemedText').map(node => node.children.join(''));
+  assert.equal(labels.includes('Expression'), !('intonationMeasured' in data && data.intonationMeasured === false),
+    'a missing measurement cannot become an expression rating in the archive');
+  assert(labels.includes('Fluency') && labels.includes('Pace'));
   assert.equal(find('ScoreValue')[0].props.value, expected, 'reopening a report preserves the session score');
   assert.deepEqual(find('TickBar').map(n => n.props.fill), expected == null ? [] : [expected / 100]);
   const label = find('Pressable')[0].props.accessibilityLabel;
@@ -118,6 +126,33 @@ for (const data of [saved, { ...saved, spokenWords: 9 }, { ...saved, durationMs:
   await act(async () => view.unmount());
 }
 records = [];
+// A new client stores the entire grade locally. The server sends the
+// availability marker separately to keep older strict readers working.
+{
+  const kv = createMemoryKv();
+  const history = createHistoryStore({ kv, scheduleWrite: fn => fn() });
+  mock.module('@/services/kv', () => ({ kv }));
+  mock.module('@/services/auth-state', () => ({ getLastSignedInUserId: () => 'fixture' }));
+  mock.module('@/services/session-history', () => history);
+  mock.module('@/services/ai-coaching', () => ({ summarizeWords }));
+  const { saveAssessment, getPendingAssessments, applySavedAssessment } = await import('@/services/assessments');
+  const grade = { ...saved, ...summarizeWords(words), words, intonation: saved.fluency,
+    intonationMeasured: false, overallScore: 0, audioUri: null, waveform: [] };
+  const attempt = history.recordSession({ ...grade, intonationMeasured: undefined, source: 'live', endedReason: 'completed' });
+  assert(attempt.ok);
+  saveAssessment(attempt.record.id, 'session', grade);
+  const [{ payload }] = getPendingAssessments();
+  const { intonationMeasured, ...legacy } = JSON.parse(payload);
+  assert.equal(intonationMeasured, false);
+  const expected = speakingScore(grade);
+  assert.notEqual(expected, speakingScore(legacy));
+  assert.equal(speakingScore(history.getRecords()[0]), expected);
+  assert(applySavedAssessment(attempt.record.id, JSON.stringify(legacy), intonationMeasured));
+  assert.equal(speakingScore(createHistoryStore({ kv }).getRecords()[0]), expected);
+  const view = await openReport(archive[0].value);
+  assert.equal(view.root.find(node => String(node.type) === 'ScoreValue').props.value, expected);
+  await act(async () => view.unmount());
+}
 // The saved format has no per-word source. Reopening an unscored match
 // or omission must not turn either one into a pronunciation claim.
 for (const unmatched of [true, false]) {

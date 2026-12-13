@@ -749,8 +749,11 @@ export function buildAzureResult(
   const accuracy = clampScore(weighted((a) => a.accuracyScore));
   const fluency = clampScore(weighted((a) => a.fluencyScore));
 
-  const prosodyChunks = succeeded.filter((c) => c.assessment.prosodyScore != null);
+  const prosodyChunks = succeeded.filter(({ assessment: { prosodyScore } }) =>
+    prosodyScore != null && prosodyScore >= 0 && prosodyScore <= 100);
   const prosodyWeight = prosodyChunks.reduce((sum, c) => sum + c.chunk.matchableCount, 0);
+  // Older clients require a numeric field. Exclude its fallback from
+  // grades and skill history whenever no usable clip measured prosody.
   const intonation =
     prosodyWeight > 0
       ? clampScore(
@@ -792,6 +795,7 @@ export function buildAzureResult(
     fluency,
     completeness,
     intonation,
+    ...(prosodyWeight > 0 ? {} : { intonationMeasured: false }),
     paceWpm,
     targetWpm: params.targetWpm,
     fillerCount: params.fillerCount,

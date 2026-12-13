@@ -29,6 +29,7 @@ export function historyRecord(take: Take | Recording, result: SessionResult, { c
     completedAt: Date.UTC(2026, 0, session), tzOffsetMinutes: 0, endedReason: 'completed',
     mode: coach.mode, passageId,
     accuracy: result.accuracy, fluency: result.fluency, intonation: result.intonation,
+    intonationMeasured: result.intonationMeasured,
     completeness: result.completeness, durationMs: result.durationMs, targetWpm: result.targetWpm,
     paceWpm: result.paceWpm, fillerCount: result.fillerCount, spokenWords: result.spokenWords,
     pauseCount: result.pauseCount ?? undefined, longestPauseMs: result.longestPauseMs ?? undefined,

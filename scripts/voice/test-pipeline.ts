@@ -74,6 +74,10 @@ for (const [reference, spoken, index] of [
   }));
   assert.equal(verified.result.words[index].status, 'mispronounced');
   assert.equal(verified.result.words.length, 3, 'corroborated replacement consumed once');
+  const record = historyRecord(pair, verified.result, judge(pair, verified.result));
+  assert.equal(record.intonationMeasured, false, 'a provider response without prosody has no expression sample');
+  assert.equal(summarize([{ speaker: pair.speaker, session: 1, path: 'trial', record,
+    judgment: judge(pair, verified.result) }]).speakers[0].profile.intonation.samples, 0);
 }
 
 const alex = generateTake(speakers[0], 1337, 1);

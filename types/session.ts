@@ -145,6 +145,8 @@ export type SessionResult = {
   fluency: number;
   completeness: number;
   intonation: number;
+  /** False when the numeric field is present only for compatibility. */
+  intonationMeasured?: boolean;
   paceWpm: number;
   targetWpm: number;
   fillerCount: number;

@@ -9,7 +9,7 @@ import { tokenizePassage } from '@/lib/passage-text';
 import { PassageAligner, type CommittedInsertion } from '@/services/alignment';
 import { previewChunks } from '@/services/preview-chunks';
 import type { ChunkAssessment } from '@/services/azure-assessment';
-import { speakingScore } from '@/lib/score';
+import { sessionSkills, speakingScore } from '@/lib/score';
 import {
   buildAzureResult,
   buildChunks,
@@ -740,19 +740,38 @@ section('scoring: azure aggregation + word mapping');
     assessments: [assessment],
   };
   const result = buildAzureResult(params);
+  for (const prosodyScore of [null, -1, 101, NaN, 0, assessment.fluencyScore]) {
+    const grade = buildAzureResult({ ...params, assessments: [{ ...assessment, prosodyScore }] })!;
+    const measured = prosodyScore != null && prosodyScore >= 0 && prosodyScore <= 100;
+    const eligible = { ...grade, spokenWords: 40, durationMs: 10_000 };
+    assertEq(sessionSkills(eligible).intonation, measured ? prosodyScore : null,
+      'expression requires a valid score, including zero and a tie with fluency');
+    assertEq(grade.overallScore, Math.round(measured ? (315 + prosodyScore) / 5 : 315 / 4),
+      'only measured skills contribute to the raw result');
+    assertEq(speakingScore(eligible), grade.overallScore, 'the session and result use the same skills');
+  }
   const stray = { ...assessment, accuracyScore: 0, words: [assessment.words[3]] };
   assertEq(buildAzureResult({ ...params, assessments: [stray] }), null,
     'an insertion alone cannot turn a basic result into a detailed assessment');
-  const partial = buildAzureResult({
+  const split = {
     ...params,
     chunks: [
       { ...chunks[0], displayEnd: 3, matchableEnd: 3, matchableCount: 3, referenceText: 'Alpha beta gamma.' },
       { ...chunks[0], displayStart: 3, matchableStart: 3, matchableCount: 3, referenceText: 'Delta epsilon zeta.' },
     ],
-    assessments: [{ ...assessment, words: assessment.words.slice(0, 3) }, stray],
-  });
+  };
+  const first = { ...assessment, words: assessment.words.slice(0, 3) };
+  const partial = buildAzureResult({ ...split, assessments: [first, stray] });
   assertEq(partial?.accuracy, 90, 'scores from a chunk with no assessed reference positions stay out');
   assertEq(partial?.words.length, 6, 'unusable chunks keep their live words without stray insertions');
+  const silent = { ...first, prosodyScore: null };
+  assertEq(buildAzureResult({ ...split, assessments: [silent, stray] })?.intonationMeasured, false,
+    'a score on a chunk with no mapped words cannot supply expression');
+  const mixed = buildAzureResult({
+    ...split, assessments: [silent, { ...assessment, prosodyScore: 51, words: assessment.words.slice(4) }],
+  })!;
+  assertEq(sessionSkills({ ...mixed, spokenWords: 40, durationMs: 10_000 }).intonation, 51,
+    'the measured clip alone determines expression');
 
   const inserted = (word: string, startMs: number | null) => ({
     word, startMs, durationMs: 150, accuracyScore: null, errorType: 'Insertion' as const,

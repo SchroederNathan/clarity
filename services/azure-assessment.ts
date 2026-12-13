@@ -71,7 +71,7 @@ export type ChunkAssessment = {
   accuracyScore: number;
   fluencyScore: number;
   completenessScore: number;
-  /** Absent in some regions/locales — callers fall back to fluency. */
+  /** Absent in some locales. A measured zero is still a score. */
   prosodyScore: number | null;
   pronScore: number;
   words: AzureWordResult[];

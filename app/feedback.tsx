@@ -332,8 +332,12 @@ function AssessmentReportCard({
           <MetricCell label="Accuracy" value={`${Math.round(item.data.accuracy)}`} />
           <View style={[styles.metricDivider, { backgroundColor: colors.divider }]} />
           <MetricCell label="Fluency" value={`${Math.round(item.data.fluency)}`} />
-          <View style={[styles.metricDivider, { backgroundColor: colors.divider }]} />
-          <MetricCell label="Expression" value={`${Math.round(item.data.intonation)}`} />
+          {item.data.intonationMeasured !== false && (
+            <>
+              <View style={[styles.metricDivider, { backgroundColor: colors.divider }]} />
+              <MetricCell label="Expression" value={`${Math.round(item.data.intonation)}`} />
+            </>
+          )}
           <View style={[styles.metricDivider, { backgroundColor: colors.divider }]} />
           <MetricCell label="Pace" value={`${Math.round(item.data.paceWpm)}`} unit="wpm" />
         </View>
