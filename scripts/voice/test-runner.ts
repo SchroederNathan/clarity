@@ -72,6 +72,8 @@ const dir = mkdtempSync(join(tmpdir(), 'clarity-runner-'));
 const cli = (...args: string[]) => spawnSync(process.execPath, [resolve('scripts/eval-voice.ts'), ...args],
   { cwd: dir, encoding: 'utf8', timeout: 30_000,
     env: { ...process.env, AZURE_SPEECH_KEY: 'test-only', AZURE_SPEECH_REGION: 'westus' } });
+const stream = (...args: string[]) => spawnSync(process.execPath, [resolve('scripts/voice/probe-stream.ts'), ...args],
+  { cwd: dir, encoding: 'utf8', timeout: 30_000 });
 try {
   const batch = cli('--seed', '1337', '--sessions', '5', '--strict');
   assert.equal(batch.status, 0, batch.stderr);
@@ -79,6 +81,15 @@ try {
   const summary = JSON.parse(readFileSync(join(dir, folder, 'summary.json'), 'utf8'));
   assert.equal(summary.totals.sessions, 50);
   assert.equal(summary.speakers.length, 10);
+  const streamed = stream(folder, '--seed', '3612671522');
+  assert.equal(streamed.status, 0, streamed.stderr || streamed.stdout);
+  const streamedResults = JSON.parse(streamed.stdout);
+  assert.equal(streamedResults.seed, 3612671522);
+  assert.equal(streamedResults.streams, 100);
+  assert.ok(streamedResults.finalsPerMode > 100);
+  assert.deepEqual(streamedResults.changes, []);
+  assert.deepEqual(streamedResults.baseline, []);
+  assert.match(stream(folder, '--seed=-1').stderr, /Usage/);
   const alex = summary.speakers.find((s: { speaker: string }) => s.speaker === 'alex');
   assert.equal(alex.profile.pace.samples, 5);
   assert.equal(alex.weakest, 'pace');
@@ -144,6 +155,11 @@ try {
   const data = JSON.parse(readFileSync(file, 'utf8'));
   data.take.tokens.shift();
   writeFileSync(file, JSON.stringify(data));
+  const originalIssue = stream(first, '--seed', '0');
+  assert.equal(originalIssue.status, 0, originalIssue.stderr || originalIssue.stdout);
+  const streamedIssue = JSON.parse(originalIssue.stdout);
+  assert.equal(streamedIssue.streams, 2);
+  assert.ok(streamedIssue.baseline[0].issues.includes('false-flag'), 'report earlier errors separately');
   assert.match(cli('--replay', first, '--compare').stderr, /Changed evaluation input/);
   const failed = cli('--replay', first, '--strict');
   assert.equal(failed.status, 1);
@@ -216,6 +232,10 @@ try {
   wav.set(buildWavHeader({ channels: 1, sampleRate: 16000, bitsPerSample: 16 }, wav.length - 44));
   new Int16Array(wav.buffer, 44).fill(2000, 8_000);
   const input = { take, recognition, wavHash: createHash('sha256').update(wav).digest('hex'), azure: true };
+  const recorded = join(dir, 'recorded');
+  mkdirSync(recorded);
+  writeFileSync(join(recorded, 'case.json'), JSON.stringify(input));
+  assert.match(stream(recorded).stderr, /Expected a scripted reading/);
   const samples = [wav.slice(0, -2), wav, wav.slice()];
   const hashes = join(dir, 'render-hashes');
   const verified = verifyRender(take, hashes, () => samples.shift()!);

@@ -23,6 +23,7 @@ Run from the repository root after `bun install --frozen-lockfile`.
 | `bun run eval:voice --retranscribe <directory>` | Run Apple recognition again on the identical saved audio. |
 | `bun run eval:voice:human` | Fetch and verify ten LibriSpeech controls on first use, then run Apple recognition locally. |
 | `bun scripts/voice/probe-omissions.ts <human run directory> [--seed N]` | Test skipped words locally using the saved human hypotheses. |
+| `bun scripts/voice/probe-stream.ts <scripted run or take> [--seed N]` | Split a saved script into timed recognition updates and check the final feedback offline. |
 | `bun scripts/voice/probe-pace.ts <audio run or take> [--seed N]` | Add randomized quiet time to a saved reading and check basic pace and pauses offline. |
 
 A speaker's identity, voice and habits persist across runs. A seed, speaker ID
@@ -58,6 +59,17 @@ Scripted replay assumes perfect transcription. Each intended token has
 confidence 1, including intentionally substituted words. Audio runs use
 the recognizer's own confidence when available. A phrase average does
 not establish confidence in each word of that phrase.
+
+Use `probe-stream.ts` to vary where the recognizer commits each phrase
+without changing the spoken words. The probe sends an incorrect interim
+followed by corrected words. It tests both recognizers that send only new
+words and those that repeat the full transcript. A separate seed controls
+the split points. Reuse it with a single take to reproduce a failure.
+The probe lists existing discrepancies under `baseline` and exits with
+status 1 if splitting changes a reference verdict, replacement, event
+error, pace or pause. It uses the usual one-word tolerance for event
+locations. This checks final feedback only. It does not measure recognition
+accuracy or live cursor timing.
 
 | Speaker | What to look for |
 | --- | --- |

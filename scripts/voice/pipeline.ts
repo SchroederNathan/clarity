@@ -32,11 +32,25 @@ function scriptDuration(take: Take | Recording) {
 
 /** Run a single continuous recording through the same basic result builder as Practice. */
 export function practice(take: Take | Recording, speech: LiveRecognitionHypothesis, wav?: Uint8Array) {
+  return practiceUpdates(take, [{ hypotheses: [speech], isFinal: true }], wav);
+}
+
+export type RecognitionUpdate = {
+  hypotheses: LiveRecognitionHypothesis[];
+  isFinal: boolean;
+  atActiveMs?: number;
+};
+
+/** Reproduce the callback sequence and the final alignment used at Stop. */
+export function practiceUpdates(take: Take | Recording, updates: RecognitionUpdate[], wav?: Uint8Array) {
   const tokenized = tokenizePassage(take.reference);
   const durationMs = wav ? wavDurationMs(wav) : scriptDuration(take);
-  const aligner = new PassageAligner(tokenized);
-  aligner.beginSegment(0);
-  applyRecognition(aligner, [speech], true, durationMs);
+  const live = new PassageAligner(tokenized);
+  live.beginSegment(0);
+  for (const update of updates) {
+    applyRecognition(live, update.hypotheses, update.isFinal, update.atActiveMs ?? durationMs);
+  }
+  const aligner = live.forScoring();
   const pauses = wav ? audioPauses(wav) : undefined;
   const base: ResultBuildParams = {
     tokenized, durationMs, targetWpm: take.targetWpm,
