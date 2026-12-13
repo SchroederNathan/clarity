@@ -266,10 +266,17 @@ correction. When the live and completed readings share fewer than two
 exact matches, basic feedback can still recognize a continuous run of
 four confirmed first-choice words. All four need their own times,
 confidence of at least 0.75 and different spellings. At least two must
-have four or more letters. A gap or extra word breaks the run. Overlapping
-runs count once per word toward pace. The opening gets no credit from
-the later phrase. This form of basic credit alone cannot anchor an
-assessment clip.
+have four or more letters.
+
+Two pairs can also support each other across one timed word attempt.
+For example, if the reader says “gold leaves covered some winding paths
+today” where the prompt says “gold leaves covered several winding paths
+today,” the pairs “leaves covered” and “winding paths” can earn credit.
+“Several” stays unmatched. Each pair needs a word of at least four letters.
+A silent skip, extra speech between the pairs or a pair that would
+finish the passage blocks this correction. Overlapping groups count
+once per word toward pace. The opening gets no credit from the later
+phrase. This form of basic credit alone cannot anchor an assessment clip.
 
 A short update can place “the” inside a skipped phrase, leaving the
 remaining words unmatched. At Stop, two independent timed phrases can
