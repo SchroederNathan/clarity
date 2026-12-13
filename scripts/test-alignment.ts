@@ -471,6 +471,31 @@ section('recover first-choice phrases after a dropout without replacing other fi
     read([...clause, 'um'], weakLink), read([...clause, 'well'], weakLink),
     read(['office', 'and', 'meet', 'office', 'and', 'meet'], { weakAt: [2, 5], confidence: 0.42 }),
   ]) assert(a.forScoring() === a, 'do not use uncertain, repeated, interrupted or relabeled evidence');
+
+  const route = 'Every morning we walk to the station past blue gates.';
+  const ending = ['station', 'past', 'blue', 'gates'];
+  const partial = { passage: route, weakAt: [2, 4], confidence: 0.45 };
+  const stranded = read(ending, partial);
+  const found = stranded.forScoring();
+  assertEq(found.refWordStatuses().slice(2), [
+    'skipped', 'skipped', 'skipped', 'skipped', 'matched', 'skipped', 'matched', 'unspoken',
+  ], 'a unique four-word phrase locates its two confident words without approving either weak word');
+  assertEq(found.committedInsertions.map(t => [t.norm, t.afterMatchableIndex]),
+    [['past', 6], ['gates', 8]], 'uncertain words keep their order and remain available to assessment');
+  assertEq(found.timeline[8]?.startMsInSegment, 1000, 'keep the timestamp of the second confident word');
+  assertEq(found.matchedCount, 4, 'context alone does not increase the matched count');
+  assertEq(stranded.currentWordIndex, 2, 'the last weak word does not advance the live cursor');
+  assertEq(stranded.forScoring().timeline, found.timeline, 'partial recovery is idempotent');
+  for (const a of [
+    read(ending.slice(0, 3), partial), read(ending, { ...partial, weakAt: [1, 2, 4] }),
+    read(ending, { ...partial, confidence: null }), read(ending, { ...partial, rerank: 2 }),
+    read(ending, { ...partial, pause: 3 }), read(ending, { ...partial, interrupt: 4 }),
+    read(ending, { ...partial, passage: route + ' Station past blue gates.' }),
+    read([...ending, 'um'], partial), read([...ending, 'well'], partial),
+    read(['station', 'in', 'town', 'now'], {
+      passage: 'Every morning we walk to the station in town now.', weakAt: [1, 3], confidence: 0.45,
+    }),
+  ]) assert(a.forScoring() === a, 'partial credit needs four unique timed first choices and a confident distinctive word');
 }
 
 section('a timed filler at a final phrase boundary');

@@ -138,11 +138,18 @@ its relative position in the recording. Word times are never filled in from
 those estimates. This isolates phrase handling and does not reproduce
 microphone conditions, interruptions or mobile recognition latency.
 
-At Stop, scoring can recover two to four consecutive words that an earlier
-recognition gap left out of the passage. The phrase must be unique in the
-passage and in the timed transcript. Both ends need confident first choices.
-A short connector such as “and” can have lower confidence inside a longer
-phrase. This preserves existing matches and the positions of hesitations.
+At Stop, scoring can recover words that a recognition gap left out of the
+passage. Two to four consecutive first choices must form a unique phrase in
+both the passage and the timed transcript. To recover the entire phrase,
+both ends need high confidence. A short connector such as “and” can have
+lower confidence between them.
+
+If a four-word phrase contains an uncertain content word, scoring can
+still recover the confident words. At least two need high confidence,
+including one with four or more letters. The uncertain word helps locate
+the phrase but earns no credit. Overlapping phrases must agree on the
+location of even the uncertain words. Existing matches and the positions
+of hesitations stay intact.
 
 A short update after a skip can also look like a substitution. Scoring can
 reconsider that call when the complete first-choice transcript fits the

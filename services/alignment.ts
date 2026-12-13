@@ -208,39 +208,45 @@ function uniquePhrases(words: string[], width: number) {
 
 const SHORT_CONNECTORS = new Set('a an and as at by for in of on or our the to'.split(' '));
 
-// A weaker word between two confident words ("office and meet") must
-// still have its own literal first choice and its original clock.
-function confirmedPhrase(tokens: TimedToken[], i: number, extras: CommittedInsertion[], k: number, width: number) {
+// A weaker connector between two confident words ("office and meet")
+// still needs its own literal first choice and its original clock.
+function phraseEvidence(tokens: TimedToken[], i: number, extras: CommittedInsertion[], k: number, width: number) {
+  const strong: number[] = [];
+  let complete = true;
   for (let n = 0; n < width; n++) {
     const token = tokens[i + n], extra = extras[k + n];
     const score = token.confidence;
     if (token.reranked || score == null || !(score > 0 && score <= 1) ||
-        token.startMs !== extra.startMsInSegment || token.endMs !== extra.endMsInSegment) return false;
-    // Short content words are often the actual contrast being practised.
-    if (score < 0.75 && (n === 0 || n === width - 1 || !SHORT_CONNECTORS.has(token.norm))) return false;
+        token.startMs !== extra.startMsInSegment || token.endMs !== extra.endMsInSegment) return null;
+    if (score >= 0.75) strong.push(n);
+    else if (n === 0 || n === width - 1 || !SHORT_CONNECTORS.has(token.norm)) complete = false;
   }
-  return true;
+  return { complete, strong };
 }
 
-type PhraseMatch = { start: number; ref: number; width: number; distant: boolean };
+type PhraseMatch = { start: number; ref: number; width: number; distant: boolean; strong?: number[] };
 
 // Overlapping phrases must agree on every shared token. Separate phrases
 // must preserve time order and cannot both claim the same passage word.
 function phraseMoves(extras: CommittedInsertion[], matches: PhraseMatch[]) {
+  const positions = new Map<CommittedInsertion, number>();
   const moves = new Map<CommittedInsertion, number>();
-  for (const { start, ref, width } of matches) {
+  for (const { start, ref, width, strong } of matches) {
     for (let n = 0; n < width; n++) {
-      const prior = moves.get(extras[start + n]);
+      const extra = extras[start + n];
+      const prior = positions.get(extra);
       if (prior != null && prior !== ref + n) return null;
-      moves.set(extras[start + n], ref + n);
+      positions.set(extra, ref + n);
+      if (!strong || strong.includes(n)) moves.set(extra, ref + n);
     }
   }
-  let last = -1;
+  let previous = -1, last = -1;
   for (const extra of extras) {
-    const index = moves.get(extra);
+    const index = positions.get(extra);
     if (index == null) continue;
-    if (index <= last) return null;
-    last = index;
+    if (index <= previous) return null;
+    previous = index;
+    if (moves.has(extra)) last = index;
   }
   return { moves, last };
 }
@@ -1452,7 +1458,7 @@ export class PassageAligner {
       const anchor = this.timeline[after];
       const prior = extras[k - 1];
       const end = prior?.afterMatchableIndex === after ? prior.endMsInSegment : anchor?.endMsInSegment;
-      if (anchor?.matchKind !== 'exact' || anchor.alternativeOnly || t.substitution || t.alternativeOnly ||
+      if (!anchor || t.substitution || t.alternativeOnly ||
           t.startMsInSegment == null || end == null || t.startMsInSegment < end ||
           t.startMsInSegment - end >= PAUSE_MIN_MS) blocked.add(after);
       if (t.filler || t.discourseMarker) lastEvent.set(after, k);
@@ -1460,6 +1466,7 @@ export class PassageAligner {
     if (extras.every(t => blocked.has(t.afterMatchableIndex))) return this;
     const heard = tokens.map(t => t.norm);
     const matches: PhraseMatch[] = [];
+    const partial: PhraseMatch[] = [];
     for (let width = 2; width <= Math.min(4, extras.length); width++) {
       const written = uniquePhrases(this.refNorms, width);
       const spoken = uniquePhrases(heard, width);
@@ -1473,8 +1480,10 @@ export class PassageAligner {
         const event = lastEvent.get(after);
         if (event != null && (width === 2 || k <= event)) continue;
         const words = extras.slice(k, k + width).map(t => t.norm);
-        if (words.some(w => !/^[a-z']+$/.test(w)) || new Set(words).size !== width ||
-            words.filter(w => w.length >= 4).length < (width === 2 ? 1 : 2)) continue;
+        if (words.some(w => !/^[a-z']+$/.test(w)) || new Set(words).size !== width) continue;
+        const distinctive = words.filter(w => w.length >= 4).length;
+        const completeContext = distinctive >= (width === 2 ? 1 : 2);
+        if (!completeContext && width !== 4) continue;
         const key = words.join(' ');
         const i = spoken.get(key), j = written.get(key);
         // As in the live aligner, constrain how many *missing* words a
@@ -1482,17 +1491,29 @@ export class PassageAligner {
         // towards the search window without earning any word credit.
         const preceding = width > 2 ? k - groupStart : 0;
         if (i == null || i < 0 || j == null || j <= after || j - after - 1 > ALIGNMENT_LOOKAHEAD + preceding ||
-            !confirmedPhrase(tokens, i, extras, k, width) ||
             this.timeline.slice(after + 1, j + width).some(Boolean)) continue;
         // Extending a confident pair to the edge of a repetition can
         // assign the same token to both copies ("at at school").
         if (width > 2 && (words[0] === this.refNorms[j - 1] || words.at(-1) === this.refNorms[j + width] ||
             words[0] === heard[i - 1] || words.at(-1) === heard[i + width])) continue;
-        matches.push({ start: k, ref: j, width, distant: j - after - 1 > ALIGNMENT_LOOKAHEAD });
+        const evidence = phraseEvidence(tokens, i, extras, k, width);
+        if (!evidence) continue;
+        const anchor = this.timeline[after];
+        const distant = j - after - 1 > ALIGNMENT_LOOKAHEAD;
+        if (anchor?.matchKind === 'exact' && !anchor.alternativeOnly && evidence.complete && completeContext) {
+          matches.push({ start: k, ref: j, width, distant });
+        } else if (width === 4 && evidence.strong.length >= 2 && evidence.strong.some(n => words[n].length >= 4)) {
+          // A unique four-word first choice can locate itself even after
+          // a fuzzy match. A disputed word helps locate its neighbours
+          // without getting credit for the sound being practised.
+          partial.push({ start: k, ref: j, width, distant, strong: evidence.strong });
+        }
       }
     }
-    // A distant repetition cannot invalidate an earlier unambiguous match.
-    const plan = phraseMoves(extras, matches) ?? phraseMoves(extras, matches.filter(m => !m.distant));
+    // Neither a partial match nor a distant repetition can invalidate
+    // an earlier unambiguous match.
+    const plan = (partial.length ? phraseMoves(extras, matches.concat(partial)) : null) ??
+      phraseMoves(extras, matches) ?? phraseMoves(extras, matches.filter(m => !m.distant));
     if (!plan?.moves.size) return this;
     const { moves, last } = plan;
     const recovered = new PassageAligner(this.tokenized);
