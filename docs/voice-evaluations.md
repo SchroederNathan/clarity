@@ -162,8 +162,12 @@ For detailed feedback, a word finalized on its own can use the next
 phrase to locate a possible substitution. Practice keeps the selected
 words, the recognizer's original choice and any competing readings.
 It checks them together against assessed words only. Unassessed words
-keep their basic judgments. This check leaves the live cursor and audio
-slices unchanged.
+keep their basic judgments. If the original transcript fits the passage
+better even after giving the selected transcript the full confidence
+bonus, detailed feedback uses the original. It keeps a word's alternatives
+only when the word came from the first choice and its text and times
+still match. This check happens after choosing the audio clips.
+
 The check requires complete, nonoverlapping word times on one recording
 and at most 256 words. A pending interim, a pause of 1.5 seconds or more,
 or a revision to an earlier final keeps the original live evidence.
@@ -183,7 +187,25 @@ confidence of at least 0.5. One word in a pair or two in a triple must
 reach 0.75. Only those stronger words earn credit, with one exception.
 A short connector like “the” in “before the end” can earn credit when
 both neighbours reach 0.75. A repeated edge or an intervening live match
-blocks the correction. This leaves the cursor and audio slices unchanged.
+blocks the correction. This leaves the live cursor unchanged.
+
+If a missed opening left the cursor at the start, Stop requires two
+nonoverlapping pairs of unique, literal first-choice words. Each pair
+needs a word of at least four letters and both confidences must reach
+0.75. Each recovered word must keep its original start and end times.
+A fuzzy match between the pairs stays unmatched.
+
+A reader can finish the last sentence while the live cursor is still
+in the preceding sentence. Before assessment, Clarity can include that
+closing sentence in the same audio clip if two consecutive words earned
+credit at Stop and match the trailing speech at the same times. One
+credited word can suffice if the final word is unique in both the
+passage and trailing speech, has at least four letters and confidence
+of at least 0.9, and occurs exactly the expected number of words later.
+Both checks require continuous timed speech that fits the 28-second
+limit including padding. Including audio never gives a disputed word
+basic credit. It can change the reference or clip and make a saved
+assessment ineligible for comparison.
 
 File recognition records no interim results or callback arrival times.
 Replay estimates arrival from the last timed word or, for an untimed phrase,
