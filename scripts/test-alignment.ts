@@ -192,6 +192,40 @@ section('a final phrase can corroborate a longer recognition gap');
   assertEq(read(gap + ' ' + full, ending).currentWordIndex, 2, 'the extended search is bounded');
 }
 
+section('a spelling variant after one skipped word at the very end');
+{
+  const read = (spoken: string, reference = 'We reached the harbour.', final = true) => {
+    const a = new PassageAligner(tokenizePassage(reference));
+    a.handleEvent(ev(spoken, final));
+    return a;
+  };
+  const ending = read('we reached harbor');
+  assertEq(ending.refWordStatuses(), ['matched', 'matched', 'skipped', 'matched'],
+    'a single missing word does not discard the final spelling variant');
+  assertEq(ending.timeline[3]?.matchKind, 'fuzzy', 'this is still approximate evidence');
+  assertEq(ending.committedInsertions.length, 0, 'the ending is not also an insertion');
+  assert(!read('we reached harbor', undefined, false).isComplete, 'wait for the final result');
+  assert(!read('we reached barber').isComplete, 'unrelated trailing speech stays outside the passage');
+  assert(!read('we reached tighter', 'We reached the fighter.').isComplete, 'a consonant change is insufficient');
+  assert(!read('we reached harbor', 'We reached for the harbour.').isComplete, 'do not bridge two skips');
+  assert(!read('reached harbor', 'Reached the harbour.').isComplete, 'require two actual anchors');
+  assert(!read('we reached harbor', 'We reached the harbour first.').timeline[3], 'no mid-passage jump');
+  assert(!read('we harbor harbor', 'We harbor a harbour.').isComplete, 'a repeat cannot finish the passage');
+  const split = read('we reached');
+  split.handleEvent(ev('harbor', true));
+  assertEq(split.refWordStatuses(), ending.refWordStatuses(), 'committed words can corroborate a separate final');
+  for (const start of [0, 3000]) {
+    const a = new PassageAligner(tokenizePassage('We reached the harbour.'));
+    a.handleEvent(ev('we reached', true, 1000, [
+      { segment: 'we reached', startTimeMillis: 0, endTimeMillis: 1000 },
+    ]));
+    a.handleEvent(ev('harbor', true, 4000, [
+      { segment: 'harbor', startTimeMillis: start, endTimeMillis: start + 500 },
+    ]));
+    assert(!a.isComplete, 'a restarted clock or a long pause cannot corroborate the ending');
+  }
+}
+
 section('a noisy repeated clause without any late exact bigram');
 {
   const first = 'Peter Piper picked a peck of pickled peppers. A peck of pickled peppers Peter Piper picked.';

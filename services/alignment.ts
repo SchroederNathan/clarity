@@ -282,6 +282,18 @@ function phoneticKey(input: string): string {
   return value.slice(0, 6);
 }
 
+// A spelling variant like "harbor" / "harbour" can cost more after a
+// skip than discarding the last word as chatter. Only bridge a single
+// short gap for one extra vowel in an existing vowel group. Keep the
+// full cost and the fuzzy label when comparing native alternatives.
+function finalSpellingVariant(heard: string, expected: string): boolean {
+  return Math.min(heard.length, expected.length) >= 5 &&
+    Math.abs(heard.length - expected.length) === 1 &&
+    /^[a-z]+$/.test(heard + expected) &&
+    heard.replace(/[aeiou]+/g, '_') === expected.replace(/[aeiou]+/g, '_') &&
+    editDistance(heard, expected) === 1;
+}
+
 // Recognizers apply inverse text normalization, including to numbers in
 // ordinary sentences. Compare exact English spellings in the DP, leaving the
 // original token boundaries, insertions and committed transcript unchanged.
@@ -648,6 +660,29 @@ export class PassageAligner {
     for (let j = 1; j < columns; j++) {
       if (dp[pendingTokens.length][j].cost < dp[pendingTokens.length][endJ].cost) {
         endJ = j;
+      }
+    }
+
+    const last = pendingTokens.length - 1;
+    if (isFinal && last >= 0 && referenceEnd === this.refNorms.length &&
+        endJ + 2 === references.length && references[endJ].length <= 4 &&
+        dp[last + 1][endJ].step?.kind === 'insert' &&
+        dp[last][endJ + 1].step?.kind === 'delete' &&
+        finalSpellingVariant(spoken[last], references[endJ + 1])) {
+      // Check the two words immediately before the gap, including a
+      // phrase already committed by a previous final recognition event.
+      const anchored = [1, 2].every(offset => {
+        const ref = this.anchorRef + endJ - offset;
+        const prior = this.timeline[ref];
+        const heard = last >= offset ? spoken[last - offset]
+          : prior?.matchKind === 'exact' ? prior.heardNorm : undefined;
+        return heard && heard !== spoken[last] && heard === this.refNorms[ref];
+      });
+      const before = last > 0 ? pendingTokens[last - 1].endMs
+        : this.timeline[this.anchorRef - 1]?.endMsInSegment;
+      const start = pendingTokens[last].startMs;
+      if (anchored && (before == null || start == null || (start >= before && start - before < PAUSE_MIN_MS))) {
+        endJ += 2;
       }
     }
 
