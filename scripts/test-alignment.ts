@@ -1173,6 +1173,30 @@ section('basic word credit when a later final locates an earlier attempt');
   assertEq(read(connector).paceWpm, 75, 'five spoken attempts count once each');
 }
 
+section('a weak practice word inside a long recovered phrase');
+{
+  // In a synthetic read of “seal”, the first choice was “zeal” at 0.61.
+  // Even a unique sequence of confident neighbours only locates the attempt.
+  function read(confidence: number) {
+    const live = new PassageAligner(tokenizePassage('We practice several short words starting with zeal and ending with ship.'));
+    let ms = 0;
+    for (const text of ['we practice', 'ah', 'starting', 'with', 'zeal', 'and', 'ending', 'with', 'stop']) {
+      const segments = text.split(' ').map(segment => ({
+        segment, startTimeMillis: ms, endTimeMillis: ms += 250,
+        confidence: segment === 'zeal' ? confidence : 0.96,
+      }));
+      live.handleEvent(ev(text, true, ms, segments));
+    }
+    return liveProgress(live.forScoring(), 4000, undefined, live.assessmentEvidence());
+  }
+  const weak = read(0.61);
+  const strong = read(0.96);
+  assertEq(weak.statuses.slice(5, 10), ['matched', 'matched', 'skipped', 'matched', 'matched'],
+    'the surrounding words recover without supplying confidence for zeal');
+  assertEq(strong.statuses[7], 'matched', 'the same word with independent support earns credit');
+  assertEq(weak.paceWpm, strong.paceWpm, 'both readings contain the same number of attempts');
+}
+
 section('fuzzy substitution recovery');
 {
   const tokenized = tokenizePassage('A bright light shines through the quiet night.');
