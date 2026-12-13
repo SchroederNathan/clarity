@@ -35,6 +35,9 @@ function supportsContrast(
   if (left.some((s, i) => i !== slot && !(i === 1 && sharedVowel) && s !== right[i])) return false;
   const from = left[slot];
   const to = right[slot];
+  // A vowel aligned to a consonant can reflect a different syllable
+  // structure (“tempo” vs “temple”), not a one-sound substitution.
+  if (!!vowelSymbols[from] !== !!vowelSymbols[to]) return false;
   // Named N-best candidates can confirm a change even when Azure gives
   // the scripted word a high score. Top candidates alone are noisy.
   if (word.phonemes) {
@@ -182,8 +185,16 @@ export function reconcileAssessment(
       overlapsAttempt(word, live.startMsInSegment, live.endMsInSegment, chunk.startMs) &&
       [timeline[m - 1], timeline[m + 1]].some(w =>
         w?.segmentIndex === chunk.segmentIndex && w.matchKind === 'exact' && !w.alternativeOnly);
-    if (word.verdict === 'good' && heard && (anchored || timedContrast) &&
-        supportsContrast(word, norms[display], heard, { tentative: tentative || timedContrast, anchoredFuzzy })) {
+    // Selection for passage progress may hide the original spoken word.
+    // Only restore its contrast when both neighbours are independent and
+    // the named acoustic alternative agrees with that specific change.
+    const original = independentAnchors && word.phonemes && live?.segmentIndex === chunk.segmentIndex &&
+      live.matchKind === 'exact' && live.alternativeOnly ? live.firstChoiceNorm : undefined;
+    const disputed = heard ?? original;
+    if (word.verdict === 'good' && disputed && (anchored || timedContrast) &&
+        supportsContrast(word, norms[display], disputed, {
+          tentative: tentative || timedContrast || !!original, anchoredFuzzy,
+        })) {
       mapped.words.set(display, { ...word, verdict: 'mispronounced' });
       continue;
     }

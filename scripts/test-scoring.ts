@@ -556,6 +556,30 @@ section('detailed scoring cross-checks recognition and sound evidence');
     NBestPhonemes: [{ Phoneme: 'i', Score: 100 }, { Phoneme: 'ɪ', Score: 90 }] }, aligned.Phonemes[2]] }),
     'good', 'a narrow margin needs both anchors');
 
+  const reranked = (first: string, data = assessed) =>
+    result('Say ship again', [data], ship, 0.45, first).words[1];
+  assertEq(reranked('Say sheep again').status, 'mispronounced',
+    'named evidence can confirm the first-choice contrast hidden by passage selection');
+  assertEq(reranked('Say shop again').status, 'good', 'a different first-choice vowel stays clear');
+  assertEq(reranked('They sheep again').status, 'good', 'both anchors must have independent support');
+  assertEq(result('Say ship again', [unnamed], ship, 0.45, 'Say sheep again').words[1].status,
+    'good', 'without names the preferred transcript stands');
+  const back = tokenizePassage('Say back again.');
+  const bag = { ...assessed, Word: 'back', Phonemes: [
+    { Phoneme: 'b', AccuracyScore: 100 }, { Phoneme: 'æ', AccuracyScore: 66 },
+    { Phoneme: 'k', AccuracyScore: 42, NBestPhonemes: [{ Phoneme: 'g', Score: 100 }, { Phoneme: 'k', Score: 36 }] },
+  ] };
+  assertEq(result('Say back again', [bag], back, 0.4, 'Say bag again').words[1].status,
+    'mispronounced', 'a single first-choice replacement is anchored even without a fuzzy match');
+  assertEq(result('Say back again', [bag], back, 0.4, 'Say bag please again').words[1].status,
+    'good', 'a longer aside has no unique first-choice word');
+  const tempo = { ...assessed, Word: 'tempo', Phonemes: [
+    ...['t', 'ɛ', 'm', 'p'].map(Phoneme => ({ Phoneme, AccuracyScore: 95 })),
+    { Phoneme: 'oʊ', AccuracyScore: 58, NBestPhonemes: [{ Phoneme: 'l', Score: 100 }] },
+  ] };
+  assertEq(result('Say tempo again', [tempo], tokenizePassage('Say tempo again.'), 0.55,
+    'Say temple again').words[1].status, 'good', 'a change of syllable structure is not a single contrast');
+
   const marginal = { ...unnamed, ErrorType: 'Mispronunciation', AccuracyScore: 55 };
   assertEq(check('ship', marginal).status, 'good', 'exact recognition with support resolves a borderline flag');
   assertEq(check('ship', marginal).score, 55, 'retain the measured word score');

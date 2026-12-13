@@ -87,6 +87,8 @@ export type WordCommit = {
   heardNorm?: string;
   /** This match depends on passage-aware reranking of the native results. */
   alternativeOnly?: true;
+  /** Different first-choice word aligned here before passage-aware selection. */
+  firstChoiceNorm?: string;
   /** Per-word confidence, when provided by the native recognizer. */
   confidence?: number;
   /** Recording segment (pause/resume cycle) this word was heard in. */
@@ -928,22 +930,29 @@ export class PassageAligner {
       // Compare at the same passage position, not the same transcript
       // offset. A different choice can add or remove earlier words.
       const top = event.nativeTop;
-      const original = top && new Map(
-        this.alignPending(tokenizeTranscript(top.transcript, top.segments), true)
-          .matches.map(m => [m.refIdx, m.token.norm]),
-      );
+      const first = top && this.alignPending(tokenizeTranscript(top.transcript, top.segments), true);
+      const original = first && new Map(first.matches.map(m => [m.refIdx, m.token.norm]));
+      const replacements = new Map<number, string>();
+      for (const run of first?.insertionRuns ?? []) {
+        // An isolated replacement has a known position. Don't guess
+        // which word of an aside or a repeated phrase occupied that slot.
+        const index = run[0]?.substitutionMatchableIndex;
+        if (run.length === 1 && index != null) replacements.set(index, run[0].token.norm);
+      }
       for (const m of alignment.matches) {
         if (m.kind === 'prefix') continue; // never commit a prefix guess
         if (this.committed[m.refIdx] !== 'matched') {
           this.committed[m.refIdx] = 'matched';
           this.committedMatched++;
         }
+        const native = original?.get(m.refIdx) ?? replacements.get(m.refIdx);
         this.timeline[m.refIdx] = {
           matchableIndex: m.refIdx,
           displayIndex: this.refDisplay[m.refIdx],
           matchKind: m.kind,
           heardNorm: m.token.norm,
           ...(original && original.get(m.refIdx) !== m.token.norm ? { alternativeOnly: true } : {}),
+          ...(native && native !== m.token.norm && m.kind === 'exact' ? { firstChoiceNorm: native } : {}),
           ...(m.token.confidence != null ? { confidence: m.token.confidence } : {}),
           segmentIndex: this.segmentIndex,
           startMsInSegment: m.token.startMs,
