@@ -809,7 +809,13 @@ function basicStatuses({ tokenized, statuses, timeline, insertions }: ResultBuil
   };
   return statuses.map((status, i) => {
     const word = timeline[i];
-    if (status !== 'matched' || word?.matchKind !== 'fuzzy' || !reliable(word, 0.75)) return status;
+    if (status !== 'matched' || !word) return status;
+    // Don't extend the read into an unheard suffix on a weak spelling
+    // guess or a word with no time of its own. Later speech can confirm it.
+    if (word.alternativeOnly && word.unconfirmedExtension &&
+        statuses.slice(i + 1).every(s => s === 'unspoken') &&
+        !insertions.some(t => t.afterMatchableIndex >= i)) return 'skipped';
+    if (word.matchKind !== 'fuzzy' || !reliable(word, 0.75)) return status;
     const expected = ref(i), heard = word.heardNorm;
     if (!heard || !differentWord(expected, heard) ||
         [-2, -1, 1, 2].some(k => ref(i + k) === heard)) return status;

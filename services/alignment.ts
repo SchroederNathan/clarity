@@ -91,6 +91,8 @@ export type WordCommit = {
   heardNorm?: string;
   /** This match depends on passage-aware reranking of the native results. */
   alternativeOnly?: true;
+  /** An alternative alone added a weak word beyond the timed first choice. */
+  unconfirmedExtension?: true;
   /** Different first-choice word aligned here before passage-aware selection. */
   firstChoiceNorm?: string;
   /** Other native readings of this fuzzy match between two exact anchors. */
@@ -656,6 +658,18 @@ export function tokenizeTranscript(
   }
   pushTokens(transcript, null, null);
   return out;
+}
+
+// A lower-ranked choice can append a word after the first choice
+// stopped. An earlier boundary on the previous word can instead mean
+// the recognizer split one real span into two words.
+function weakExtension(first: Token[], chosen: Token[]) {
+  const last = first.at(-1), prior = chosen.at(-2), extra = chosen.at(-1);
+  if (!last || !prior || !extra || last.norm !== prior.norm || last.startMs == null ||
+      last.startMs !== prior.startMs || last.endMs == null || last.endMs <= last.startMs ||
+      extra.startMs == null || extra.startMs < last.endMs || extra.startMs !== prior.endMs ||
+      extra.endMs == null || extra.endMs < extra.startMs) return;
+  if (extra.confidence == null || (extra.confidence >= 0 && extra.confidence < 0.05)) return extra;
 }
 
 type PendingAlignment = {
@@ -1251,6 +1265,7 @@ export class PassageAligner {
       const nativeTokens = top && tokenizeTranscript(top.transcript, top.segments);
       this.rememberFinal(event, tokens, nativeTokens);
       const first = nativeTokens && this.alignPending(nativeTokens, true);
+      const extension = nativeTokens && weakExtension(nativeTokens, tokens);
       const original = first && new Map(first.matches.map(m => [m.refIdx, m.token.norm]));
       const replacements = new Map<number, string>();
       // Only attach alternatives between the actual two tokens matched
@@ -1287,6 +1302,8 @@ export class PassageAligner {
           heardNorm: m.token.norm,
           ...(alternatives ? { alternatives } : {}),
           ...(original && original.get(m.refIdx) !== m.token.norm ? { alternativeOnly: true } : {}),
+          ...(extension === m.token && (m.kind === 'fuzzy' || m.token.endMs === nativeTokens?.at(-1)?.endMs)
+            ? { unconfirmedExtension: true } : {}),
           ...(native && native !== m.token.norm && m.kind === 'exact' ? { firstChoiceNorm: native } : {}),
           ...(m.token.confidence != null ? { confidence: m.token.confidence } : {}),
           segmentIndex: this.segmentIndex,

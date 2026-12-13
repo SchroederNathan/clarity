@@ -235,6 +235,13 @@ stones” after a skip can restore “smooth” and “stones” in “smooth gr
 stones”. The skip and “gray” remain unmatched. An intervening hesitation,
 a pause or a repeated ending prevents this correction.
 
+An alternative can also add one last word after the first choice ends.
+Basic feedback withholds credit if that extension has no confidence or
+confidence below 0.05 and either only approximately matches the next
+word or takes no time beyond the first choice. Both transcripts must
+agree on the start of the preceding word. Splitting its time between
+two words, or continuing to speak, leaves the original judgment intact.
+
 For a new failure, compare the script to the recognition result and listen to
 the WAV. A discrepancy that reproduces with the intended transcript can be
 investigated in alignment or scoring. A discrepancy confined to audio may

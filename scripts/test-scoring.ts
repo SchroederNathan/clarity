@@ -567,6 +567,40 @@ section('basic word matching keeps confident word changes separate from cursor p
   assertEq(match(interrupted), 'good', 'extra words between the anchors break the pattern');
 }
 
+section('a weak extension at the end of a lower-ranked transcript');
+{
+  function stop({
+    extra = 'he', confidence = 0.02, end = 520, split = false, more = false, native = false,
+  } = {}) {
+    const tokenized = tokenizePassage('that she stayed');
+    const aligner = new PassageAligner(tokenized);
+    const first = { segment: 'that', startTimeMillis: 0, endTimeMillis: 400, confidence: 0.8 };
+    const plain = { transcript: 'that', confidence: 0.8, segments: [first] };
+    const startTimeMillis = split ? 250 : 400;
+    const extended = {
+      transcript: 'that ' + extra, confidence: 0.35, segments: [
+        { ...first, endTimeMillis: startTimeMillis },
+        { segment: extra, startTimeMillis, endTimeMillis: end, confidence },
+      ],
+    };
+    applyRecognition(aligner, native ? [extended] : [plain, extended], true, end);
+    if (more) applyRecognition(aligner, [{ transcript: 'stayed', confidence: 1 }], true, 900);
+    const result = buildLiveFallbackResult({
+      tokenized, timeline: aligner.timeline, statuses: aligner.refWordStatuses(),
+      insertions: aligner.committedInsertions, paceWpm: 120, targetWpm: 120, durationMs: 1500,
+      fillerCount: 0, audioUri: null, waveform: [],
+    });
+    return { matched: aligner.refWordStatuses()[1], status: result.words[1].status };
+  }
+  assertEq(stop(), { matched: 'matched', status: 'omitted' },
+    'a weak fuzzy addition can advance the cursor without earning final credit');
+  assertEq(stop({ extra: 'she', end: 400 }).status, 'omitted', 'a zero-length extra has no audio');
+  for (const options of [
+    { native: true }, { more: true }, { split: true }, { confidence: 0.9 },
+    { extra: 'she' }, { extra: 'she', confidence: 0.85, end: 400 },
+  ]) assertEq(stop(options).status, 'good', 'preserve an independently supported ending');
+}
+
 section('detailed scoring cross-checks recognition and sound evidence');
 {
   const tokenized = tokenizePassage('Say thin again.');
