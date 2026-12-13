@@ -119,10 +119,25 @@ type AlignmentInsertion = {
   cost: number;
 };
 
-function fillerWidth(first: Token, next?: Token): number {
-  if (next && (next.startMs == null || first.endMs == null || next.startMs - first.endMs < PAUSE_MIN_MS) &&
-      FILLER_BIGRAMS.has(`${first.norm} ${next.norm}`)) return 2;
-  return FILLER_UNIGRAMS.has(first.norm) ? 1 : 0;
+function fillerPair(first: Token, next: Token): boolean {
+  if (next.startMs != null && first.endMs != null && next.startMs - first.endMs >= PAUSE_MIN_MS) return false;
+  return FILLER_BIGRAMS.has(`${first.norm} ${next.norm}`) || (first.norm === 'you' && next.norm === 'no');
+}
+
+function fillerWidth(run: AlignmentInsertion[], i: number): number {
+  const first = run[i];
+  const next = run[i + 1];
+  if (next && fillerPair(first.token, next.token)) {
+    // "You no" sounds like "you know". Only accept this spelling as an
+    // isolated extra phrase. "I gave you no warning" is ordinary speech.
+    if (next.token.norm === 'no') {
+      return run.length === 2 && !first.substitution && !next.substitution ? 2 : 0;
+    }
+    return first.substitution && next.substitution ? 0 : 2;
+  }
+  // A recognizer can render "the" as "ah". A replacement alone is no
+  // evidence of an extra hesitation, and the skipped word already counts.
+  return !first.substitution && FILLER_UNIGRAMS.has(first.token.norm) ? 1 : 0;
 }
 
 // With no cost for an unread suffix, the cheapest path can treat the entire
@@ -466,8 +481,8 @@ export class PassageAligner {
       // "You [you know] draft" can otherwise align as "[You] you [know]
       // draft". Keep an inserted phrase together on a tie, without changing
       // the cost of matching a phrase that belongs in the passage.
-      const fillerPair = i + 1 < pendingTokens.length &&
-        fillerWidth(pendingTokens[i], pendingTokens[i + 1]) === 2;
+      const insertedPair = i + 1 < pendingTokens.length &&
+        fillerPair(pendingTokens[i], pendingTokens[i + 1]);
       // Keep the entire sound span of a split word (e.g. "deep sea" for
       // "deep-sea"), but never swallow a measured pause between its parts.
       const first = pendingTokens[i];
@@ -483,7 +498,7 @@ export class PassageAligner {
         if (i < pendingTokens.length) {
           update(i + 1, j, cell.cost + insertionCosts[i], i, j, { kind: 'insert' });
         }
-        if (fillerPair) {
+        if (insertedPair) {
           update(i + 2, j, cell.cost + insertionCosts[i] + insertionCosts[i + 1], i, j, { kind: 'insert-pair' });
         }
         if (j < references.length) {
@@ -653,7 +668,7 @@ export class PassageAligner {
     let cost = alignment.cost;
     for (const run of alignment.insertionRuns) {
       for (let i = 0; i < run.length;) {
-        const width = fillerWidth(run[i].token, run[i + 1]?.token);
+        const width = fillerWidth(run, i);
         if (width && !run[i].substitution && (width === 1 || !run[i + 1].substitution)) {
           cost -= run[i].cost + (width === 2 ? run[i + 1].cost : 0);
         } else {
@@ -715,7 +730,7 @@ export class PassageAligner {
         let i = 0;
         const fillerAt = new Array<boolean>(run.length).fill(false);
         while (i < run.length) {
-          const width = fillerWidth(run[i].token, run[i + 1]?.token);
+          const width = fillerWidth(run, i);
           if (width) {
             this.fillerCount++;
             fillerAt.fill(true, i, i + width);

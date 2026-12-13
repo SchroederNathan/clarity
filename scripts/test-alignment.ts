@@ -522,5 +522,24 @@ section('native hesitation evidence survives hypothesis selection');
   assertEq(aligner.fillerCount, 0, 'a long silence splits possible filler phrases');
 }
 
+section('hesitations need evidence of extra speech');
+{
+  const read = (reference: string, transcript: string) => {
+    const a = new PassageAligner(tokenizePassage(reference));
+    a.handleEvent(ev(transcript, true, 2000));
+    return a;
+  };
+  const extra = read('Evening brings rain.', 'evening you, no brings rain');
+  assertEq(extra.fillerCount, 1, 'recognize an isolated extra homophone of you know');
+  assertEq(extra.committedInsertions.map(t => t.norm), ['you', 'no'], 'preserve the raw evidence');
+  assertEq(read('We gave you no warning', 'we gave you no warning').fillerCount, 0, 'lexical you no');
+  assertEq(read('We gave warning', 'we gave you no extra warning').fillerCount, 0, 'longer aside');
+  assertEq(read('We gave them fair warning', 'we gave you no warning').fillerCount, 0, 'replacement phrase');
+  const article = read('Visit the library', 'visit ah library');
+  assertEq(article.fillerCount, 0, 'article substitution alone gives no evidence of extra speech');
+  assertEq(article.refWordStatuses()[1], 'skipped', 'retain the word discrepancy');
+  assertEq(read('Visit the library', 'visit ah the library').fillerCount, 1, 'extra hesitation still counts');
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);
