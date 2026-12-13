@@ -25,6 +25,7 @@ import { useScreenInsets } from '@/hooks/use-screen-insets';
 import { useSessionRecords } from '@/hooks/use-session-history';
 import { useTheme } from '@/hooks/use-theme';
 import { formatMonthDay, timeAgo } from '@/lib/format';
+import { speakingScore } from '@/lib/score';
 import { savedFeedbackEntries, subscribeFeedback, subscribePro } from '@/services/pro-access';
 import type { SessionRecord } from '@/types/history';
 import { PHONEME_WEAK_MAX } from '@/types/session';
@@ -46,7 +47,7 @@ type ParsedFeedback =
       key: string;
       data: AssessmentData;
       record?: SessionRecord;
-      score: number;
+      score: number | null;
     };
 
 const FILTERS = ['All', 'Coaching', 'Pronunciation'] as const;
@@ -275,7 +276,7 @@ function AssessmentReportCard({
         onPress={toggle}
         accessibilityRole="button"
         accessibilityState={{ expanded }}
-        accessibilityLabel={`${title}, score ${item.score} out of 100`}
+        accessibilityLabel={item.score == null ? `${title}, unscored` : `${title}, score ${item.score} out of 100`}
         style={({ pressed }) => [styles.cardHeader, pressed && styles.pressed]}>
         <View style={styles.topRow}>
           <View style={[styles.iconTile, { backgroundColor: colors.fill }]}>
@@ -312,12 +313,14 @@ function AssessmentReportCard({
           </View>
         </View>
 
-        <TickBar
-          fill={item.score / 100}
-          tickCount={TICK_COUNT}
-          height={TICK_HEIGHT}
-          tickWidth={TICK_WIDTH}
-        />
+        {item.score != null && (
+          <TickBar
+            fill={item.score / 100}
+            tickCount={TICK_COUNT}
+            height={TICK_HEIGHT}
+            tickWidth={TICK_WIDTH}
+          />
+        )}
 
         <View style={styles.metricsStrip}>
           <MetricCell label="Accuracy" value={`${Math.round(item.data.accuracy)}`} />
@@ -534,15 +537,13 @@ export default function SavedFeedbackScreen() {
         const result = assessmentInput.safeParse(entry.value);
         if (!result.success) continue;
         const sessionId = entry.key.slice('assessment/'.length);
-        const score = Math.round(
-          (result.data.accuracy + result.data.fluency + result.data.intonation) / 3,
-        );
+        const record = recordById.get(sessionId);
         items.push({
           kind: 'assessment',
           key: entry.key,
           data: result.data,
-          record: recordById.get(sessionId),
-          score,
+          record,
+          score: speakingScore({ ...result.data, endedReason: record?.endedReason }),
         });
       }
     }

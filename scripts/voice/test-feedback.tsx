@@ -4,24 +4,36 @@ import assert from 'node:assert/strict';
 import { createElement, type ReactElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { colors } from '@/constants/theme';
-import { skillCaptions } from '@/lib/score';
+import { skillCaptions, speakingScore } from '@/lib/score';
 import type { ResultWord } from '@/types/session';
 
 // Render the same components as Results without native views, playback or billing.
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 mock.module('react-native', () => ({
   StyleSheet: { create: (styles: object) => styles },
+  Platform: { OS: 'ios' },
+  FlatList: ({ data, renderItem }: { data: unknown[]; renderItem: (props: { item: unknown }) => ReactElement }) =>
+    createElement('View', null, ...data.map(item => renderItem({ item }))),
   Text: 'Text', View: 'View', ScrollView: 'ScrollView', Pressable: 'Pressable', ActivityIndicator: 'ActivityIndicator',
 }));
 mock.module('expo-haptics', () => ({ selectionAsync: async () => {} }));
 mock.module('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ left: 0, right: 0, bottom: 0 }) }));
-mock.module('@hugeicons-pro/core-stroke-rounded', () => ({ Cancel01Icon: {}, Mic01Icon: {}, VolumeHighIcon: {} }));
+mock.module('@hugeicons-pro/core-stroke-rounded', () => ({
+  Cancel01Icon: {}, Mic01Icon: {}, VolumeHighIcon: {}, AnalyticsUpIcon: {}, AudioWave01Icon: {},
+  AiSparklesIcon: {}, ArrowDown01Icon: {}, ArrowUp01Icon: {}, BookBookmark02Icon: {},
+}));
 mock.module('@hugeicons/react-native', () => ({ HugeiconsIcon: 'Icon' }));
 mock.module('@/hooks/use-paywall', () => ({ usePaywall: () => ({}) }));
 mock.module('@/hooks/use-theme', () => ({ useTheme: () => ({ colors: colors.light }) }));
-mock.module('@/services/pro-access', () => ({ isUpgradeError: () => false }));
+let archive: { key: string; value: unknown }[] = [];
+mock.module('@/services/pro-access', () => ({
+  isUpgradeError: () => false, savedFeedbackEntries: () => archive,
+  subscribeFeedback: () => () => {}, subscribePro: () => () => {},
+}));
 mock.module('@/services/word-pronunciation', () => ({ speakWord: assert.fail, playOwnAttempt: assert.fail }));
-mock.module('@/components/ui', () => ({ ThemedText: 'ThemedText' }));
+mock.module('@/components/ui', () => ({
+  ThemedText: 'ThemedText', GlassSurface: 'GlassSurface', PrimaryButton: 'PrimaryButton',
+}));
 const { WordBreakdown } = await import('@/components/session/word-breakdown');
 const { WordDetail } = await import('@/components/session/word-detail');
 
@@ -70,4 +82,40 @@ for (const framing of ['window', 'session'] as const) {
   }, framing);
   assert.equal(captions.accuracy, 'No flags on 75% of words');
 }
-console.log('Partial assessment coverage, accessibility labels and word details passed.');
+mock.module('expo-router', () => ({ Stack: { Screen: 'Screen' }, router: {} }));
+mock.module('@/components/empty-state-card', () => ({ EmptyStateCard: 'EmptyStateCard' }));
+mock.module('@/components/metrics', () => ({ ScoreValue: 'ScoreValue', TickBar: 'TickBar' }));
+mock.module('@/components/segmented-control', () => ({ SegmentedControl: 'SegmentedControl' }));
+mock.module('@/hooks/use-mark-interactive', () => ({ useMarkInteractive() {} }));
+mock.module('@/hooks/use-now', () => ({ useNow: () => 1234 }));
+mock.module('@/hooks/use-pro-access', () => ({ useProAccess: () => ({ isPro: true }) }));
+mock.module('@/hooks/use-screen-insets', () => ({ useScreenInsets: () => ({ left: 0, right: 0, bottom: 0 }) }));
+let records: { id: string; endedReason: 'interrupted'; completedAt: number }[] = [];
+mock.module('@/hooks/use-session-history', () => ({ useSessionRecords: () => records }));
+const { default: SavedFeedback } = await import('@/app/feedback');
+const saved = {
+  source: 'azure', mode: 'passage', durationMs: 30000, spokenWords: 15, targetWpm: 140, paceWpm: 140,
+  fillerCount: 2, accuracy: 80, fluency: 90, intonation: 85, completeness: 94,
+  wordCounts: { good: 2, mispronounced: 0, omitted: 1, inserted: 0 }, challengingWords: ['light'],
+  words: words.map(({ word, status, score }) => ({ word, status, score })),
+} as const;
+async function openReport(value: unknown) {
+  archive = [{ key: 'assessment/practice', value }];
+  let view!: ReactTestRenderer;
+  await act(async () => { view = create(createElement(SavedFeedback)); });
+  return view;
+}
+for (const data of [saved, { ...saved, spokenWords: 9 }, { ...saved, durationMs: 7900 },
+  { ...saved, endedReason: 'interrupted' as const }]) {
+  records = 'endedReason' in data ? [{ id: 'practice', endedReason: data.endedReason, completedAt: 1234 }] : [];
+  const view = await openReport('endedReason' in data ? saved : data);
+  const expected = speakingScore(data);
+  const find = (type: string) => view.root.findAll(node => String(node.type) === type);
+  assert.equal(find('ScoreValue')[0].props.value, expected, 'reopening a report preserves the session score');
+  assert.deepEqual(find('TickBar').map(n => n.props.fill), expected == null ? [] : [expected / 100]);
+  const label = find('Pressable')[0].props.accessibilityLabel;
+  assert.ok(label.includes(expected == null ? 'unscored' : `score ${expected} out of 100`));
+  await act(async () => view.unmount());
+}
+records = [];
+console.log('Partial assessment coverage, saved scores, accessibility labels and word details passed.');
