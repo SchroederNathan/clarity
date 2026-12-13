@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 
 import { normalizeToken, tokenizePassage } from '@/lib/passage-text';
 import {
-  generateContrast, generateGapPair, generateOmissionPair, generateRotatedTake, generateTake, generateVariedContrast, speakers,
+  generateContrast, generateEndingPair, generateGapPair, generateOmissionPair, generateRotatedTake, generateTake,
+  generateVariedContrast, speakers,
 } from './speakers';
 
 assert.equal(new Set(speakers.map((speaker) => speaker.id)).size, 10);
@@ -194,4 +195,30 @@ for (const speaker of speakers) {
     }
   }
 }
-console.log('Voice profiles passed (10 speakers, 1,000 seeded takes, 10 contrast, 1,000 omission and 600 gap pairs).');
+for (const speaker of speakers) {
+  for (const seed of [0, 42, 2 ** 32 - 1]) {
+    const combinations = new Set<string>();
+    for (let pair = 0; pair < 18; pair++) {
+      const clean = generateEndingPair(speaker, seed, 2 * pair + 1);
+      const skip = generateEndingPair(speaker, seed, 2 * pair + 2);
+      assert.deepEqual(skip, generateEndingPair(speaker, seed, skip.session));
+      assert.equal(skip.pairedOmissions, 'ending');
+      assert.equal(skip.reference, clean.reference);
+      assert.equal(skip.wpm, clean.wpm);
+      assert.deepEqual(clean.omitted, []);
+      const { words, norms, sentences } = tokenizePassage(clean.reference);
+      const first = skip.omitted[0], end = first + skip.omitted.length;
+      assert.equal(sentences.length, 1);
+      assert(first >= 3 && skip.omitted.length >= 3 && skip.omitted.length <= 8);
+      assert(skip.omitted.every((index, i) => index === first + i &&
+        norms[index] !== norms[first - 1] && norms[index] !== norms[end]));
+      const remaining = words.length - end;
+      assert(remaining >= 3 && remaining <= 5);
+      combinations.add(skip.omitted.length + '/' + remaining);
+      const durations = (take: typeof clean) => take.tokens.map(t => [t.index, t.text, t.endMs - t.startMs]);
+      assert.deepEqual(durations(skip), durations(clean).filter((_, i) => !skip.omitted.includes(i)));
+    }
+    assert.equal(combinations.size, 18);
+  }
+}
+console.log('Voice profiles passed (10 speakers, 1,000 seeded takes, 10 contrast, 1,000 omission, 600 gap and 540 ending pairs).');
