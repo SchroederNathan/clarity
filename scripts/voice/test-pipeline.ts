@@ -155,6 +155,15 @@ const partial = structuredClone(response);
 partial.NBest[0].Words.pop();
 const incomplete = await assess(run, wav, take.locale, async () => partial);
 assert.deepEqual(incomplete.coverage.missing, [2]);
+const skipped = { ...take, omitted: [1], tokens: take.tokens.filter(t => t.index !== 1) };
+const liveSkip = practice(skipped, scriptedSpeech(skipped), wav);
+const placeholder = await assess(liveSkip, wav, take.locale, async () => ({
+  RecognitionStatus: 'Success', NBest: [{ AccuracyScore: 99, PronScore: 99, Words: [
+    { Word: 'the', ErrorType: 'None' }, { Word: 'deep-sea' }, { Word: 'northern', AccuracyScore: 95 },
+  ] }],
+}));
+assert.deepEqual(placeholder.coverage, { assessed: 2, missing: [1], unanchored: 0 });
+assert.equal(placeholder.result.words[1].status, 'omitted', 'text alone cannot clear a live skip');
 partial.NBest[0].Words = [{ ...partial.NBest[0].Words[0], Word: 'unrelated' }];
 await assert.rejects(assess(run, wav, take.locale, async () => partial), /No assessed words matched/);
 const graded = judge(take, detailed, undefined, run.base.insertions);

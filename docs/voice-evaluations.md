@@ -125,8 +125,11 @@ then replay the original batch and try a fresh seed.
   contribute to this metric. Synthesis can vary between the two recordings.
 - **Assessment coverage** reports the fraction of reference positions
   mapped to Azure word results. Positions that kept live fallback judgments
-  count as missing. Unanchored provider words are counted separately.
-  Basic runs report null coverage.
+  count as missing. A row with only the word text preserves its place in
+  the passage but supplies no verdict. An explicit verdict, numeric word
+  or sound score, or valid audio span supplies word-level evidence. A
+  response containing only placeholders fails the evaluation. Unanchored
+  provider words are counted separately. Basic runs report null coverage.
 
 ## Audio requirements and limits
 

@@ -41,7 +41,7 @@ import type {
 export type AssessedWord = {
   word: string;
   accuracyScore: number | null;
-  errorType: AzureErrorType;
+  errorType: AzureWordResult['errorType'];
   startMs?: number | null;
   durationMs?: number | null;
   syllables?: AzureSyllable[];
@@ -146,7 +146,7 @@ function verdictOf(errorType: AzureErrorType): WordVerdict {
  * word whose second syllable scored 30. The lowest part is also the one the
  * detail view is going to point at.
  */
-function fold(parts: readonly AssessedWord[]): MappedWord {
+function fold(parts: readonly AssessedWord[]): MappedWord | null {
   let verdict: WordVerdict = 'good';
   let score: number | null = null;
   const phonemes: ResultPhoneme[] = [];
@@ -157,6 +157,9 @@ function fold(parts: readonly AssessedWord[]): MappedWord {
   let endMs: number | null = null;
 
   for (const part of parts) {
+    // Consume the text to keep repeated words aligned, but leave the live
+    // verdict in place if any part of this token lacks an assessment.
+    if (part.errorType == null) return null;
     const partVerdict = verdictOf(part.errorType);
     if (severity(partVerdict) > severity(verdict)) verdict = partVerdict;
     if (part.accuracyScore != null) {
@@ -240,7 +243,8 @@ export function mapAssessedWords(
 
       // One Azure word, one reference token.
       if (reference === norm) {
-        words.set(refDisplayIndices[probe], fold([current]));
+        const folded = fold([current]);
+        if (folded) words.set(refDisplayIndices[probe], folded);
         lastConsumed = refDisplayIndices[probe];
         cursor = probe + 1;
         anchored = true;
@@ -265,7 +269,8 @@ export function mapAssessedWords(
           k += 1;
         }
         if (glued === reference) {
-          words.set(refDisplayIndices[probe], fold(parts));
+          const folded = fold(parts);
+          if (folded) words.set(refDisplayIndices[probe], folded);
           lastConsumed = refDisplayIndices[probe];
           cursor = probe + 1;
           i = k; // the glued parts are consumed
@@ -288,7 +293,9 @@ export function mapAssessedWords(
           // The single verdict applies to every token it covered. There is no
           // honest way to split one score across them.
           const folded = fold([current]);
-          for (let r = probe; r <= end; r++) words.set(refDisplayIndices[r], folded);
+          if (folded) {
+            for (let r = probe; r <= end; r++) words.set(refDisplayIndices[r], folded);
+          }
           lastConsumed = refDisplayIndices[end];
           cursor = end + 1;
           anchored = true;

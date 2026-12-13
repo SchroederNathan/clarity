@@ -414,6 +414,34 @@ section('parser: a real en-US phoneme response');
   assertEq(worst.accuracyScore, 26, 'and keeps its low score');
 }
 
+section('parser: preserve evidence and position when word fields are absent');
+{
+  const parse = (Words: object[]) => parseAssessmentResponse({
+    RecognitionStatus: 'Success', NBest: [{ AccuracyScore: 99, PronScore: 99, Words }],
+  });
+  assertEq(parse([{ Word: 'say' }, { Word: 'thin', ErrorType: 'Unknown' }]), null,
+    'chunk scores and text alone provide no word assessments');
+  const parsed = parse([
+    { Word: 'say', ErrorType: null, AccuracyScore: null },
+    { Word: 'say', PronunciationAssessment: { ErrorType: 'Omission' } },
+    { Word: 'deep', AccuracyScore: 95 }, { Word: 'sea' },
+    { Word: 'another', ErrorType: 'Unknown', Offset: 0, Duration: 0 },
+    { Word: 'time', Offset: 0, Duration: 2000000 },
+    { Word: 'and', PronunciationAssessment: { AccuracyScore: 0 } },
+    { Word: 'then', Phonemes: [{ Phoneme: '', AccuracyScore: 70 }] },
+    { Word: 'again', ErrorType: 'None' },
+  ])!;
+  const { refDisplayIndices, refNorms } = reference('say say deep-sea an other time and then again');
+  const mapped = mapAssessedWords(refDisplayIndices, refNorms, parsed.words);
+  assertEq([...mapped.words.keys()], [1, 5, 6, 7, 8],
+    'missing, partial and merged placeholders leave gaps without shifting scored words');
+  assertEq(mapped.words.get(1)?.verdict, 'omitted', 'explicit omission on the second repeat needs no timing');
+  assertEq(mapped.words.get(5)?.endMs, 200, 'a real span can start at zero');
+  assertEq(mapped.words.get(6)?.score, 0, 'zero is a real score');
+  assertEq(mapped.words.get(7)?.soundScores, [70], 'non-US scores survive absent symbols');
+  assertEq(mapped.words.get(8)?.verdict, 'good', 'an explicit clean judgment needs no score');
+}
+
 section('detailed scoring cross-checks recognition and sound evidence');
 {
   const tokenized = tokenizePassage('Say thin again.');
