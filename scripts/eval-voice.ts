@@ -27,13 +27,14 @@ const { values } = parseArgs({
     'paired-gaps': { type: 'boolean' }, 'paired-openings': { type: 'boolean' },
     'paired-endings': { type: 'boolean' }, 'paired-mixed': { type: 'boolean' }, opening: { type: 'boolean' },
     'verify-render': { type: 'boolean' }, 'rotate-voices': { type: 'boolean' }, compare: { type: 'boolean' },
+    'fail-on-word-regression': { type: 'boolean' },
     phrases: { type: 'boolean' }, cached: { type: 'boolean' }, 'single-contrasts': { type: 'boolean' },
   },
 });
 if (values.help) {
   console.log(`bun run eval:voice [--seed N] [--speaker ID] [--sessions N | --session N] [--audio] [--azure] [--strict]
 bun run eval:voice --corpus <manifest.json> [--strict]
-bun run eval:voice --replay <run or take directory> [--compare | --phrases [--cached]] [--strict]
+bun run eval:voice --replay <run or take directory> [--compare [--fail-on-word-regression] | --phrases [--cached]] [--strict]
 bun run eval:voice --retranscribe <audio directory> [--strict]
 bun run eval:voice --reassess <synthetic audio directory> --azure --max-requests N
 
@@ -52,6 +53,7 @@ Default: fresh seed, five transcript sessions per speaker.
 --opening  With --paired-mixed, skip the first three to eight words.
 --corpus  Run local recognition on labeled human WAV recordings.
 --compare  Print saved and replayed totals, word changes and paired gains and losses as JSON.
+--fail-on-word-regression  With --compare, exit 1 for any newly incorrect word or lost paired detection.
 --phrases  Compare basic feedback for saved Apple callbacks and the full transcript offline.
 --cached   With --phrases, compare detailed feedback only on identical saved Azure inputs.
 --retranscribe  Run Apple recognition on saved WAVs locally in a new directory.
@@ -86,6 +88,7 @@ type Input = {
 
 const limit = values['max-requests'];
 if (values.compare && !values.replay) throw new Error('--compare requires --replay');
+if (values['fail-on-word-regression'] && !values.compare) throw new Error('--fail-on-word-regression requires --compare');
 if (values.phrases && (!values.replay || values.compare)) throw new Error('--phrases requires --replay without --compare');
 if (values.cached && !values.phrases) throw new Error('--cached requires --replay with --phrases');
 if (limit !== undefined && !values.azure) throw new Error('--max-requests requires --azure');
@@ -307,7 +310,7 @@ async function main() {
       }
     } else {
       const action = retranscribe ? 'retranscribe' : 'replay';
-      const options = retranscribe ? ['strict'] : ['strict', 'compare', 'phrases', 'cached'];
+      const options = retranscribe ? ['strict'] : ['strict', 'compare', 'fail-on-word-regression', 'phrases', 'cached'];
       if (!replay || Object.keys(values).some(k => k !== action && !options.includes(k))) {
         throw new Error(`--${action} requires a take or run directory and accepts only --${options.join(' and --')}`);
       }
@@ -408,12 +411,16 @@ async function main() {
     const before = comparisons.map(c => c.before);
     const changes = comparisons.flatMap(c => c.changes);
     const count = (outcome: string) => changes.filter(c => c.outcome === outcome).length;
-    console.log(JSON.stringify({
+    const comparison = {
       legacyCasesWithoutHash: comparisons.filter(c => c.legacy).length,
       before: summarize(before).totals, after: summary.totals,
       fixed: count('fixed'), regressed: count('regressed'), reclassified: count('reclassified'), changes,
       pairedChanges: pairedChanges(before, rows),
-    }, null, 2));
+    };
+    console.log(JSON.stringify(comparison, null, 2));
+    if (values['fail-on-word-regression'] && (comparison.regressed || comparison.pairedChanges?.lost)) {
+      process.exitCode = 1;
+    }
   } else {
     const report = values.replay && rows.length === 1
       ? { ...summary.totals, judgment: rows[0].judgment } : summary.totals;

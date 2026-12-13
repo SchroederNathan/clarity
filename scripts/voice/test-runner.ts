@@ -109,6 +109,11 @@ try {
     fixed: 0, regressed: 0, reclassified: 0, changes: [],
   });
   assert.match(cli('--compare').stderr, /requires --replay/);
+  const checkWords = (folder: string) => cli('--replay', folder, '--compare', '--fail-on-word-regression');
+  assert.match(cli('--replay', folder, '--fail-on-word-regression').stderr, /requires --compare/);
+  const stableWords = checkWords(folder);
+  assert.equal(stableWords.status, 0, stableWords.stderr);
+  assert.equal(stableWords.stdout, compared.stdout);
   assert.match(cli('--phrases').stderr, /requires --replay/);
   assert.match(cli('--replay', folder, '--cached').stderr, /requires --replay with --phrases/);
   assert.notEqual(cli('--replay', folder, '--phrases', '--cached', '--azure').status, 0);
@@ -165,6 +170,7 @@ try {
     ],
   });
   assert.equal(readFileSync(controlFile, 'utf8'), JSON.stringify(prior));
+  assert.equal(checkWords(singleFolder).status, 0, 'a recovered pair should pass');
   assert.match(cli('--single-contrasts', '--varied-contrasts').stderr, /cannot be combined/);
   const mixedReadings = cli('--seed', '42', '--paired-mixed', '--speaker', 'alex');
   assert.equal(mixedReadings.status, 0, mixedReadings.stderr);
@@ -290,6 +296,31 @@ try {
   assert.equal(delta.regressed, 1);
   assert.equal(delta.changes[0].word, savedReport.result.words[0].word);
   assert.equal(readFileSync(report, 'utf8'), JSON.stringify(savedReport), 'comparison preserves the baseline');
+  const lostWord = checkWords(first);
+  assert.equal(lostWord.status, 1);
+  assert.deepEqual(JSON.parse(lostWord.stdout), delta);
+
+  // A known discrepancy can stay in a frozen batch. Two improvements
+  // elsewhere should never cancel out a newly missed word.
+  const current = practice(data.take, scriptedSpeech(data.take));
+  const snapshot = (result: typeof current.result) => {
+    const judgment = judge(data.take, result, undefined, current.base.insertions);
+    writeFileSync(report, JSON.stringify({
+      ...savedReport, result, judgment, insertions: current.base.insertions,
+      caseHash: createHash('sha256').update(readFileSync(file)).digest('hex'),
+    }));
+  };
+  snapshot(current.result);
+  assert.equal(checkWords(first).status, 0, 'an unchanged warning passes the regression check');
+  assert.equal(cli('--replay', first, '--compare', '--strict').status, 1);
+  const previousWords = structuredClone(savedReport.result);
+  previousWords.words[1].status = previousWords.words[2].status = 'omitted';
+  snapshot(previousWords);
+  const improvedTotal = checkWords(first);
+  const comparison = JSON.parse(improvedTotal.stdout);
+  assert.equal(comparison.fixed, 2);
+  assert.equal(comparison.regressed, 1);
+  assert.equal(improvedTotal.status, 1, 'reject one new error despite two fixes');
   savedReport.result.words[0].word = 'different';
   writeFileSync(report, JSON.stringify(savedReport));
   assert.match(cli('--replay', first, '--compare').stderr, /different reference/);

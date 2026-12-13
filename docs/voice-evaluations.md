@@ -507,6 +507,16 @@ count. These comparisons include basic fallback decisions. Check
 The field is absent if no paired detection changed. Adding `--strict`
 still fails on any current discrepancy.
 
+For a saved batch with known mistakes, run
+`bun run eval:voice --replay <directory> --compare --fail-on-word-regression`.
+The command prints the same JSON and exits with status 1 if any previously
+correct reference word becomes incorrect or a pair loses a detection.
+Two fixes and one new error still fail. An unchanged warning passes.
+The check includes lost detections of scripted word changes in basic
+feedback, even though a transcript alone cannot establish pronunciation.
+It does not check timing, hesitation counts or service coverage. Adding
+`--strict` also enforces the usual checks on the current run.
+
 Comparison reads each saved report without writing to the run or calling
 either provider. New reports include a SHA-256 hash of the entire
 `case.json`, which includes the recording hash for audio cases. Older
@@ -627,7 +637,9 @@ consonant and keeps the provider's word score.
   label. `flaggedAlternates` counts flagged substitutions in the reported
   result. `basicFlaggedAlternates` shows what the live transcript flagged
   on the same takes, including in detailed runs. Basic alignment accepts some
-  similar spellings, so only detailed runs fail for a missed alternate.
+  similar spellings, so `--strict` treats a missed alternate as a discrepancy
+  only in detailed runs. Use `--compare --fail-on-word-regression` on a
+  saved batch to protect earlier basic detections.
   Basic feedback labels an unrecognized word as **Unmatched**. The internal
   `omitted` count includes both genuine skips and recognition mismatches.
   Between two exact, timed matches, a confident first choice can identify
