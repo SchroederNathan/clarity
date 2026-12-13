@@ -73,6 +73,8 @@ export type SessionRecord = {
   fluency: number;
   completeness: number;
   intonation: number;
+  /** False when the assessment supplied no prosody score. Older records have no marker. */
+  intonationMeasured?: boolean;
   paceWpm: number;
   targetWpm: number;
   fillerCount: number;
@@ -87,7 +89,7 @@ export type SessionRecord = {
    * session had no word timings to measure (e.g. freestyle). */
   pauseCount?: number;
   longestPauseMs?: number;
-  /** 'live' scores are derived proxies; intonation is a placeholder there. */
+  /** Live scores are derived proxies and never measure intonation. */
   source: 'azure' | 'live';
   wordCounts: WordCounts;
   /** Top ≤5 trouble words, hardest first. Insertions are excluded — a filler is

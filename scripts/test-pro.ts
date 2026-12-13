@@ -188,7 +188,8 @@ try { wavDuration(wav); throw new Error('accepted invalid WAV'); } catch (e) { a
     wordCounts: { good: 1, mispronounced: 0, omitted: 0, inserted: 0 }, challengingWords: [], words: [{ word: 'clarity', status: 'good' }] };
   const first = store.recordSession(input); assert(first.ok, 'Base session saved'); clock += 30000;
   store.recordSession(input);
-  const update = { ...input, source: 'azure' as const, accuracy: 92, words: [{ word: 'clarity', status: 'mispronounced' }], wordCounts: { good: 0, mispronounced: 1, omitted: 0, inserted: 0 } };
+  const update = { ...input, source: 'azure' as const, accuracy: 92, intonationMeasured: false,
+    words: [{ word: 'clarity', status: 'mispronounced' }], wordCounts: { good: 0, mispronounced: 1, omitted: 0, inserted: 0 } };
   assert(store.applyAssessment(first.record.id, update), 'Supplement applied');
   assert(store.getRecords().length === 2 && store.getRecords()[0].durationMs === 30000, 'No duplicate session or duration');
   assert(store.getBaseRecords()[0].accuracy === 60 && store.getRecords()[0].accuracy === 92, 'Immutable sync base and effective grade separated');
@@ -198,6 +199,8 @@ try { wavDuration(wav); throw new Error('accepted invalid WAV'); } catch (e) { a
   assert(store.getWordStats()[0].seen === 2, 'Repeated supplement never double counts');
   const reopened = createHistoryStore({ kv });
   assert(reopened.getRecords()[0].accuracy === 92 && reopened.getWordStats()[0].seen === 2, 'Supplement survives restart');
+  assert(reopened.getRecords()[0].intonationMeasured === false && reopened.getBaseRecords()[0].intonationMeasured == null,
+    'The missing prosody marker stays with the assessment across restarts');
   let failNextWord = true;
   const faulty = { ...kv, set(key: string, value: string | number | boolean) {
     if (key.startsWith('w/') && failNextWord) { failNextWord = false; throw new Error('Disk unavailable'); }

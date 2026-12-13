@@ -80,6 +80,8 @@ export type ScoreInput = {
   accuracy: number;
   fluency: number;
   intonation: number;
+  /** Absent on legacy records, whose numeric ratings are preserved. */
+  intonationMeasured?: boolean;
   paceWpm: number;
   targetWpm: number;
   fillerCount: number;
@@ -112,9 +114,9 @@ export function isScorable(input: ScoreInput): boolean {
  * The five skills as 0–100, or null where this session couldn't measure one.
  *
  * Eligibility matters more than it looks: freestyle has no reference text, so
- * its accuracy is a meaningless 0, and intonation is a hardcoded placeholder
- * outside Azure. Both are excluded rather than averaged in — counting them as
- * zero would crater a freestyle session and anchor every live one to 70.
+ * its accuracy is a meaningless 0. Expression requires a prosody measurement.
+ * Some detailed assessments carry the fluency value in its place for older
+ * clients. Equal values alone cannot tell us whether both were measured.
  *
  * THE one eligibility gate. `skillWindow`, `speakingScore`, `skillProfile`,
  * `dailySpeakingScores`, `windowRawMeasures` and `bestSession` all funnel through
@@ -132,7 +134,7 @@ export function sessionSkills(input: ScoreInput): Record<SkillKey, number | null
     fluency: input.fluency,
     pace: input.paceWpm > 0 ? paceScore(input.paceWpm, input.targetWpm) : null,
     fillers: fillerScore(input.fillerCount, input.durationMs),
-    intonation: input.source === 'azure' ? input.intonation : null,
+    intonation: input.source === 'azure' && input.intonationMeasured !== false ? input.intonation : null,
   };
 }
 

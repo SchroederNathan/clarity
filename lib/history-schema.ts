@@ -226,6 +226,7 @@ export function parseRecord(raw: unknown, options: ParseOptions = {}): ParseResu
   if (isString(r.topicId)) record.topicId = r.topicId;
   if (isString(r.contentTitle)) record.contentTitle = r.contentTitle;
   if (isString(r.appVersion)) record.appVersion = r.appVersion;
+  if (typeof r.intonationMeasured === 'boolean') record.intonationMeasured = r.intonationMeasured;
   // Left absent when missing rather than defaulted to 0: `isScorable` only
   // applies the spoken-word floor when the field is present, which is what
   // grandfathers migrated v1 history instead of retroactively unscoring it.

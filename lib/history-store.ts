@@ -90,6 +90,7 @@ export type RecordSessionInput = {
   fluency: number;
   completeness: number;
   intonation: number;
+  intonationMeasured?: boolean;
   paceWpm: number;
   targetWpm: number;
   fillerCount: number;
@@ -495,6 +496,7 @@ export function createHistoryStore(deps: HistoryStoreDeps) {
     if (input.passageId != null) record.passageId = input.passageId;
     if (input.topicId != null) record.topicId = input.topicId;
     if (input.contentTitle != null) record.contentTitle = input.contentTitle;
+    if (input.intonationMeasured != null) record.intonationMeasured = input.intonationMeasured;
     if (input.pauseCount != null) record.pauseCount = input.pauseCount;
     if (input.longestPauseMs != null) record.longestPauseMs = input.longestPauseMs;
     if (deps.appVersion != null) record.appVersion = deps.appVersion;
@@ -810,7 +812,8 @@ export function createHistoryStore(deps: HistoryStoreDeps) {
     const old = hydrate().find(record => record.id === recordId);
     if (!old || !kv.contains(`assessment/words/${recordId}`)) return false;
     const next: SessionRecord = { ...old, accuracy: input.accuracy, fluency: input.fluency,
-      completeness: input.completeness, intonation: input.intonation, paceWpm: input.paceWpm,
+      completeness: input.completeness, intonation: input.intonation,
+      intonationMeasured: input.intonationMeasured, paceWpm: input.paceWpm,
       targetWpm: input.targetWpm, fillerCount: input.fillerCount, spokenWords: input.spokenWords,
       pauseCount: input.pauseCount, longestPauseMs: input.longestPauseMs, source: input.source,
       wordCounts: input.wordCounts, challengingWords: input.challengingWords };
