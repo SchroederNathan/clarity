@@ -1206,8 +1206,16 @@ export class PassageAligner {
     // clocks after an interruption. Cap the quadratic alignment at Stop.
     if (event.nativeTop || event.wordAlternatives?.size || event.hesitations?.length ||
         (start > 0 && (start !== this.anchorTokens.length || this.anchorTokens.some((t, i) =>
-          t.norm !== tokens[i].norm || t.startMs !== tokens[i].startMs || t.endMs !== tokens[i].endMs))) ||
+          t.norm !== tokens[i].norm || t.startMs !== tokens[i].startMs || t.endMs !== tokens[i].endMs ||
+          t.confidence !== tokens[i].confidence))) ||
         saved.length + tokens.length - start > 256) {
+      this.finalTokens = null;
+      return;
+    }
+    // Native timings sometimes cover only part of the transcript. Do
+    // not treat that subset as a complete reading, even if it fits.
+    const words = event.transcript.split(/\s+/).map(normalizeToken).filter(Boolean);
+    if (words.length !== tokens.length || words.some((word, i) => word !== tokens[i].norm)) {
       this.finalTokens = null;
       return;
     }

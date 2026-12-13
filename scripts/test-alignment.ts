@@ -337,12 +337,15 @@ section('a timed filler at a final phrase boundary');
   assert(paused.forScoring() === paused, 'never join across recordings');
   for (const event of [
     ev(right, true, 3000), ev(right, true, 3000, times(right, 0)),
+    ev(right + ' twice', true, 3000, times(right, 4)),
+    ev(right.replace('should', 'cannot'), true, 3000, times(right, 4)),
+    ev(left + ' ' + right, true, 3000, times(left + ' ' + right, 0).map(t => ({ ...t, confidence: 0.3 }))),
     { ...ev(right, true, 3000, times(right, 4)), nativeTop: { transcript: 'the check we know we should run' } },
   ]) {
     const live = new PassageAligner(passage);
     live.handleEvent(ev(left, true, 1000, times(left, 0)));
     live.handleEvent(event);
-    assert(live.forScoring() === live, 'no recovery from missing times, overlapping clocks or reranking');
+    assert(live.forScoring() === live, 'require complete matching timestamps, a single clock and first choices');
     live.reset();
     assertEq(live.forScoring().matchedCount, 0, 'reset forgets the previous take');
   }
