@@ -309,6 +309,16 @@ the skip occurred. Missing or zero confidence blocks this correction.
 In both cases, the attempt counts toward pace, the disputed word
 receives no credit and the live cursor stays in place.
 
+Some recognizers repeat the entire transcript with each final update.
+Stop can make this same correction when the last update contains the
+whole reading and every repeated word keeps its original time and
+confidence. If the first word after the apparent skip also occurs
+inside it, that word could belong between two shorter skips. Clarity
+keeps the original placement in that case. A revised prefix, a switch
+back to a partial update or conflicting alternatives also block this
+correction. Use `probe-stream.ts` to compare both delivery patterns on
+the same scripted reading.
+
 A reader can finish the last sentence while the live cursor is still
 in the preceding sentence. Before assessment, Clarity can include that
 closing sentence in the same audio clip if two consecutive words earned
