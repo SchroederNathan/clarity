@@ -75,6 +75,8 @@ export type WordCommit = {
   matchKind?: 'exact' | 'fuzzy';
   /** First normalized recognizer token supporting this match. */
   heardNorm?: string;
+  /** Per-word confidence, when provided by the native recognizer. */
+  confidence?: number;
   /** Recording segment (pause/resume cycle) this word was heard in. */
   segmentIndex: number;
   /** Ms offset within that segment's audio, when the recognizer provided timings. */
@@ -759,6 +761,7 @@ export class PassageAligner {
           displayIndex: this.refDisplay[m.refIdx],
           matchKind: m.kind,
           heardNorm: m.token.norm,
+          ...(m.token.confidence != null ? { confidence: m.token.confidence } : {}),
           segmentIndex: this.segmentIndex,
           startMsInSegment: m.token.startMs,
           endMsInSegment: m.token.endMs,

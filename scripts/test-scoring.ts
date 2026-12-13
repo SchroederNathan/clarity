@@ -417,11 +417,14 @@ section('parser: a real en-US phoneme response');
 section('detailed scoring cross-checks recognition and sound evidence');
 {
   const tokenized = tokenizePassage('Say thin again.');
-  function result(transcript: string, middle: object[], reference = tokenized) {
+  function result(transcript: string, middle: object[], reference = tokenized, confidence?: number) {
     const tokenized = reference;
     const aligner = new PassageAligner(tokenized);
     aligner.beginSegment(0);
-    aligner.handleEvent({ transcript, isFinal: true, atActiveMs: 3000 });
+    const segments = confidence != null ? transcript.split(' ').map((segment, i) => ({
+      segment, startTimeMillis: 1000 * i, endTimeMillis: 1000 * (i + 1), confidence,
+    })) : undefined;
+    aligner.handleEvent({ transcript, isFinal: true, atActiveMs: 3000, segments });
     const assessment = parseAssessmentResponse({
       RecognitionStatus: 'Success',
       NBest: [{ AccuracyScore: 80, PronScore: 75, Words: [
@@ -478,6 +481,10 @@ section('detailed scoring cross-checks recognition and sound evidence');
   const marginal = { ...unnamed, ErrorType: 'Mispronunciation', AccuracyScore: 55 };
   assertEq(check('ship', marginal).status, 'good', 'exact recognition with support resolves a borderline flag');
   assertEq(check('ship', marginal).score, 55, 'retain the measured word score');
+  assertEq(result('Say ship again', [marginal], ship, 0.05).words[1].status,
+    'mispronounced', 'an uncertain transcript cannot dismiss a pronunciation flag');
+  assertEq(result('Say ship again', [marginal], ship, 0.95).words[1].status,
+    'good', 'a confident word may corroborate the sound evidence');
   assertEq(check('sheep', marginal).status, 'mispronounced', 'fuzzy matches cannot clear flags');
   assertEq(check('ship', { ...marginal, Phonemes: assessed.Phonemes }).status, 'mispronounced', 'clear acoustic conflict remains');
   assertEq(check('ship', { ...marginal, AccuracyScore: 18 }).status, 'mispronounced', 'severe score remains');

@@ -109,6 +109,7 @@ export function reconcileAssessment(
     const scores = word.soundScores;
     if (word.verdict === 'mispronounced' && live?.matchKind === 'exact' &&
         live.segmentIndex === chunk.segmentIndex && live.heardNorm === norms[display] &&
+        (live.confidence == null || live.confidence === -1 || (live.confidence >= 0.5 && live.confidence <= 1)) &&
         word.score != null && word.score >= 30 && scores && scores.length >= 2 &&
         scores.some(s => s != null && s >= 60) && !scores.some(s => s == null || s < 15) &&
         !clearSoundConflict(word)) {
