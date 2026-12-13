@@ -357,7 +357,9 @@ export function pauseStats(
 ): { pauseCount: number; longestPauseMs: number } {
   const spans: WordTiming[] = [];
   for (const word of [...timeline, ...insertions]) {
-    if (!word) continue;
+    // An extra hesitation inferred from another transcript has no time
+    // of its own. Its callback may arrive long after the last spoken word.
+    if (!word || ('filler' in word && word.alternativeOnly)) continue;
     const base = segmentActiveStartMs[word.segmentIndex] ?? 0;
     const endMs = word.endMsInSegment == null ? word.atActiveMs : base + word.endMsInSegment;
     const startMs = word.startMsInSegment == null ? endMs : base + word.startMsInSegment;

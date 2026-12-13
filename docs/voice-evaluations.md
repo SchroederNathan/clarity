@@ -143,6 +143,12 @@ full marks from the reference-guided recognizer.
   nearby recognition error. “You know” counts once, including “you no”
   when the aligner marked both words as a filler. Spelling variants such
   as “uhh” match “uh”. “Um” and “uh” remain distinct.
+  A final alternative can also supply a single extra “uh” or “um” when
+  all its other words match the selected phrase. Both surrounding words
+  must align exactly at a unique boundary. Conflicting alternatives or a
+  nearby counted filler prevent the addition. Such insertions carry
+  `alternativeOnly: true`. They have no timestamps and do not move the
+  selected words, audio clips, pace or pause measurements.
   `judgment.events` lists the pairs, misses and extras. Strict runs flag
   event errors even when the totals agree. In `fillerEvents` and
   `markerEvents`, precision divides matched events by all detections,

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import response from '../fixtures/azure-phoneme-response.json';
 import { buildWavHeader, sliceWav } from '@/services/wav';
+import { pauseStats } from '@/services/scoring';
 import { selectAppleRecognition } from './apple';
 import { azureAssessor, requestBudget } from './azure';
 import { loadCorpus } from './corpus';
@@ -39,6 +40,21 @@ const untimed = selectAppleRecognition('state you had', raw,
   [[start], [acronym, { ...alternate, segments: [] }], [end]], 1200);
 assert.equal(untimed.transcript, 'state UM you had');
 assert.deepEqual(untimed.segments, [], 'never drop the untimed phrase from alignment');
+
+// A final alternative ends with a hesitation and the next phrase starts
+// with its right-hand anchor. Never invent a time at callback arrival.
+const head = timed('we', 0, 300);
+const tail = timed('agree', 450, 800);
+const full = timed('we agree', 0, 800);
+const withExtra = selectAppleRecognition('we agree', full,
+  [[head, { transcript: 'we uh', confidence: 0.3 }], [tail]], 4000);
+assert.equal(withExtra.transcript, full.transcript);
+assert.equal(withExtra.segments, full.segments);
+const anchored = practice({ ...generateTake(speakers[0], 1337, 1), reference: 'we agree' }, withExtra).base;
+assert.equal(anchored.fillerCount, 1);
+assert.equal(anchored.insertions[0].afterMatchableIndex, 0);
+const delayed = anchored.insertions.map(i => ({ ...i, atActiveMs: 4000 }));
+assert.deepEqual(pauseStats(anchored.timeline!, [0], delayed), { pauseCount: 0, longestPauseMs: 0 });
 
 const dir = mkdtempSync(join(tmpdir(), 'clarity-runner-'));
 const cli = (...args: string[]) => spawnSync(process.execPath, [resolve('scripts/eval-voice.ts'), ...args],

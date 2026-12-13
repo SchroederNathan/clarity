@@ -55,9 +55,17 @@ export type TranscriptSegmentTiming = {
   confidence?: number;
 };
 
+export type AlternativeHesitation = {
+  /** Boundary in the selected, normalized transcript, before token at this index. */
+  index: number;
+  form: 'uh' | 'um';
+};
+
 export type AlignerEvent = {
   transcript: string;
   isFinal: boolean;
+  /** Extra sounds supported by an otherwise identical final alternative. */
+  hesitations?: AlternativeHesitation[];
   /** Original first choice when passage-aware selection changed the wording. */
   nativeTop?: { transcript: string; segments?: TranscriptSegmentTiming[] };
   /** Active-session ms (pauses excluded) when the event arrived — wall-clock fallback for timestamps. */
@@ -107,6 +115,8 @@ export type CommittedInsertion = {
   substitution?: boolean;
   /** Exact replaced position, even across successive skips or replacements. */
   substitutionMatchableIndex?: number;
+  /** Only an alternative supplied this sound. It has no independent timing. */
+  alternativeOnly?: true;
   /** Whether the scored filler lexicon matched this insertion (bigrams flag both tokens). */
   filler: boolean;
   /** An ambiguous discourse marker (`like`, `so`, `well`). Reported to the AI
@@ -876,6 +886,36 @@ export class PassageAligner {
     );
   }
 
+  /** An alternative can support an extra sound without replacing a timed
+   * transcript. Require the two actual tokens to anchor one unique boundary
+   * in this final result. A cumulative callback cannot revisit old matches. */
+  private commitHesitations(
+    event: AlignerEvent, tokens: Token[], matches: AlignmentMatch[],
+  ) {
+    for (const { index, form } of event.hesitations ?? []) {
+      const left = tokens[index - 1];
+      const right = tokens[index];
+      if (!left || !right || left.norm === right.norm) continue;
+      const at = matches.findIndex(m => m.token === left && m.kind === 'exact');
+      const next = matches[at + 1];
+      if (at < 0 || next?.token !== right || next.kind !== 'exact') continue;
+      const j = matches[at].refIdx;
+      if (next.refIdx !== j + 1 || this.refNorms[j] !== left.norm || this.refNorms[j + 1] !== right.norm) continue;
+      if (this.refNorms.some((norm, i) => i !== j && norm === left.norm && this.refNorms[i + 1] === right.norm)) continue;
+      if (this.committedInsertions.some(i => i.afterMatchableIndex === j ||
+          (i.filler && Math.abs(i.afterMatchableIndex - j) <= 1))) continue;
+
+      // Event matching consumes insertions in passage order.
+      const later = this.committedInsertions.findIndex(i => i.afterMatchableIndex > j);
+      this.committedInsertions.splice(later < 0 ? this.committedInsertions.length : later, 0, {
+        norm: form, raw: form, segmentIndex: this.segmentIndex, afterMatchableIndex: j,
+        atActiveMs: event.atActiveMs, endMsInSegment: null, alternativeOnly: true,
+        filler: true, discourseMarker: false,
+      });
+      this.fillerCount++;
+    }
+  }
+
   handleEvent(event: AlignerEvent): void {
     const tokens = tokenizeTranscript(event.transcript, event.segments);
     const alignment = this.alignPending(tokens, event.isFinal);
@@ -943,6 +983,7 @@ export class PassageAligner {
           });
         });
       }
+      if (event.hesitations?.length) this.commitHesitations(event, tokens, alignment.matches);
       this.anchorRef = alignment.refPos;
       if (tokens.length) this.anchorTokens = tokens;
       if (alignment.lastMatch != null) this.lastCommittedMatch = alignment.lastMatch;

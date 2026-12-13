@@ -12,6 +12,7 @@ import {
 } from '@/services/alignment';
 import {
   applyRecognition,
+  type LiveRecognitionHypothesis,
   buildContextualStrings,
   selectBestHypothesis,
   withBorrowedTimings,
@@ -686,6 +687,57 @@ section('native hesitation evidence survives hypothesis selection');
     { segment: 'know agree', startTimeMillis: 2000, endTimeMillis: 3000 },
   ]));
   assertEq(aligner.fillerCount, 0, 'a long silence splits possible filler phrases');
+}
+
+section('an otherwise identical alternative can locate one extra hesitation');
+{
+  const options = (text: string, ...others: string[]): LiveRecognitionHypothesis[] => [
+    { transcript: text, confidence: 0.98, segments: [
+      { segment: text, startTimeMillis: 0, endTimeMillis: 900 },
+    ] },
+    ...others.map(transcript => ({ transcript, confidence: 0.4 })),
+  ];
+  const read = (reference: string, plain: string, ...others: string[]) => {
+    const a = new PassageAligner(tokenizePassage(reference));
+    applyRecognition(a, options(plain, ...others), true, 4000);
+    return a;
+  };
+  const a = new PassageAligner(tokenizePassage('We agree today'));
+  const choices = options('we agree', 'We, UMM agree.', 'we uhm agree');
+  applyRecognition(a, choices, false, 900);
+  assertEq(a.fillerCount, 0, 'interim alternatives stay provisional');
+  applyRecognition(a, choices, true, 4000);
+  assertEq(a.fillerCount, 1, 'one event across spelling variants');
+  assertEq(a.committedInsertions.map(i => [i.norm, i.afterMatchableIndex, i.alternativeOnly]),
+    [['um', 0, true]], 'anchor an alternative between matched tokens');
+  assertEq(a.timeline, read('We agree today', 'we agree').timeline, 'preserve the selected word timings');
+  applyRecognition(a, options('we agree today', 'we um agree today'), true, 4500);
+  assertEq(a.fillerCount, 1, 'a cumulative callback cannot count an earlier boundary twice');
+  assertEq(a.matchedCount, 3, 'the selected transcript still advances');
+  const b = read('we agree', 'we agree', 'we uhh agree');
+  assertEq(b.committedInsertions[0]?.norm, 'uh', 'keep vowel and nasal hesitations distinct');
+  for (const variants of [
+    ['we uh agree', 'we um agree'], ['uh we agree'], ['we agree um'], ['we um agreed'],
+    ['we um uh agree'], ['we like agree'], ['we a agree'], ['we you know agree'],
+  ]) {
+    assertEq(read('we agree', 'we agree', ...variants).fillerCount, 0, 'ambiguous or unsupported evidence');
+  }
+  assertEq(read('we agree we agree', 'we agree', 'we um agree').fillerCount, 0, 'repeated reference pair');
+  assertEq(read('we agree', 'we agreed', 'we uh agreed').fillerCount, 0, 'fuzzy second anchor');
+  assertEq(read('we both agree', 'we agree', 'we um agree').fillerCount, 0, 'do not fill a skipped word');
+  assertEq(read('we agree now', 'we um agree now', 'we um agree uh now').fillerCount, 1,
+    'do not double count a nearby selected filler');
+  assertEq(read('we agree now please', 'we agree now please',
+    'we um agree now please', 'we agree now um please').fillerCount, 0, 'incompatible locations');
+  const multiple = read('we agree now please', 'we agree now um please', 'we uh agree now um please');
+  assertEq(multiple.committedInsertions.map(i => [i.norm, i.afterMatchableIndex]),
+    [['uh', 0], ['um', 2]], 'insert the alternative in passage order');
+  const truncated = options('we agree now', 'we um agree now');
+  truncated[0].segments![0].segment = 'we agree';
+  const c = new PassageAligner(tokenizePassage('we agree'));
+  assertEq(selectBestHypothesis(truncated, c, true, 4000), truncated[0], 'partial timed choice wins');
+  applyRecognition(c, truncated, true, 4000);
+  assertEq(c.fillerCount, 0, 'unsafe offsets from partial segment text');
 }
 
 section('hesitations need evidence of extra speech');

@@ -1,7 +1,9 @@
 import { normalizeToken, type TokenizedPassage } from '@/lib/passage-text';
 import {
   PassageAligner,
+  tokenizeTranscript,
   type AlignerEvent,
+  type AlternativeHesitation,
   type TranscriptSegmentTiming,
 } from '@/services/alignment';
 
@@ -11,6 +13,8 @@ export type LiveRecognitionHypothesis = {
   segments?: TranscriptSegmentTiming[];
   /** File replay can supply the top result separately after per-phrase selection. */
   nativeTop?: AlignerEvent['nativeTop'];
+  /** File replay can also assemble evidence across final phrase boundaries. */
+  hesitations?: AlternativeHesitation[];
 };
 
 /**
@@ -164,6 +168,51 @@ export function withBorrowedTimings(
   return chosen;
 }
 
+/**
+ * Keep a hesitation only when removing that single sound makes an entire
+ * alternative identical to the selected phrase. Work in transcript offsets,
+ * never borrowing timestamps or changing the words used for alignment.
+ */
+export function alternativeHesitations(
+  selected: LiveRecognitionHypothesis,
+  choices: LiveRecognitionHypothesis[],
+  phrases: LiveRecognitionHypothesis[][],
+): AlternativeHesitation[] {
+  const words = (text: string) => text.split(/\s+/).map(normalizeToken).filter(Boolean);
+  const candidates = new Map<number, AlternativeHesitation['form'] | null>();
+  let offset = 0;
+  for (const [n, chosen] of choices.entries()) {
+    const plain = words(chosen.transcript);
+    const positions = new Set<number>();
+    for (const alternative of phrases[n]) {
+      if (alternative === chosen) continue;
+      const other = words(alternative.transcript);
+      if (other.length !== plain.length + 1) continue;
+      const at = other.findIndex((word, i) => word !== plain[i]);
+      const extra = other[at];
+      const form = /^(um|umm|uhm)$/.test(extra) ? 'um' : /^(uh|uhh)$/.test(extra) ? 'uh' : null;
+      if (!form || plain.some((word, i) => word !== other[i < at ? i : i + 1])) continue;
+      const index = offset + at;
+      positions.add(index);
+      candidates.set(index, candidates.has(index) && candidates.get(index) !== form ? null : form);
+    }
+    // Two incompatible readings of one phrase do not prove two sounds.
+    if (positions.size > 1) for (const index of positions) candidates.set(index, null);
+    offset += plain.length;
+  }
+  if (!candidates.size) return [];
+  // Recognizers can supply a partial segment list. The aligner follows
+  // those segments, so a text offset is unsafe unless the words agree.
+  const tokens = tokenizeTranscript(selected.transcript, selected.segments);
+  const norms = words(selected.transcript);
+  if (tokens.length !== norms.length || tokens.some((t, i) => t.norm !== norms[i])) return [];
+  const result: AlternativeHesitation[] = [];
+  for (const [index, form] of candidates) {
+    if (form && !candidates.has(index - 1) && !candidates.has(index + 1)) result.push({ index, form });
+  }
+  return result;
+}
+
 /** One native recognition callback, shared by the practice hook and file replay. */
 export function applyRecognition(
   aligner: PassageAligner,
@@ -173,10 +222,14 @@ export function applyRecognition(
 ): boolean {
   const chosen = selectBestHypothesis(hypotheses, aligner, isFinal, atActiveMs);
   if (!chosen) return false;
-  const { transcript, segments } = withBorrowedTimings(chosen, hypotheses);
+  const selected = withBorrowedTimings(chosen, hypotheses);
+  const { transcript, segments } = selected;
   const first = chosen.nativeTop ?? hypotheses[0];
   const nativeTop = isFinal && first.transcript !== transcript ? first : undefined;
-  aligner.handleEvent({ transcript, segments, nativeTop, isFinal, atActiveMs });
+  const hesitations = isFinal && hypotheses.length > 1
+    ? alternativeHesitations(selected, [chosen], [hypotheses])
+    : chosen.hesitations;
+  aligner.handleEvent({ transcript, segments, nativeTop, hesitations, isFinal, atActiveMs });
   return true;
 }
 
