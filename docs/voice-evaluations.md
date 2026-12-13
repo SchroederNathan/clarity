@@ -232,10 +232,10 @@ ending even if the live cursor never moved. For example, if the reader
 starts with “Several lamps shone brightly” and that is the entire last
 sentence, only those four words can earn credit. The first spoken word
 must be absent from the opening. The remaining text must match at least
-four first-choice words exactly, each with its own time and confidence
-of at least 0.75. A pause, a filler, a discourse marker or an ambiguous
-ending blocks this correction. The recovered times can anchor an
-assessment. Words already in the right positions keep their timing.
+four first-choice words exactly, each with its own time. Normally each
+needs confidence of at least 0.75. A pause, a filler, a discourse marker
+or an ambiguous ending blocks this correction. The recovered times can
+anchor an assessment. Words already in the right positions keep their timing.
 
 If just the last word has low confidence, the preceding words can
 still locate the phrase. At least four strong words must come before
@@ -244,6 +244,16 @@ match the text literally and have a positive confidence score. Stop
 preserves its usual verdict, including a match established by replaying
 the completed transcript. An unmatched last word keeps its original
 timing and remains unmatched.
+
+One interior word with confidence from 0.5 to below 0.75 can also sit
+between two independently located pairs. In “bright lamps kept the
+streets safe,” the reader can earn credit for “bright lamps” and “the
+streets” even if “kept” is uncertain. Each pair must be unique in the
+prompt and the transcript, contain a word of at least four letters and
+reach 0.75 on both words. The ordinary replay decides the uncertain
+word and the last word first. Both keep their verdicts and times. If
+adding neighbours could give an unmatched connector such as “and”
+credit, Stop leaves the ordinary replay in place.
 
 With a less complete reading and the cursor still at the start, Stop can
 instead use two nonoverlapping pairs of unique, literal first-choice words.
