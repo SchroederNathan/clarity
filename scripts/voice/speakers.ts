@@ -26,7 +26,7 @@ export type Take = {
   voice: string;
   locale: string;
   rotatedVoice?: true;
-  pairedOmissions?: true;
+  pairedOmissions?: true | 'phrase';
   variedContrasts?: true;
   passageId: string;
   reference: string;
@@ -182,6 +182,43 @@ export function generateOmissionPair(speaker: Speaker, seed: number, session: nu
   return {
     ...base, session, speaker: speaker.id, voice: speaker.voice, locale: speaker.locale,
     pairedOmissions: true, tokens, omitted,
+  };
+}
+
+/** A reader loses their place and resumes several words later. Each six
+ * pairs cover skips of three through eight words at this speaker's pace. */
+export function generateGapPair(speaker: Speaker, seed: number, session: number): Take {
+  const pair = Math.floor((session - 1) / 2);
+  const order = randomFor('gap-order/' + speaker.id, seed, 0);
+  const width = 3 + (pair + Math.floor(order() * 6)) % 6;
+  const extract = extracts[(pair + Math.floor(order() * extracts.length)) % extracts.length];
+  const { words, norms, matchableIndices } = tokenizePassage(extract.reference);
+  // Leave at least four spoken words on both sides. Avoid punctuation-only
+  // positions, sentence breaks and ambiguous repeated words at either edge.
+  const starts = matchableIndices.filter((index, i) => {
+    if (i < 4 || i + width > matchableIndices.length - 4 ||
+        !norms[index - 1] || matchableIndices[i + width] !== index + width) return false;
+    const span = norms.slice(index, index + width);
+    return !span.includes(norms[index - 1]) && !span.includes(norms[index + width]) &&
+      !words.slice(index, index + width).some(w => /[.!?]/.test(w));
+  });
+  if (!starts.length) throw new Error('No unambiguous phrase to skip in ' + extract.passageId);
+  const random = randomFor('gap/' + speaker.id, seed, pair);
+  const start = starts[Math.floor(random() * starts.length)];
+  const omitted = session % 2 ? [] : Array.from({ length: width }, (_, i) => start + i);
+  const wpm = Math.round(speaker.rate[0] + random() * (speaker.rate[1] - speaker.rate[0]));
+  let clock = 0;
+  const tokens: Take['tokens'] = [];
+  for (const index of matchableIndices) {
+    const duration = Math.round((60_000 / wpm) * (0.8 + random() * 0.4));
+    if (omitted.includes(index)) continue;
+    const startMs = clock;
+    clock += duration;
+    tokens.push({ text: words[index], kind: 'word', index, pauseBeforeMs: 0, startMs, endMs: clock });
+  }
+  return {
+    speaker: speaker.id, voice: speaker.voice, locale: speaker.locale, seed, session,
+    ...extract, wpm, pairedOmissions: 'phrase', omitted, tokens,
   };
 }
 

@@ -12,7 +12,9 @@ import { azureAssessor, requestBudget } from './azure';
 import { loadCorpus, recordingTranscript } from './corpus';
 import { judge, practice, scriptedSpeech } from './pipeline';
 import { EmptySpeechError, verifyRender } from './render';
-import { generateOmissionPair, generateRotatedTake, generateTake, generateVariedContrast, speakers } from './speakers';
+import {
+  generateGapPair, generateOmissionPair, generateRotatedTake, generateTake, generateVariedContrast, speakers,
+} from './speakers';
 
 // Apple reported "UMU" and a lower-confidence, timed "UM you" over the
 // same audio. The latter also recovers a passage word ("state you had").
@@ -139,6 +141,16 @@ try {
   assert.match(cli('--paired-omissions', '--rotate-voices', '--audio').stderr, /cannot be combined/);
   assert.match(cli('--paired-omissions', '--contrasts').stderr, /cannot be combined/);
   assert.match(cli('--paired-omissions', '--corpus', 'any.json').stderr, /only accepts --strict/);
+  const gapPairs = cli('--seed', '42', '--paired-gaps', '--speaker', 'alex', '--sessions', '12', '--strict');
+  assert.equal(gapPairs.status, 0, gapPairs.stderr || gapPairs.stdout);
+  const gapFolder = gapPairs.stdout.match(/output\/voice-eval\/scripted-gaps-42-\w+/)![0];
+  const gapMetrics = JSON.parse(readFileSync(join(dir, gapFolder, 'summary.json'), 'utf8')).totals;
+  assert.equal(gapMetrics.sessions, 12);
+  assert.deepEqual(gapMetrics.pairedOmissions, { targets: 33, alteredOnly: 33, cleanOnly: 0, both: 0, neither: 0 });
+  assert.deepEqual(JSON.parse(cli('--replay', gapFolder).stdout), gapMetrics);
+  for (const mode of ['--paired-omissions', '--varied-contrasts', '--contrasts', '--rotate-voices']) {
+    assert.match(cli('--paired-gaps', mode).stderr, /cannot be combined/);
+  }
   assert.match(cli('--retranscribe', folder).stderr, /requires saved audio/);
   assert.match(cli('--retranscribe', folder, '--azure').stderr, /accepts only --strict/);
   assert.match(cli('--retranscribe', folder, '--replay', folder).stderr, /accepts only --strict/);
@@ -527,6 +539,12 @@ try {
   writeFileSync(file, JSON.stringify({ ...omissionInput, take: { ...skip, omitted: [] } }));
   assert.match(retry().stderr, /requires saved synthetic audio/);
   writeFileSync(file, JSON.stringify({ ...omissionInput, take: { ...skip, recording: true } }));
+  assert.match(retry().stderr, /requires saved synthetic audio/);
+  const skippedPhrase = generateGapPair(speakers[1], 42, 2);
+  const phraseInput = { ...input, take: skippedPhrase, recognition: scriptedSpeech(skippedPhrase) };
+  writeFileSync(file, JSON.stringify(phraseInput));
+  assert.match(retry().stderr, /Stopped at --max-requests/);
+  writeFileSync(file, JSON.stringify({ ...phraseInput, take: { ...skippedPhrase, pairedOmissions: true } }));
   assert.match(retry().stderr, /requires saved synthetic audio/);
   writeFileSync(file, JSON.stringify({ ...input, take: { ...take, recording: true } }));
   assert.match(retry().stderr, /requires saved synthetic audio/);

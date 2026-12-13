@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import { normalizeToken, tokenizePassage } from '@/lib/passage-text';
 import {
-  generateContrast, generateOmissionPair, generateRotatedTake, generateTake, generateVariedContrast, speakers,
+  generateContrast, generateGapPair, generateOmissionPair, generateRotatedTake, generateTake, generateVariedContrast, speakers,
 } from './speakers';
 
 assert.equal(new Set(speakers.map((speaker) => speaker.id)).size, 10);
@@ -166,4 +166,32 @@ for (let pair = 1; pair <= 100; pair++) {
   }
 }
 assert.ok(perfectReads > 0, 'exercise the fallback for an unaltered script');
-console.log('Voice profiles passed (10 speakers, 1,000 seeded takes, 10 contrast pairs and 1,000 omission pairs).');
+for (const speaker of speakers) {
+  const lengths = new Set<number>();
+  for (let pair = 0; pair < 60; pair++) {
+    const clean = generateGapPair(speaker, 42, 2 * pair + 1);
+    const skip = generateGapPair(speaker, 42, 2 * pair + 2);
+    assert.deepEqual(skip, generateGapPair(speaker, 42, skip.session));
+    assert.deepEqual(clean.omitted, []);
+    assert.equal(skip.reference, clean.reference);
+    assert.equal(skip.wpm, clean.wpm);
+    assert(skip.wpm >= speaker.rate[0] && skip.wpm <= speaker.rate[1]);
+    const { words, matchableIndices } = tokenizePassage(skip.reference);
+    assert.deepEqual(clean.tokens.map(t => t.index), matchableIndices);
+    const { omitted } = skip;
+    assert(omitted.every((index, i) => index === omitted[0] + i && !/[.!?]/.test(words[index])));
+    assert(matchableIndices.indexOf(omitted[0]) >= 4);
+    assert(matchableIndices.indexOf(omitted.at(-1)!) < matchableIndices.length - 4);
+    for (const take of [clean, skip]) {
+      assert(take.tokens.every((t, i) => t.startMs === (take.tokens[i - 1]?.endMs ?? 0)));
+    }
+    const durations = (take: typeof skip) => take.tokens.map(t => [t.index, t.text, t.endMs - t.startMs]);
+    assert.deepEqual(durations(skip), durations(clean).filter((_, i) => !omitted.includes(matchableIndices[i])));
+    lengths.add(omitted.length);
+    if (pair % 6 === 5) {
+      assert.deepEqual([...lengths].sort(), [3, 4, 5, 6, 7, 8]);
+      lengths.clear();
+    }
+  }
+}
+console.log('Voice profiles passed (10 speakers, 1,000 seeded takes, 10 contrast, 1,000 omission and 600 gap pairs).');
