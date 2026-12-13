@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { audioPauses } from '@/services/audio-pauses';
 import { buildWavHeader, wavDurationMs } from '@/services/wav';
 import response from '../fixtures/azure-phoneme-response.json';
 import { assess, judge, practice, recognitionEdits, scriptedSpeech } from './pipeline';
@@ -65,6 +66,25 @@ const { result: detailed, coverage } = await assess(run, wav, take.locale, async
   return response;
 });
 assert.deepEqual(coverage, { assessed: 3, missing: [], unanchored: 0 });
+// The recognizer spans the entire gap with a word. The recording contains
+// one real two-second hesitation with a click halfway through.
+const pcm = new Int16Array(wav.buffer, 44);
+assert.equal(audioPauses(wav), undefined, 'silence has no reliable edges');
+pcm.fill(2000);
+assert.equal(audioPauses(wav), undefined, 'steady noise is not a fluent read');
+pcm.fill(0, 16_000, 48_000);
+pcm[32_000] = 30000;
+const acoustic = practice(take, scriptedSpeech(take), wav);
+assert.equal(acoustic.result.pauseCount, 1);
+assert.equal(acoustic.result.longestPauseMs, 2000);
+const reassessed = await assess(acoustic, wav, take.locale, async () => response);
+assert.equal(reassessed.result.longestPauseMs, 2000);
+pcm.fill(2000, 39_680, 48_000);
+assert.equal(audioPauses(wav)?.pauseCount, 0, '1.48 seconds is below the pause threshold');
+pcm.fill(0, 39_680, 40_000);
+assert.equal(audioPauses(wav)?.longestPauseMs, 1500);
+pcm.fill(0, 0, 16_000);
+assert.equal(audioPauses(wav)?.pauseCount, 0, 'leading silence is not a pause');
 const partial = structuredClone(response);
 partial.NBest[0].Words.pop();
 assert.deepEqual((await assess(run, wav, take.locale, async () => partial)).coverage.missing, [2]);

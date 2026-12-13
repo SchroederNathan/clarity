@@ -17,6 +17,7 @@ import { PREVIEW_MS } from '@/convex/proPolicy';
 import { PremiumError } from '@/services/pro-access';
 import { tokenizePassage } from '@/lib/passage-text';
 import { PassageAligner } from '@/services/alignment';
+import { audioPauses } from '@/services/audio-pauses';
 import { assessSession } from '@/services/azure-pronunciation';
 import {
   applyRecognition,
@@ -575,8 +576,7 @@ export function usePracticeSession(passage: Passage): PracticeSession {
       waveform = null;
     }
 
-    // The raw measure behind the Flow caption, from the same commit timeline
-    // buildChunks consumes.
+    // Treat interrupted or incomplete recordings as separate segments.
     const pauses = pauseStats(aligner.timeline, m.segmentActiveStartMs, aligner.committedInsertions);
 
     const base = {
@@ -590,6 +590,8 @@ export function usePracticeSession(passage: Passage): PracticeSession {
       durationMs,
       audioUri,
       waveform: waveform ?? waveformFromMeterHistory(m.meterHistory),
+      audioPauses: segmentBytes.length === 1 && segmentBytes[0] && m.segmentActiveStartMs.length === 1
+        ? audioPauses(segmentBytes[0]) : undefined,
       pauseCount: pauses.pauseCount,
       longestPauseMs: pauses.longestPauseMs,
     };

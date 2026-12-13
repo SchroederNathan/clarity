@@ -402,6 +402,8 @@ export type ResultBuildParams = {
   waveform: number[];
   pauseCount?: number;
   longestPauseMs?: number;
+  /** Measured from a continuous, high-contrast recording when available. */
+  audioPauses?: { pauseCount: number; longestPauseMs: number };
 };
 
 /**
@@ -538,15 +540,14 @@ export function buildAzureResult(
     Math.min(azureCompleteness, (100 * attempted) / Math.max(1, totalRefWords)),
   );
 
-  // Pace and pauses prefer Azure's word spans over the live measures, which
-  // were derived from recognition-event arrival times. Both fall back to the
-  // live values when Azure returned no timings, so a region or locale that
-  // omits them changes nothing.
+  // A single recognized word may span a real hesitation. Prefer reliable
+  // audio gaps, then Azure's word spans, then the live timing estimates.
   const azurePace = paceWpmFromTimings(timings);
   const paceWpm = azurePace > 0 ? azurePace : params.paceWpm;
   const azurePauses = timings.length >= 2 ? pauseStatsFromTimings(timings) : null;
-  const pauseCount = azurePauses?.pauseCount ?? params.pauseCount ?? null;
-  const longestPauseMs = azurePauses?.longestPauseMs ?? params.longestPauseMs ?? null;
+  const pauses = params.audioPauses ?? azurePauses;
+  const pauseCount = pauses?.pauseCount ?? params.pauseCount ?? null;
+  const longestPauseMs = pauses?.longestPauseMs ?? params.longestPauseMs ?? null;
 
   // The score is the mean of the five skills below it (see lib/score.ts), so
   // the hero number always reconciles with the skill rows the UI prints.
@@ -625,8 +626,8 @@ export function buildLiveFallbackResult(params: ResultBuildParams): SessionResul
     spokenWords: spokenWordCount(words),
     audioUri: params.audioUri,
     waveform: params.waveform,
-    pauseCount: params.pauseCount ?? null,
-    longestPauseMs: params.longestPauseMs ?? null,
+    pauseCount: params.audioPauses?.pauseCount ?? params.pauseCount ?? null,
+    longestPauseMs: params.audioPauses?.longestPauseMs ?? params.longestPauseMs ?? null,
   };
 }
 

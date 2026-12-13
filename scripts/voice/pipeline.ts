@@ -1,6 +1,7 @@
 import { requestSchema } from '@/convex/coachPrompt';
 import { normalizeToken, tokenizePassage } from '@/lib/passage-text';
 import { PassageAligner } from '@/services/alignment';
+import { audioPauses } from '@/services/audio-pauses';
 import { mapAssessedWords } from '@/services/assessment-mapping';
 import { parseAssessmentResponse } from '@/services/azure-assessment';
 import { buildSpeechCoachStats } from '@/services/coach-stats';
@@ -39,6 +40,7 @@ export function practice(take: Take | Recording, speech: LiveRecognitionHypothes
     tokenized, durationMs, targetWpm: take.targetWpm,
     ...liveProgress(aligner, durationMs),
     ...pauseStats(aligner.timeline, [0], aligner.committedInsertions),
+    audioPauses: wav ? audioPauses(wav) : undefined,
     fillerCount: aligner.fillerCount,
     discourseMarkerCount: aligner.discourseMarkerCount,
     insertions: aligner.committedInsertions,
