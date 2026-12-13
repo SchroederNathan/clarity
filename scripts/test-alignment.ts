@@ -1294,6 +1294,53 @@ section('multiword quantities keep their value and position');
   assert(expanded.timeline.slice(1, 5).every(w => w?.confidence == null), 'no fabricated per-word confidence');
 }
 
+section('a number can span more than one final update');
+{
+  function split(number: string, parts: string[], options: {
+    pause?: number; resume?: boolean; alternative?: boolean; cumulative?: boolean;
+  } = {}) {
+    const live = new PassageAligner(tokenizePassage('i read ' + number + ' aloud now'));
+    let clock = 0;
+    const all: NonNullable<AlignerEvent['segments']> = [];
+    for (const [i, phrase] of parts.entries()) {
+      if (i === 1) {
+        clock += options.pause ?? 0;
+        if (options.resume) live.beginSegment(1);
+      }
+      const fresh = phrase.split(' ').map(segment => ({
+        segment, startTimeMillis: clock, endTimeMillis: clock += 300, confidence: 0.95,
+      }));
+      all.push(...fresh);
+      const segments = options.cumulative ? [...all] : fresh;
+      live.handleEvent({
+        ...ev(segments.map(s => s.segment).join(' '), true, clock, segments),
+        ...(i === 1 && options.alternative ? { nativeTop: { transcript: 'other words' } } : {}),
+      });
+    }
+    return live;
+  }
+  const parts = ['i read eighteen', 'forty', 'eight aloud now'];
+  for (const cumulative of [false, true]) {
+    const live = split('1848', parts, { cumulative });
+    const scored = live.forScoring();
+    assertEq(scored.matchedCount, 5, 'the split year earns exactly one match');
+    assertEq(scored.committedInsertions, [], 'no duplicate attempts');
+    assertEq([scored.timeline[2]?.startMsInSegment, scored.timeline[2]?.endMsInSegment],
+      [600, 1500], 'the year spans all three words');
+    assertEq(live.timeline[2], null, 'the live cursor still has the original decision');
+    const changed = split('1840', ['i read eighteen forty', 'eight aloud now'], { cumulative });
+    assertEq(changed.refWordStatuses()[2], 'matched', 'the first update alone matched 1840');
+    assertEq(changed.forScoring().refWordStatuses(), ['matched', 'matched', 'skipped', 'matched', 'matched'],
+      'a later final digit can change the value');
+  }
+  assertEq(split('120', ['i read one hundred', 'and twenty aloud now']).forScoring().matchedCount, 5,
+    'allow a connector in the spoken number');
+  for (const options of [{ pause: 1500 }, { resume: true }, { alternative: true }]) {
+    assertEq(split('1848', parts, options).forScoring().timeline[2], null,
+      'only uninterrupted first choices establish a number across updates');
+  }
+}
+
 section('a recognizer can join the two words around a real omission');
 {
   const read = (reference: string, transcript: string) => {

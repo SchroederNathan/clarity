@@ -1827,6 +1827,27 @@ export class PassageAligner {
     return copy ?? scored;
   }
 
+  // “Eighteen forty | eight” changes the final value. Revisit only a
+  // single quantity split across final callbacks. All words outside
+  // that span must already be in the right place at their original times.
+  private splitNumber(tokens: TimedToken[]): number {
+    const width = tokens.length - this.totalMatchable + 1;
+    if (width < 2 || width > 7 || this.fillerCount || this.discourseMarkerCount) return -1;
+    return this.numbers.findIndex((readings, i) => {
+      if (!readings || !this.finalBoundaries.some(j => j > i && j < i + width)) return false;
+      return tokens.every((t, j) => {
+        if (j >= i && j < i + width) {
+          if (j > i && (t.startMs - tokens[j - 1].endMs >= PAUSE_MIN_MS ||
+              /[.!?,;:]$/.test(tokens[j - 1].raw))) return false;
+          return continuesNumber(t.norm) || (j === i && t.norm === 'a') || t.norm === 'and';
+        }
+        const hit = this.timeline[j < i ? j : j - width + 1];
+        return hit?.matchKind === 'exact' && hit.heardNorm === t.norm &&
+          hit.startMsInSegment === t.startMs && hit.endMsInSegment === t.endMs;
+      });
+    });
+  }
+
   private alignFinal(tokens: TimedToken[], gapStart: number | null, requireEnd: boolean): PassageAligner {
     const stranded = this.matchedCount < this.totalMatchable &&
       this.committedInsertions.some(t => !t.filler && !t.substitution);
@@ -1837,12 +1858,20 @@ export class PassageAligner {
       .filter(({ index }) => !this.finalBoundaries.includes(index) ||
         tokens[index].startMs - tokens[index - 1].endMs < PAUSE_MIN_MS);
     const boundaryHesitation = hesitations.some(h => this.finalBoundaries.includes(h.index));
-    if (gapStart == null && !contrasts?.size && !extra && !stranded && !boundaryHesitation) return this;
+    const number = this.splitNumber(tokens);
+    if (gapStart == null && number < 0 && !contrasts?.size && !extra && !stranded && !boundaryHesitation) return this;
     const joined = new PassageAligner(this.tokenized);
     joined.applyEvent({
       isFinal: true, atActiveMs: tokens.at(-1)!.endMs, ...timedTranscript(tokens),
       hesitations, wordAlternatives: this.finalAlternatives,
     }, requireEnd);
+    if (number >= 0 && !!this.timeline[number] !== !!joined.timeline[number]) {
+      const quantity = joined.timeline[number];
+      if ((!quantity || (quantity.matchKind === 'exact' && !joined.committedInsertions.length)) &&
+          joined.timeline.every((hit, i) => i === number || (hit?.matchKind === 'exact' &&
+            hit.startMsInSegment === this.timeline[i]?.startMsInSegment &&
+            hit.endMsInSegment === this.timeline[i]?.endMsInSegment))) return joined;
+    }
     if (gapStart != null && !joined.committedInsertions.length && joined.matchedCount === tokens.length &&
         tokens.every((t, i) => {
           const hit = joined.timeline[i < gapStart ? i : i + this.totalMatchable - tokens.length];

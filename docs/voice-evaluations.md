@@ -234,6 +234,10 @@ word. A pause or sentence boundary breaks a spoken number. If the
 passage says “four hundred and seventeen” and recognition returns
 “417”, the number establishes the three numeric words. The optional
 “and” remains unmatched because the transcript cannot establish it.
+When a number arrives across final updates, Stop can reconsider that
+number if the rest of the reading matches exactly at the same times.
+For example, “eighteen forty” followed by “eight” can earn credit for
+1848 or withdraw an early match for 1840.
 
 When the last three to five words were treated as extra speech, one
 different word can block an otherwise clear ending. Clarity can recover
