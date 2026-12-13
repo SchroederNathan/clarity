@@ -324,6 +324,52 @@ section('a skipped phrase followed by individual final words');
   ]) assert(a.forScoring() === a, 'no new credit for isolated, approximate or interrupted speech');
 }
 
+section('recover first-choice phrases after a dropout without replacing other final decisions');
+{
+  const reference = 'Every morning we walk to the office and meet our friends there.';
+  function read(parts: string[], options: {
+    passage?: string; pause?: number; interrupt?: number; rerank?: number; confidence?: number | null;
+  } = {}) {
+    const live = new PassageAligner(tokenizePassage(options.passage ?? reference));
+    let clock = 0;
+    for (const [i, text] of ['every morning', ...parts].entries()) {
+      if (i === options.pause) clock += 1500;
+      if (i === options.interrupt) live.beginSegment(1);
+      const segments = text.split(' ').map(segment => ({
+        segment, startTimeMillis: clock, endTimeMillis: clock += 250,
+        confidence: i !== 1 ? 0.98 : options.confidence === null ? undefined : options.confidence ?? 0.75,
+      }));
+      const reranked = i === 0 || i === options.rerank;
+      live.handleEvent({ ...ev(text, true, clock, segments),
+        ...(reranked ? { nativeTop: { transcript: i ? 'often' : 'heavy morning' } } : {}) });
+    }
+    return live;
+  }
+  const live = read(['office', 'and', 'meet', 'her', 'friends', 'there']);
+  const before = JSON.stringify([live.timeline, live.committedInsertions, live.refWordStatuses()]);
+  const result = live.forScoring();
+  assertEq(result.refWordStatuses(), ['matched', 'matched', 'skipped', 'skipped', 'skipped', 'skipped',
+    'matched', 'matched', 'matched', 'skipped', 'matched', 'matched'], 'only literal pairs earn credit');
+  assertEq(result.timeline.slice(0, 2), live.timeline.slice(0, 2), 'earlier alternative evidence stays intact');
+  assertEq(result.matchedCount, 7, 'overlapping pairs count the shared word once');
+  assertEq(result.timeline[6]?.confidence, 0.75, 'keep the native confidence at the threshold');
+  assertEq(result.timeline[6]?.startMsInSegment, 500, 'keep the native start time');
+  assertEq(result.timeline[6]?.atActiveMs, 750, 'keep the original event time');
+  assertEq(result.committedInsertions.map(i => [i.norm, i.afterMatchableIndex]), [['her', 8]],
+    'the remaining extra follows the restored phrase');
+  assertEq(JSON.stringify([live.timeline, live.committedInsertions, live.refWordStatuses()]), before,
+    'stopping does not change the live state');
+  assertEq(live.forScoring().timeline, result.timeline, 'repeated scoring is stable');
+  const pair = ['office', 'and'];
+  for (const a of [
+    read(['office']), read(['offices', 'and']), read(['to', 'the']), read(['friends', 'there', ...pair]),
+    read([...pair, ...pair]), read([...pair, 'um']), read([...pair, 'well']),
+    read(pair, { confidence: 0.749 }), read(pair, { confidence: null }), read(pair, { confidence: 2 }),
+    read(pair, { pause: 1 }), read(pair, { pause: 2 }), read(pair, { interrupt: 2 }), read(pair, { rerank: 1 }),
+    read(pair, { passage: reference + ' The office and street are empty.' }),
+  ]) assert(a.forScoring() === a, 'require an unambiguous first-choice phrase inside a single uninterrupted gap');
+}
+
 section('a timed filler at a final phrase boundary');
 {
   const passage = tokenizePassage('We need the check you know we should run.');
