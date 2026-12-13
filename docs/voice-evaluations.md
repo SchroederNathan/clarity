@@ -132,6 +132,16 @@ WAV and skip Azure even on a detailed archive. `--strict` checks the streamed
 judgments against the labels. Use `--compare` separately to compare a
 saved report with current scoring.
 
+For a saved synthetic Azure batch, add `--cached` to `--replay <directory>
+--phrases` to compare detailed feedback. Replay reads the saved responses
+locally. The two paths must request identical audio slices and reference
+words. Both totals exclude any reading where the callback sequence
+changes the chunks or leaves no scorable speech. The `unavailable` list
+records each excluded path and reason. Check that `whole.sessions` plus
+the length of `unavailable` equals `inputs`. Callback counts include all
+inputs. With `--strict`, an unavailable comparison also fails the run.
+A missing or invalid response for the assembled transcript always fails.
+
 File recognition records no interim results or callback arrival times.
 Replay estimates arrival from the last timed word or, for an untimed phrase,
 its relative position in the recording. Word times are never filled in from

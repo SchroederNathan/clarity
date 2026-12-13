@@ -107,6 +107,8 @@ try {
   });
   assert.match(cli('--compare').stderr, /requires --replay/);
   assert.match(cli('--phrases').stderr, /requires --replay/);
+  assert.match(cli('--replay', folder, '--cached').stderr, /requires --replay with --phrases/);
+  assert.notEqual(cli('--replay', folder, '--phrases', '--cached', '--azure').status, 0);
   assert.match(cli('--replay', folder, '--phrases', '--compare').stderr, /without --compare/);
   assert.match(cli('--replay', folder, '--phrases').stderr, /Expected saved Apple phrases/);
   assert.notEqual(cli('--replay', folder, '--phrases', '--azure').status, 0);
@@ -358,6 +360,7 @@ try {
   assert.equal(callbacks.streamed.fillerEvents.matched, 1, 'a hesitation between callbacks survives scoring');
   assert.deepEqual(callbacks.whole, callbacks.streamed);
   assert.deepEqual(callbacks.changes, []);
+  assert.match(cli('--replay', reader, '--phrases', '--cached').stderr, /saved synthetic Azure case/);
   assert.equal(cli('--replay', reader, '--phrases').stdout, phraseReplay.stdout);
   writeFileSync(join(reader, 'case.json'), JSON.stringify({ ...captured, recognition: annotated.recognition }));
   assert.match(cli('--replay', reader, '--phrases').stderr, /do not match/);
@@ -371,6 +374,7 @@ try {
   const savedDetailed = cli('--replay', reader, '--phrases');
   assert.equal(savedDetailed.status, 0, savedDetailed.stderr);
   assert.equal(JSON.parse(savedDetailed.stdout).streamed.coverage, null, 'ignore assessment data even on Azure cases');
+  assert.match(cli('--replay', reader, '--phrases', '--cached').stderr, /No saved Azure response/);
   assert.equal(readFileSync(join(reader, 'case.json'), 'utf8'), JSON.stringify(synthetic));
   assert.match(swaps().stderr, /Expected clean human controls/);
   const contrast = (word: string, transcript: string, phrases = true) => {
@@ -512,6 +516,42 @@ try {
   assert.equal(result.before.coverage.rate, 1);
   assert.deepEqual(result.before, result.after);
   assert.equal(readFileSync(file, 'utf8'), JSON.stringify(input));
+
+  // Detailed comparisons require the same audio and passage slice on both
+  // sides. Include skipped comparisons in the output even for a single take.
+  writeFileSync(file, JSON.stringify(synthetic));
+  const cachedReplay = cli('--replay', first, '--phrases', '--cached');
+  assert.equal(cachedReplay.status, 0, cachedReplay.stderr);
+  const details = JSON.parse(cachedReplay.stdout);
+  assert.equal(details.inputs, 1);
+  assert.deepEqual(details.unavailable, []);
+  assert.deepEqual(details.whole, result.after);
+  assert.deepEqual(details.streamed, result.after);
+  assert.deepEqual(details.changes, []);
+  assert.equal(readFileSync(file, 'utf8'), JSON.stringify(synthetic));
+  for (const prefix of ['', 'We agree. ']) {
+    const reference = prefix + 'We should now set the deadline here.';
+    const transcript = prefix + 'the deadline here';
+    const speech = { transcript, confidence: 1, segments: [] };
+    const altered = { ...take, reference };
+    const phrases = transcript.split(' ').map(word => [{ ...speech, transcript: word }]);
+    writeFileSync(file, JSON.stringify({ ...input, take: altered, recognition: speech, recognizer: { phrases } }));
+    const saved = azureAssessor(join(first, 'azure'), settings, async () => Response.json({
+      RecognitionStatus: 'Success', NBest: [{ AccuracyScore: 90, PronScore: 90,
+        Words: reference.split(' ').map(Word => ({ Word, ErrorType: 'None' })) }],
+    }));
+    for (const chunk of practice(altered, speech, wav).chunks) {
+      await saved(sliceWav(wav, chunk.startMs, chunk.endMs), chunk.referenceText, take.locale);
+    }
+    const skipped = cli('--replay', first, '--phrases', '--cached', '--strict');
+    assert.equal(skipped.status, 1, skipped.stderr);
+    const missing = JSON.parse(skipped.stdout);
+    assert.equal(missing.inputs, 1);
+    assert.equal(missing.callbacks, phrases.length);
+    assert.equal(missing.whole.sessions, 0);
+    assert.equal(missing.streamed.sessions, 0);
+    assert.deepEqual(missing.unavailable, [{ path: first, reason: prefix ? 'different-chunks' : 'no-aligned-speech' }]);
+  }
   const rotated = generateRotatedTake(speakers[5], 1337, 1);
   writeFileSync(file, JSON.stringify({ ...input, take: rotated }));
   assert.match(retry().stderr, /Stopped at --max-requests/, 'voice change uses its own locale');
