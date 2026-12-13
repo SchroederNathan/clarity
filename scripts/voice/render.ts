@@ -37,9 +37,14 @@ function mixNoise(samples: Int16Array, take: Take) {
 // a single pitch-preserving correction to all phrases, retaining natural
 // differences between short, easy phrases and more difficult ones.
 function calibrate(samples: Int16Array, tempo: number) {
+  if (!Number.isFinite(tempo) || tempo <= 0) throw new Error('Invalid voice tempo');
+  // FFmpeg rejects factors below 0.5 and skips samples above 2. Chain
+  // equal adjustments so every stage stays within its supported range.
+  const stages = Math.max(1, Math.ceil(Math.abs(Math.log2(tempo))));
+  const filter = Array(stages).fill(`atempo=${tempo ** (1 / stages)}`).join(',');
   const data = execFileSync('ffmpeg', [
     '-v', 'error', '-f', 's16le', '-ar', String(format.sampleRate), '-ac', '1', '-i', 'pipe:0',
-    '-af', `atempo=${tempo}`, '-f', 's16le', 'pipe:1',
+    '-af', filter, '-f', 's16le', 'pipe:1',
   ], { input: samples, maxBuffer: 8_000_000, timeout: 30_000 });
   if (!data.length) throw new Error('No speech after tempo correction');
   return new Int16Array(data.buffer, data.byteOffset, data.byteLength / 2);

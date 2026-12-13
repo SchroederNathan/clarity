@@ -20,6 +20,17 @@ assert.deepEqual(measureAudio(padded), {
 
 const take = generateTake(speakers.find(s => s.id === 'sarah')!, 1337, 1);
 assert.throws(() => renderTake({ ...take, voice: 'ClarityUninstalledVoice' }), /unavailable/);
+// Force both directions beyond the useful range of one atempo stage,
+// without depending on the installed voice's exact speaking rate.
+for (const factor of [0.25, 4]) {
+  const tokens = take.tokens.slice(0, 8).map(t => ({
+    ...t, startMs: t.startMs * factor, endMs: t.endMs * factor,
+  }));
+  const rendered = measureAudio(renderTake({ ...take, tokens }));
+  const expected = tokens.at(-1)!.endMs;
+  assert.ok(Math.abs(rendered.durationMs - expected) < Math.max(150, expected * 0.05),
+    `expected ${expected} ms, rendered ${rendered.durationMs} ms`);
+}
 const gaps = [0, 1_000, 2_200];
 take.tokens = take.tokens.slice(0, 18).map((token, i) => ({
   ...token, pauseBeforeMs: i % 6 === 0 ? gaps[i / 6] : 0,
