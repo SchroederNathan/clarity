@@ -707,6 +707,24 @@ export class PassageAligner {
             ? { ...first, endMs: pendingTokens[entry.tokenIndex + 1].endMs }
             : first;
           const matchKind = entry.step.matchKind;
+          // A recognizer can attach a hesitation to the following word
+          // ("umhistoric"). Only split a literal prefix from a complete
+          // passage word with both neighbours in place. The token's full
+          // timing stays on the match. There is no separate sound boundary.
+          if (isFinal && matchKind === 'fuzzy' && !entry.step.pair) {
+            const ref = references[entry.refIndex];
+            const prefix = first.norm.slice(0, -ref.length);
+            if (ref.length >= 4 && /^(um+|uh+|uhm)$/.test(prefix) && first.norm.endsWith(ref) &&
+                entry.tokenIndex > 0 && entry.tokenIndex + 1 < spoken.length &&
+                spoken[entry.tokenIndex - 1] === written[entry.refIndex - 1] &&
+                spoken[entry.tokenIndex + 1] === written[entry.refIndex + 1] &&
+                lastMatch === absoluteRef - 1 && FILLER_UNIGRAMS.has(prefix)) {
+              insertionRuns.push([{
+                token: { raw: prefix, norm: prefix, startMs: first.startMs, endMs: first.startMs },
+                afterRef: lastMatch, substitution: false, cost: 0,
+              }]);
+            }
+          }
           if (entry.step.pair === 'written') {
             // One timed span, two passage positions ("10,000" / "ten thousand").
             // Interpolate as we do for multiword native recognition segments.

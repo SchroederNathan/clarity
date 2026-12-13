@@ -259,6 +259,24 @@ section('fillers: finals only, unigrams + bigrams');
 }
 
 // ---------------------------------------------------------------------------
+section('a hesitation fused to the next word');
+{
+  const a = new PassageAligner(tokenizePassage('An important decision'));
+  a.beginSegment(0);
+  a.handleEvent(ev('An umimportant decision', false, 1000));
+  assertEq(a.fillerCount, 0, 'interims do not create extra speech');
+  a.handleEvent(ev('An umimportant decision', true, 1500));
+  assertEq(a.matchedCount, 3, 'retain the full reference');
+  assertEq(a.fillerCount, 1, 'the literal extra prefix is a hesitation');
+  assertEq(a.committedInsertions[0]?.afterMatchableIndex, 0, 'place the hesitation before the word');
+  for (const text of ['An umbrella opens', 'An important decision', 'The stadium opens']) {
+    const clean = new PassageAligner(tokenizePassage(text));
+    clean.beginSegment(0);
+    clean.handleEvent(ev(text, true, 1500));
+    assertEq(clean.fillerCount, 0, 'ordinary vocabulary stays clear');
+  }
+}
+
 section('an injected filler shares a word with the reference');
 {
   const a = new PassageAligner(tokenizePassage('You draft a fix you know will work.'));
