@@ -53,19 +53,18 @@ export type AssessedWord = {
  * change to `AzureWordResult` fails the build here rather than at the call. */
 type _WireFitsMapperInput = AzureWordResult extends AssessedWord ? true : never;
 
-/**
- * Wire shape to app shape. `accuracyScore` becomes `score`, and Azure's ranked
- * candidates become `heard` only when the top candidate is NOT the expected
- * phoneme — a candidate list that agrees with the reference says nothing worth
- * showing, and rendering it would imply an error that isn't there.
- */
+/** Azure can return tied candidates or put a higher score later in
+ * the list. Only name a different sound when rank and score agree on
+ * one winner. Keep the measured accuracy even when the name is unclear. */
 function toResultPhoneme(phoneme: AzurePhoneme): ResultPhoneme {
-  const best = phoneme.alternatives?.[0];
-  const disagrees = best != null && best.phoneme !== phoneme.phoneme;
+  const candidates = phoneme.alternatives;
+  const best = candidates?.[0];
+  const disagrees = best && best.phoneme !== phoneme.phoneme && best.score > 0 && best.score <= 100 &&
+    candidates.every((other, i) => i === 0 || other.score < best.score);
   return {
     phoneme: phoneme.phoneme,
     score: phoneme.accuracyScore,
-    ...(disagrees ? { heard: phoneme.alternatives } : {}),
+    ...(disagrees ? { heard: candidates } : {}),
   };
 }
 

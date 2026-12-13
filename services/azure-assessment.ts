@@ -30,12 +30,7 @@ export type AzurePhoneme = {
   /** Ms offset within the POSTed chunk audio. */
   startMs: number | null;
   durationMs: number | null;
-  /**
-   * Azure's ranked candidates for this slot, best first. When the top candidate
-   * is NOT the expected phoneme, it is the closest thing the API gives us to
-   * "here is what you actually said" — which is what makes a correction
-   * actionable instead of just a low score.
-   */
+  /** Candidates in provider order. Scores can tie or disagree with that order. */
   alternatives?: { phoneme: string; score: number }[];
 };
 

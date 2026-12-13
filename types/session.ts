@@ -63,12 +63,8 @@ export type ResultPhoneme = {
   phoneme: string;
   /** 0–100; null when Azure returned the phoneme without a score. */
   score: number | null;
-  /**
-   * What Azure thought it actually heard, best first, when that differs from
-   * `phoneme`. This is the difference between "this word scored 42" and "you
-   * said /s/ where this word wants /ʃ/", so it is the one field the word detail
-   * view is built around.
-   */
+  /** Provider candidates when the first is a unique highest-scoring
+   * alternative to the expected sound. Shown in word detail and coaching. */
   heard?: { phoneme: string; score: number }[];
 };
 

@@ -228,6 +228,27 @@ section('mapping: phoneme and syllable detail survives the fold');
   assertEq(word?.prosody, { monotone: true }, 'prosody carried');
 }
 
+section('mapping: only an unambiguous sound can support a specific correction');
+{
+  const heard = (candidates: [string, number][]) => {
+    const alternatives = candidates.map(([phoneme, score]) => ({ phoneme, score }));
+    const mapped = mapAssessedWords([0], ['over'], [w('over', 42, 'Mispronunciation', {
+      phonemes: [{ phoneme: 'ɚ', accuracyScore: 19, startMs: 20, durationMs: 120, alternatives }],
+    })]);
+    const phone = mapped.words.get(0)!.phonemes![0];
+    assertEq(phone.score, 19, 'preserve phoneme accuracy');
+    assertEq(alternatives.map(p => [p.phoneme, p.score]), candidates, 'leave provider order and values intact');
+    return phone.heard?.[0]?.phoneme;
+  };
+  assertEq(heard([['ʌ', 82], ['ɚ', 92.33]]), undefined, 'higher score later in the list');
+  assertEq(heard([['ʌ', 100], ['ɚ', 100]]), undefined, 'tie with expected sound');
+  assertEq(heard([['ʌ', 100], ['ɚ', 12], ['ə', 100]]), undefined, 'tie with another candidate');
+  assertEq(heard([['ʌ', 0]]), undefined, 'no positive support');
+  assertEq(heard([['ʌ', 101]]), undefined, 'invalid score');
+  assertEq(heard([['ɚ', 100], ['ʌ', 80]]), undefined, 'the expected sound leads');
+  assertEq(heard([['ʌ', 100], ['ɚ', 12], ['ə', 82]]), 'ʌ', 'the first candidate uniquely leads');
+}
+
 // ---------------------------------------------------------------------------
 section('pauses from word spans');
 {
