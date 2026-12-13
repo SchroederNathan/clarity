@@ -1,4 +1,4 @@
-import { Mic02Icon } from '@hugeicons-pro/core-solid-rounded';
+import Mic02Icon from '@hugeicons-pro/core-solid-rounded/Mic02Icon';
 import { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated, {

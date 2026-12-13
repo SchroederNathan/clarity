@@ -1,5 +1,7 @@
-import { PauseIcon, PlayIcon, StopIcon } from '@hugeicons-pro/core-solid-rounded';
-import { Rotate01Icon } from '@hugeicons-pro/core-stroke-rounded';
+import PauseIcon from '@hugeicons-pro/core-solid-rounded/PauseIcon';
+import PlayIcon from '@hugeicons-pro/core-solid-rounded/PlayIcon';
+import StopIcon from '@hugeicons-pro/core-solid-rounded/StopIcon';
+import Rotate01Icon from '@hugeicons-pro/core-stroke-rounded/Rotate01Icon';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';

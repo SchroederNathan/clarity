@@ -1,5 +1,5 @@
-import { Tick02Icon } from '@hugeicons-pro/core-stroke-rounded';
-import { CheckmarkCircle02Icon } from '@hugeicons-pro/core-solid-rounded';
+import Tick02Icon from '@hugeicons-pro/core-stroke-rounded/Tick02Icon';
+import CheckmarkCircle02Icon from '@hugeicons-pro/core-solid-rounded/CheckmarkCircle02Icon';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import * as Haptics from 'expo-haptics';
 import { router, useLocalSearchParams } from 'expo-router';

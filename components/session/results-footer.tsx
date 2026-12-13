@@ -1,4 +1,5 @@
-import { Rotate01Icon, Tick02Icon } from '@hugeicons-pro/core-stroke-rounded';
+import Rotate01Icon from '@hugeicons-pro/core-stroke-rounded/Rotate01Icon';
+import Tick02Icon from '@hugeicons-pro/core-stroke-rounded/Tick02Icon';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { Pressable, StyleSheet, View } from 'react-native';

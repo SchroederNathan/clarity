@@ -1,9 +1,7 @@
-import {
-  AiSparklesIcon,
-  AlertCircleIcon,
-  Mic01Icon,
-  Refresh01Icon,
-} from '@hugeicons-pro/core-stroke-rounded';
+import AiSparklesIcon from '@hugeicons-pro/core-stroke-rounded/AiSparklesIcon';
+import AlertCircleIcon from '@hugeicons-pro/core-stroke-rounded/AlertCircleIcon';
+import Mic01Icon from '@hugeicons-pro/core-stroke-rounded/Mic01Icon';
+import Refresh01Icon from '@hugeicons-pro/core-stroke-rounded/Refresh01Icon';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
