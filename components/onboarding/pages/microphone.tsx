@@ -20,7 +20,14 @@ type PermissionState =
   | 'granted'
   | 'blocked'
   | 'restricted'
+  | 'unavailable'
   | 'simulated';
+
+const ERRORS = {
+  request: 'Clarity couldn’t request access. Try again or choose Not now to set it up later.',
+  settings: 'Clarity couldn’t open Settings. You can change access in your device settings later.',
+  save: 'Clarity could not finish setting up on this device. Tap again to retry.',
+};
 
 const SIMULATED_SPEECH =
   process.env.EXPO_PUBLIC_AUTOMATION === '1' &&
@@ -48,53 +55,70 @@ export default function MicrophoneStep({ active }: { active: boolean }) {
   const [, setCompletedAt] = useSetting('onboardingCompletedAt');
   const [requesting, setRequesting] = useState(false);
   const requestInFlight = useRef(false);
+  const finished = useRef(false);
   const [state, setState] = useState<PermissionState>(
     SIMULATED_SPEECH ? 'simulated' : 'checking',
   );
-  const [available, setAvailable] = useState(true);
-  const [writeFailed, setWriteFailed] = useState(false);
+  const [error, setError] = useState<keyof typeof ERRORS | null>(null);
+  const checkId = useRef(0);
 
   useEffect(() => {
     // The simulator QA build never touches the native recognizer. Asking for a
     // permission it cannot use would put a system dialog back in front of the
     // deterministic practice fixture this profile exists to exercise.
     if (SIMULATED_SPEECH || !active) return;
-    let alive = true;
     const refresh = async () => {
+      if (requestInFlight.current) return;
+      // A foreground check can finish before an older check or be overtaken
+      // by a permission request. Only the latest answer should change the CTA.
+      const id = ++checkId.current;
       try {
-        const recognitionAvailable = ExpoSpeechRecognitionModule.isRecognitionAvailable();
-        const current = await ExpoSpeechRecognitionModule.getPermissionsAsync();
-        if (alive) {
-          setAvailable(recognitionAvailable);
-          setState(classify(current));
-        }
+        const next = ExpoSpeechRecognitionModule.isRecognitionAvailable()
+          ? classify(await ExpoSpeechRecognitionModule.getPermissionsAsync())
+          : 'unavailable';
+        if (checkId.current !== id) return;
+        setState(next);
+        setError((previous) => previous === 'save' ? previous : null);
       } catch {
-        if (alive) setState('undetermined');
+        if (checkId.current === id) setState('undetermined');
       }
     };
     void refresh();
     const subscription = AppState.addEventListener('change', (next) => {
-      if (next === 'active' && !requestInFlight.current) void refresh();
+      if (next === 'active') void refresh();
     });
     return () => {
-      alive = false;
+      checkId.current++;
       subscription.remove();
     };
   }, [active]);
 
-  /**
-   * The last step, and the only one whose write is load-bearing: the root guard
-   * swaps this group for the tabs on `onboardingCompletedAt`, so nothing here
-   * navigates. A failed write therefore left the CTA looking dead with nothing
-   * said, and the note below is what says it. Pressing again retries.
-   */
-  const finish = () => setWriteFailed(!setCompletedAt(Date.now()));
+  const finish = () => {
+    if (finished.current || requestInFlight.current) return;
+    // Retrying a failed skip must only retry the completion write.
+    finished.current = setCompletedAt(Date.now());
+    if (!finished.current) setError('save');
+  };
+
+  const openSettings = async () => {
+    try {
+      await Linking.openSettings();
+    } catch {
+      setError('settings');
+    }
+  };
 
   const request = async () => {
-    if (requestInFlight.current) return;
+    if (finished.current || requestInFlight.current) return;
     requestInFlight.current = true;
+    checkId.current++;
     setRequesting(true);
+    setError(null);
     try {
+      if (!ExpoSpeechRecognitionModule.isRecognitionAvailable()) {
+        setState('unavailable');
+        return;
+      }
       const result = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
       const next = classify(result);
       setState(next);
@@ -102,6 +126,7 @@ export default function MicrophoneStep({ active }: { active: boolean }) {
       else if (next === 'blocked') Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
     } catch {
       setState('undetermined');
+      setError('request');
     } finally {
       requestInFlight.current = false;
       setRequesting(false);
@@ -109,51 +134,32 @@ export default function MicrophoneStep({ active }: { active: boolean }) {
   };
 
   const ready = state === 'granted' || state === 'simulated';
+  const retrySave = error === 'save';
+  const checking = state === 'checking' && !retrySave;
+  const canSkip = !retrySave && (checking || state === 'undetermined' || state === 'blocked');
+  const prompt = permissionPrompt(state);
+  const actions = { finish, openSettings, request };
 
-  const cta =
-    ready
-      ? { title: 'Explore my practice', action: finish }
-      : state === 'blocked'
-        ? { title: 'Open Settings', action: () => Linking.openSettings() }
-        : state === 'restricted'
-          ? { title: 'Continue', action: finish }
-          : { title: 'Enable microphone & speech', action: request };
-
-  const note = writeFailed
-    ? 'Clarity could not finish setting up on this device. Tap again to retry.'
-    : state === 'simulated'
-      ? 'This simulator build uses scripted speech, so it does not need microphone access.'
-      : !available
-      ? 'Speech recognition is not available on this device. Simulators usually lack it. Try a physical device.'
-      : state === 'blocked'
-        ? 'Clarity cannot score a reading without the microphone. Turn it on in Settings whenever you are ready.'
-        : state === 'restricted'
-          ? 'Speech recognition is turned off by a restriction on this device. A parent or an administrator controls it.'
-          : null;
-
-  const footer =
-    state === 'undetermined' || state === 'blocked' ? (
-      <Pressable
-        accessibilityRole="button"
-        onPress={finish}
-        disabled={requesting}
-        style={({ pressed }) => [styles.textButton, { opacity: pressed ? onboarding.pressedOpacity : 1 }]}>
-        <ThemedText variant="subhead" tone="secondary">
-          {state === 'blocked' ? 'Continue without it' : 'Not now'}
-        </ThemedText>
-      </Pressable>
-    ) : null;
+  const footer = canSkip ? (
+    <Pressable
+      accessibilityRole="button"
+      onPress={finish}
+      disabled={requesting}
+      style={({ pressed }) => [styles.textButton, { opacity: pressed ? onboarding.pressedOpacity : 1 }]}>
+      <ThemedText variant="subhead" tone="secondary">
+        {state === 'blocked' ? 'Continue without it' : 'Not now'}
+      </ThemedText>
+    </Pressable>
+  ) : null;
 
   return (
     <OnboardingScreen
-      title={ready ? 'Your practice is ready' : 'Let Clarity hear you'}
-      subtitle={ready
-        ? 'Start with a short passage or speak freely. Your first session is up to you.'
-        : 'Enable your microphone and speech recognition to get feedback. Your device may ask for each separately.'}
-      ctaTitle={requesting ? 'Waiting for permission…' : state === 'checking' ? 'Checking access…' : cta.title}
-      onContinue={cta.action}
-      ctaDisabled={state === 'checking' || requesting}
-      note={note}
+      title={prompt.title}
+      subtitle={prompt.subtitle}
+      ctaTitle={requesting ? 'Waiting for permission…' : retrySave ? 'Try again' : prompt.button}
+      onContinue={retrySave ? finish : actions[prompt.action]}
+      ctaDisabled={checking || requesting}
+      note={error ? ERRORS[error] : prompt.note}
       footer={footer}>
       <View style={styles.rows}>
         {ROWS.map((row) => (
@@ -177,6 +183,57 @@ export default function MicrophoneStep({ active }: { active: boolean }) {
       </View>
     </OnboardingScreen>
   );
+}
+
+function permissionPrompt(state: PermissionState): {
+  title: string;
+  subtitle: string;
+  button: string;
+  action: 'finish' | 'openSettings' | 'request';
+  note?: string;
+} {
+  switch (state) {
+    case 'granted':
+    case 'simulated':
+      return {
+        title: 'Your practice is ready',
+        subtitle: 'Start with a short passage or speak freely. Your first session is up to you.',
+        button: 'Explore my practice',
+        action: 'finish',
+        note: state === 'simulated'
+          ? 'This simulator build uses scripted speech, so it does not need microphone access.'
+          : undefined,
+      };
+    case 'unavailable':
+      return {
+        title: 'Speech recognition is unavailable',
+        subtitle: 'You can explore Clarity now. We’ll check again when you start a practice session.',
+        button: 'Continue',
+        action: 'finish',
+      };
+    case 'restricted':
+      return {
+        title: 'Speech access is restricted',
+        subtitle: 'A parent or administrator controls speech recognition on this device. You can still explore Clarity.',
+        button: 'Continue',
+        action: 'finish',
+      };
+    case 'blocked':
+      return {
+        title: 'Let Clarity hear you',
+        subtitle: 'Clarity needs microphone and speech recognition access to give you feedback. You can turn them on in Settings.',
+        button: 'Open Settings',
+        action: 'openSettings',
+      };
+    case 'checking':
+    case 'undetermined':
+      return {
+        title: 'Let Clarity hear you',
+        subtitle: 'Enable your microphone and speech recognition to get feedback. Your device may ask for each separately.',
+        button: state === 'checking' ? 'Checking access…' : 'Enable microphone & speech',
+        action: 'request',
+      };
+  }
 }
 
 function classify(response: {
