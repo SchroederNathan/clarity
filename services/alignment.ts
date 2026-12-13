@@ -25,7 +25,9 @@
 import { DISCOURSE_MARKERS, FILLER_BIGRAMS, FILLER_UNIGRAMS } from '@/lib/fillers';
 import { normalizeToken, sentenceAt, type TokenizedPassage } from '@/lib/passage-text';
 import { PAUSE_MIN_MS } from '@/lib/score';
-import { digitCode, matchesDigit, numberForm, percentWidth } from '@/lib/spoken-numbers';
+import {
+  continuesNumber, digitCode, matchesDigit, numberForm, numberReadings, numberSpan, percentWidth,
+} from '@/lib/spoken-numbers';
 
 /** Kept as a public compatibility constant for the self-tests and callers. */
 export const SKIP_TOLERANCE = 4;
@@ -654,6 +656,7 @@ export class PassageAligner {
   private readonly refDisplay: number[];
   private readonly compact: string[];
   private readonly digitCodes: string[];
+  private readonly numbers: ReturnType<typeof numberReadings>[];
   private readonly spelled: ReturnType<typeof writtenInitials>[];
   private readonly displayWordCount: number;
 
@@ -695,6 +698,7 @@ export class PassageAligner {
     this.refDisplay = tokenized.matchableIndices.slice();
     this.compact = this.refDisplay.map(d => compactInitials(tokenized.words[d]));
     this.digitCodes = this.refDisplay.map(d => digitCode(tokenized.words[d]));
+    this.numbers = this.refDisplay.map(d => numberReadings(tokenized.words[d]));
     this.spelled = this.refDisplay.map(d => tokenized.norms[d].length === 1 ? writtenInitials(tokenized.words, d) : null);
     this.displayWordCount = tokenized.words.length;
     this.committed = new Array(this.refNorms.length).fill('unspoken');
@@ -769,6 +773,15 @@ export class PassageAligner {
   private alignPending(tokens: Token[], isFinal: boolean, requireEnd = false): AlignmentResult {
     const pendingTokens = tokens.slice(this.pendingStart(tokens));
     const spoken = pendingTokens.map(spokenToken);
+    const connected = (i: number) => {
+      const left = pendingTokens[i - 1], right = pendingTokens[i];
+      return left && right && !/[.!?,;:]$/.test(left.raw) &&
+        (left.endMs == null || right.startMs == null || right.startMs - left.endMs < PAUSE_MIN_MS);
+    };
+    const continuous = (start: number, end: number) => {
+      for (let i = start + 1; i < end; i++) if (!connected(i)) return false;
+      return true;
+    };
     const normalEnd = Math.min(
       this.refNorms.length,
       this.anchorRef + pendingTokens.length + ALIGNMENT_LOOKAHEAD,
@@ -835,6 +848,7 @@ export class PassageAligner {
       const joined = adjacent ? spoken[i] + spoken[i + 1] : null;
       const acronym = first ? compactInitials(first.raw) : '';
       const digits = first ? digitCode(first.raw) : '';
+      const number = first && numberReadings(first.raw);
       const letters = first?.norm.length === 1 ? spokenInitials(pendingTokens, i) : '';
       const credit = recoveryCredit(i);
       for (let j = 0; j < columns; j++) {
@@ -861,6 +875,31 @@ export class PassageAligner {
             update(i + code.length, j + 1, cell.cost - credit, i, j,
               { kind: 'match', matchKind: 'exact', pair: 'spoken', width: code.length });
           }
+          if (number) {
+            const span = numberSpan(number, written, j);
+            const display = this.refDisplay[this.anchorRef + j];
+            if (span && this.refDisplay[this.anchorRef + j + span.width - 1] === display + span.width - 1 &&
+                !this.tokenized.words.slice(display, display + span.width - 1).some(w => /[.!?,;:]$/.test(w))) {
+              // A compact number confirms the quantity. It cannot tell
+              // us whether the reader also said the optional “and”.
+              const { width, connector } = span;
+              update(i + 1, j + width, cell.cost + (connector ? DELETION_COST : 0) - credit, i, j,
+                { kind: 'match', matchKind: 'exact', pair: 'written',
+                  width: width - Number(!!connector), skipAt: connector });
+            }
+          }
+          const writtenNumber = this.numbers[this.anchorRef + j];
+          const span = writtenNumber && numberSpan(writtenNumber, spoken, i);
+          if (span) {
+            const end = i + span.width;
+            const before = connected(i) && spoken[i - 1] !== written[j - 1] && continuesNumber(spoken[i - 1]);
+            const after = connected(end) && spoken[end] !== written[j + 1] && (continuesNumber(spoken[end]) ||
+              (spoken[end] === 'and' && connected(end + 1) && continuesNumber(spoken[end + 1])));
+            if (!before && !after && continuous(i, end)) {
+              update(end, j + 1, cell.cost - credit, i, j,
+                { kind: 'match', matchKind: 'exact', pair: 'spoken', width: span.width });
+            }
+          }
           if (spoken[i][0] === '%') {
             const width = percentWidth(spoken[i], written, j);
             const display = this.refDisplay[this.anchorRef + j];
@@ -871,19 +910,16 @@ export class PassageAligner {
           }
           if (written[j][0] === '%') {
             const width = percentWidth(written[j], spoken, i);
-            if (width && pendingTokens.slice(i, i + width - 1).every((t, k) => {
-              const start = pendingTokens[i + k + 1].startMs;
-              return !/[.!?,;:]$/.test(t.raw) && (t.endMs == null || start == null || start - t.endMs < PAUSE_MIN_MS);
-            })) {
+            if (width && continuous(i, i + width)) {
               update(i + width, j + 1, cell.cost - credit, i, j, { kind: 'match', matchKind: 'exact', pair: 'spoken', width });
             }
           }
           // Never glue another digit or word onto a complete quantity
           // ("70% five" is not "75%").
-          if (contraction === references[j] || (written[j][0] !== '%' && joined === written[j])) {
+          if (contraction === references[j] || (!writtenNumber && written[j][0] !== '%' && joined === written[j])) {
             update(i + 2, j + 1, cell.cost - credit, i, j, { kind: 'match', matchKind: 'exact', pair: 'spoken' });
           }
-          if ((spoken[i][0] !== '%' && spoken[i] === joinedWritten[j]) || spoken[i] === contractions[j]) {
+          if ((!number && spoken[i][0] !== '%' && spoken[i] === joinedWritten[j]) || spoken[i] === contractions[j]) {
             update(i + 1, j + 2, cell.cost - credit, i, j, { kind: 'match', matchKind: 'exact', pair: 'written' });
           }
           // "We really are ready" can come back as "we're ready". Keep

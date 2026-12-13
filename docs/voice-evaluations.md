@@ -227,6 +227,14 @@ Every word after the gap needs confidence of at least 0.5, with two at
 for every spoken word at its original time and preserve the entire gap.
 These checks leave the live reading cursor alone.
 
+For three- and four-digit numbers, the aligner checks complete English
+readings such as “four hundred seventeen”, “four hundred seventeenth”
+and “eighteen forty eight”. It accepts “forty-eight” as one display
+word. A pause or sentence boundary breaks a spoken number. If the
+passage says “four hundred and seventeen” and recognition returns
+“417”, the number establishes the three numeric words. The optional
+“and” remains unmatched because the transcript cannot establish it.
+
 When the last three to five words were treated as extra speech, one
 different word can block an otherwise clear ending. Clarity can recover
 two or more distinct first choices with confidence of at least 0.75

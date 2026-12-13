@@ -1249,6 +1249,51 @@ section('recognizer formatting preserves passage positions and timing');
   assertEq(e.timeline[0], null, 'a long silence prevents joining unrelated spans');
 }
 
+section('multiword quantities keep their value and position');
+{
+  function read(written: string, spoken: string, pauseAt?: number) {
+    const live = new PassageAligner(tokenizePassage('read ' + written + ' aloud'));
+    const transcript = 'read ' + spoken + ' aloud';
+    let clock = 0;
+    const segments = transcript.split(' ').map((segment, i) => {
+      if (i === pauseAt) clock += 1500;
+      return { segment, startTimeMillis: clock, endTimeMillis: clock += 300, confidence: 0.97 };
+    });
+    live.handleEvent(ev(transcript, true, clock, segments));
+    return live;
+  }
+  for (const [number, phrase] of [
+    ['105', 'a hundred five'], ['250', 'two hundred fifty'], ['162', 'one hundred sixty-two'],
+    ['1848', 'eighteen forty eight'], ['2025', 'twenty twenty-five'], ['4,600', 'four thousand six hundred'],
+    ['2004', 'two thousand four'], ['1150', 'eleven hundred fifty'], ['101st', 'a hundred first'],
+    ['559th', 'five hundred fifty-ninth'], ['252nd', 'two hundred fifty second'],
+    ['763rd', 'seven hundred sixty third'], ['9,999', 'nine thousand nine hundred ninety nine'],
+  ]) {
+    for (const [written, spoken] of [[number, phrase], [phrase, number]]) {
+      const live = read(written, spoken);
+      assertEq(live.matchedCount, live.totalMatchable, written + ' matches ' + spoken);
+      assertEq(live.committedInsertions, [], 'one attempt at ' + written);
+    }
+  }
+  for (const [expected, heard] of [
+    ['1840', 'eighteen forty eight'], ['1848', 'eighteen forty'], ['1848', 'eighteen forty nine'],
+    ['100', 'one hundred and six'], ['240', 'two hundred forty one'], ['250', 'two thousand two hundred fifty'],
+    ['1150', 'eleven hundred sixty'], ['559', 'five hundred fifty ninth'], ['559th', 'five hundred fifty nine'],
+    ['559st', 'five hundred fifty ninth'], ['0250', 'two hundred fifty'], ['2.50', 'two hundred fifty'],
+    ['250%', 'two hundred fifty'], ['1848', 'eighteen. Forty eight'],
+  ]) assertEq(read(expected, heard).timeline[1], null, heard + ' cannot satisfy ' + expected);
+  assertEq(read('1848', 'eighteen forty eight', 2).timeline[1], null, 'do not join words across a pause');
+  const compact = read('417', 'four hundred and seventeen');
+  assertEq(compact.timeline[1]?.endMsInSegment, 1500, 'one attempt includes the optional connector');
+  assertEq(compact.timeline[1]?.confidence, undefined, 'no per-number confidence from the first word');
+  const expanded = read('four hundred and seventeen', '417');
+  assertEq(expanded.refWordStatuses(), ['matched', 'matched', 'matched', 'skipped', 'matched', 'matched'],
+    'a compact value alone cannot establish whether the reader said and');
+  assertEq(expanded.timeline.map(w => w?.endMsInSegment ?? null), [300, 400, 500, null, 600, 900],
+    'divide the original span among the confirmed words only');
+  assert(expanded.timeline.slice(1, 5).every(w => w?.confidence == null), 'no fabricated per-word confidence');
+}
+
 section('a recognizer can join the two words around a real omission');
 {
   const read = (reference: string, transcript: string) => {
