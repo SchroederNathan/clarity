@@ -235,7 +235,7 @@ type AlignmentResult = {
 };
 
 type DpStep =
-  | { kind: 'match'; matchKind: MatchKind; pair?: 'spoken' | 'written' }
+  | { kind: 'match'; matchKind: MatchKind; pair?: 'spoken' | 'written' | 'across-skip' }
   | { kind: 'substitute' }
   | { kind: 'insert' }
   | { kind: 'insert-pair' }
@@ -643,6 +643,18 @@ export class PassageAligner {
           if (spoken[i] === joinedWritten[j]) {
             update(i + 1, j + 2, cell.cost - credit, i, j, { kind: 'match', matchKind: 'exact', pair: 'written' });
           }
+          // A real skip can bring two words together as a compound,
+          // e.g. "sun and light" heard as "sunlight". Require both exact
+          // outer anchors and an exact joined spelling within one sentence.
+          if (isFinal && i > 0 && i + 1 < spoken.length && j > 0 && j + 3 < written.length &&
+              spoken[i - 1] === written[j - 1] && spoken[i + 1] === written[j + 3] &&
+              references[j].length >= 3 && references[j + 1].length <= 4 && references[j + 2].length >= 3 &&
+              first.norm === references[j] + references[j + 2] && /^[a-z]+$/.test(first.norm) &&
+              this.refDisplay[this.anchorRef + j + 2] <
+                sentenceAt(this.tokenized, this.refDisplay[this.anchorRef + j]).end) {
+            update(i + 1, j + 3, cell.cost + DELETION_COST - credit, i, j,
+              { kind: 'match', matchKind: 'exact', pair: 'across-skip' });
+          }
           const comparison = spoken[i] === written[j]
             ? { cost: 0, kind: 'exact' as const }
             : nonExactCost(first, references[j], !isFinal && i === pendingTokens.length - 1);
@@ -766,15 +778,17 @@ export class PassageAligner {
               }]);
             }
           }
-          if (entry.step.pair === 'written') {
+          if (entry.step.pair === 'written' || entry.step.pair === 'across-skip') {
             // One timed span, two passage positions ("10,000" / "ten thousand").
             // Interpolate as we do for multiword native recognition segments.
+            const gap = entry.step.pair === 'across-skip';
+            if (gap) skippedRefs.push(absoluteRef + 1);
+            lastMatch = absoluteRef + (gap ? 2 : 1);
             const middle = token.startMs != null && token.endMs != null
               ? (token.startMs + token.endMs) / 2 : null;
             matches.push({ token: { ...token, endMs: middle }, refIdx: absoluteRef, kind: matchKind });
-            matches.push({ token: { ...token, startMs: middle }, refIdx: absoluteRef + 1, kind: matchKind });
+            matches.push({ token: { ...token, startMs: middle }, refIdx: lastMatch, kind: matchKind });
             exactMatchCount++;
-            lastMatch = absoluteRef + 1;
           } else {
             matches.push({ token, refIdx: absoluteRef, kind: matchKind });
             lastMatch = absoluteRef;

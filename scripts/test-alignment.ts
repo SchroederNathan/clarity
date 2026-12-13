@@ -423,6 +423,30 @@ section('recognizer formatting preserves passage positions and timing');
   assertEq(e.timeline[0], null, 'a long silence prevents joining unrelated spans');
 }
 
+section('a recognizer can join the two words around a real omission');
+{
+  const read = (reference: string, transcript: string) => {
+    const a = new PassageAligner(tokenizePassage(reference));
+    a.handleEvent(ev(transcript, true, 1800, [
+      { segment: transcript, startTimeMillis: 0, endTimeMillis: 1800 },
+    ]));
+    return a;
+  };
+  const joined = read('This book on shelves fits.', 'this bookshelves fits');
+  assertEq(joined.refWordStatuses(), ['matched', 'matched', 'skipped', 'matched', 'matched'],
+    'exact joined spelling recovers both words but preserves the missing preposition');
+  assertEq(joined.timeline.map(w => w && [w.startMsInSegment, w.endMsInSegment]),
+    [[0, 600], [600, 900], null, [900, 1200], [1200, 1800]], 'one acoustic span stays with the attempt');
+  assertEq(joined.committedInsertions, [], 'the compound is consumed only once');
+  const negative = [
+    read('This book on shelves fits.', 'this bookshelf fits'),
+    read('This book on those shelves fits.', 'this bookshelves fits'),
+    read('This book. On shelves fits.', 'this bookshelves fits'),
+    read('This book on shelves fits.', 'more bookshelves now'),
+  ];
+  for (const a of negative) assert(!(a.timeline[1] && a.timeline[3]), 'do not invent a split without exact context');
+}
+
 section('reference-aware hypothesis reranking');
 {
   const tokenized = tokenizePassage('The quick brown fox jumps over the fence.');
