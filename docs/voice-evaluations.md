@@ -17,6 +17,7 @@ Run from the repository root after `bun install --frozen-lockfile`.
 | `bun run eval:voice --audio --seed 1337` | Synthesize and transcribe 50 WAV files. |
 | `bun run eval:voice --audio --rotate-voices --sessions 10` | Test every reading profile with each of the ten synthetic voices. |
 | `bun run eval:voice --audio --contrasts` | Give each of ten voices a clean read and a second read with five similar-sounding words swapped. |
+| `bun run eval:voice --audio --paired-omissions --sessions 10` | Give each voice five clean passages and five versions with matching short words skipped. |
 | `bun run eval:voice --audio --speaker sarah --session 5 --seed 42` | Regenerate just one take. |
 | `bun run eval:voice --retranscribe <directory>` | Run Apple recognition again on the identical saved audio. |
 | `bun run eval:voice:human` | Fetch and verify ten LibriSpeech controls on first use, then run Apple recognition locally. |
@@ -34,8 +35,16 @@ locale in a ten-session cycle. Each session uses all ten voices once
 across the full group. The script, injected mistakes and pace stay with
 the original profile. Use the same seed without the flag to compare the
 usual voices. Rotated summaries group results by both profile (`speakers`)
-and synthesizer (`voices`). Paired contrast runs already exercise every
-voice and must keep the same voice on both sides.
+and synthesizer (`voices`). Paired runs already exercise every voice
+and keep the same voice on both sides. Choose just one of `--rotate-voices`,
+`--contrasts` and `--paired-omissions`.
+
+Both paired modes default to two sessions per voice. Use an even session
+count for complete pairs. With `--paired-omissions`, all ten voices read
+the same fast passage with the same short words removed in even sessions.
+The control restores those words and keeps the other planned word
+durations. Each pair tests at least one skip. Separate the number of
+different passages from the number of times each passage is read.
 
 Scripted replay assumes perfect transcription. Each intended token has
 confidence 1, including intentionally substituted words. Audio runs use
@@ -164,6 +173,11 @@ full marks from the reference-guided recognizer.
   judge that flags the same target regardless of what was said. `cleanOnly`
   and `neither` record the other two outcomes. Incomplete pairs do not
   contribute to this metric. Synthesis can vary between the two recordings.
+- **Paired omissions** use the same four outcomes in `pairedOmissions`.
+  A hit on the altered reading requires an omission verdict at the skipped
+  word. A mispronunciation there counts as a miss. Either type of flag on
+  the control counts against it. `assessedOnly.pairedOmissions` checks
+  provider coverage on both recordings, as for swaps below.
 - **Assessment coverage** reports the fraction of reference positions
   mapped to Azure word results. Positions that kept live fallback judgments
   count as missing. A row with only the word text preserves its place in

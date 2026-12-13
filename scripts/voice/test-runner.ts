@@ -11,7 +11,7 @@ import { azureAssessor, requestBudget } from './azure';
 import { loadCorpus } from './corpus';
 import { practice, scriptedSpeech } from './pipeline';
 import { EmptySpeechError, verifyRender } from './render';
-import { generateRotatedTake, generateTake, speakers } from './speakers';
+import { generateOmissionPair, generateRotatedTake, generateTake, speakers } from './speakers';
 
 // Apple reported "UMU" and a lower-confidence, timed "UM you" over the
 // same audio. The latter also recovers a passage word ("state you had").
@@ -67,6 +67,18 @@ try {
     targets: 50, alteredOnly: metrics.flaggedAlternates, cleanOnly: 0, both: 0, neither: 50 - metrics.flaggedAlternates,
   });
   assert.deepEqual(JSON.parse(cli('--replay', pairedFolder).stdout), metrics);
+  assert(!('pairedOmissions' in metrics));
+  const omissions = cli('--seed', '1337', '--paired-omissions', '--strict');
+  assert.equal(omissions.status, 0, omissions.stderr);
+  const omissionFolder = omissions.stdout.match(/output\/voice-eval\/scripted-omissions-1337-\w+/)![0];
+  const omissionMetrics = JSON.parse(readFileSync(join(dir, omissionFolder, 'summary.json'), 'utf8')).totals;
+  assert.equal(omissionMetrics.sessions, 20);
+  assert.deepEqual(omissionMetrics.pairedOmissions, { targets: 10, alteredOnly: 10, cleanOnly: 0, both: 0, neither: 0 });
+  assert.equal(omissionMetrics.pairedTargets, null);
+  assert.deepEqual(JSON.parse(cli('--replay', omissionFolder).stdout), omissionMetrics);
+  assert.match(cli('--paired-omissions', '--rotate-voices', '--audio').stderr, /cannot be combined/);
+  assert.match(cli('--paired-omissions', '--contrasts').stderr, /cannot be combined/);
+  assert.match(cli('--paired-omissions', '--corpus', 'any.json').stderr, /only accepts --strict/);
   assert.match(cli('--retranscribe', folder).stderr, /requires saved audio/);
   assert.match(cli('--retranscribe', folder, '--azure').stderr, /accepts only --strict/);
   assert.match(cli('--retranscribe', folder, '--replay', folder).stderr, /accepts only --strict/);
@@ -230,6 +242,14 @@ try {
   assert.deepEqual(rotatedReport.voices, [{ voice: rotated.voice, ...rotatedReport.totals }]);
   assert.equal(rotatedReport.speakers[0].speaker, take.speaker, 'habit stays with the original profile');
   writeFileSync(file, JSON.stringify({ ...input, take: { ...rotated, voice: take.voice } }));
+  assert.match(retry().stderr, /requires saved synthetic audio/);
+  const skip = generateOmissionPair(speakers[1], 1337, 2);
+  const omissionInput = { ...input, take: skip, recognition: scriptedSpeech(skip) };
+  writeFileSync(file, JSON.stringify(omissionInput));
+  assert.match(retry().stderr, /Stopped at --max-requests/, 'reassessment accepts the exact generated case');
+  writeFileSync(file, JSON.stringify({ ...omissionInput, take: { ...skip, omitted: [] } }));
+  assert.match(retry().stderr, /requires saved synthetic audio/);
+  writeFileSync(file, JSON.stringify({ ...omissionInput, take: { ...skip, recording: true } }));
   assert.match(retry().stderr, /requires saved synthetic audio/);
   writeFileSync(file, JSON.stringify({ ...input, take: { ...take, recording: true } }));
   assert.match(retry().stderr, /requires saved synthetic audio/);
