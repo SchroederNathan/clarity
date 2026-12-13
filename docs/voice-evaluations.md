@@ -201,7 +201,7 @@ and at most 256 words. A pending interim, a pause of 1.5 seconds or more,
 or a revision to an earlier final keeps the original live evidence.
 
 Basic pace also counts a timed attempt that initially looked like an
-extra word. The completed reading must preserve at least two exact
+extra word. The usual check requires the completed reading to preserve two exact
 matches at their original times and place that same audio next to an
 exact match. A disputed word needs both neighbours. Fillers, markers,
 echoes of a neighbour and ambiguous replacements inside asides do not
@@ -222,6 +222,15 @@ nonoverlapping pairs of unique, literal first-choice words. Each pair
 needs a word of at least four letters and both confidences must reach
 0.75. Each recovered word must keep its original start and end times.
 A fuzzy match between the pairs stays unmatched.
+
+An unrelated alternative at the start can prevent that alignment
+correction. When the live and completed readings share fewer than two
+exact matches, basic feedback can still recognize a continuous run of
+four confirmed first-choice words. All four need their own times,
+confidence of at least 0.75 and different spellings. At least two must
+have four or more letters. A gap or extra word breaks the run. Overlapping
+runs count once per word toward pace. The opening gets no credit from
+the later phrase, and without a live anchor there is no assessment clip.
 
 A short update can place “the” inside a skipped phrase, leaving the
 remaining words unmatched. At Stop, two independent timed phrases can
