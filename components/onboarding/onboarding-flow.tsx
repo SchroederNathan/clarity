@@ -51,10 +51,10 @@ export default function OnboardingFlow() {
     // The incoming button can receive the second tap of a double tap. Catch
     // it before it can write an answer or accept/skip the permission prompt.
     // Back lives outside this viewport and can still interrupt the slide.
-    acceptTouchesAt.current = performance.now() + motion.base;
+    acceptTouchesAt.current = performance.now() + (transition?.transitionDuration ?? motion.base);
     Keyboard.dismiss();
     setPage((previous) => ({ index: next, furthest: Math.max(previous.furthest, next) }));
-  }, []);
+  }, [transition]);
 
   const back = useCallback(() => {
     if (current.current === 0) return false;

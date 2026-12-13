@@ -123,11 +123,14 @@ test('a second touch cannot activate a newly mounted question or skip speech acc
     expect(await tap()).toBe(true);
     now.mockReturnValue(2095);
     expect(await tap()).toBe(false);
+    // A second press can also arrive near the end of the iOS slide.
+    now.mockReturnValue(2320);
+    expect(await tap()).toBe(false);
     expectStep(4);
     expect(checkAccess).not.toHaveBeenCalled();
-    now.mockReturnValue(3000);
+    now.mockReturnValue(2410);
     expect(await tap()).toBe(true);
-    now.mockReturnValue(3095);
+    now.mockReturnValue(2505);
     expect(await tap()).toBe(false);
     expectStep(5);
   } finally {
