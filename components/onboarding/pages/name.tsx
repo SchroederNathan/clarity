@@ -1,5 +1,5 @@
 import { useUser } from '@clerk/expo';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 
 import { OnboardingInput, OnboardingScreen } from '@/components/onboarding';
 import { useSetting } from '@/hooks/use-settings';
@@ -7,29 +7,18 @@ import { useSetting } from '@/hooks/use-settings';
 const MAX_NAME = 24;
 
 /**
- * Step 1: the name the Home greeting uses. Optional; empty is a valid answer.
+ * Step 1: the optional name shown in Settings. Empty is a valid answer.
  * Prefilled from Clerk, which Apple (first authorization only) and Google both
  * supply, so most people confirm rather than type.
  */
 export default function NameStep({ onContinue }: { onContinue: () => void }) {
   const { user } = useUser();
   const [stored, setStored] = useSetting('displayName');
-  const [name, setName] = useState(stored);
+  // Follow the account while it loads. Only an edit, including deliberately
+  // clearing the field, should take precedence over a restored name.
+  const [draft, setDraft] = useState<string | null>(null);
+  const name = draft ?? (stored || user?.firstName?.trim() || '');
   const [writeFailed, setWriteFailed] = useState(false);
-  /** Anything the person types wins over a prefill that arrives late. */
-  const typed = useRef(false);
-
-  /**
-   * `useUser()` needs Clerk to load, which it usually has not on the first
-   * render of the first onboarding step. Capturing `firstName` in the initial
-   * state therefore threw away the prefill on exactly the launch it was meant
-   * for: a brand new account. An effect catches it whenever it lands.
-   */
-  useEffect(() => {
-    if (typed.current || stored.length > 0) return;
-    const suggestion = user?.firstName?.trim();
-    if (suggestion) setName(suggestion);
-  }, [user?.firstName, stored]);
 
   const next = () => {
     const trimmed = name.trim();
@@ -53,10 +42,7 @@ export default function NameStep({ onContinue }: { onContinue: () => void }) {
       note={writeFailed ? 'That name could not be saved right now. You can set it in Settings later.' : null}>
       <OnboardingInput
         value={name}
-        onChangeText={(value) => {
-          typed.current = true;
-          setName(value);
-        }}
+        onChangeText={setDraft}
         placeholder="First name"
         accessibilityLabel="Your first name, optional"
         autoCapitalize="words"

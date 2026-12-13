@@ -17,13 +17,13 @@ import type { SkillKey } from '@/types/history';
 export default function PriorityStep({ onContinue }: { onContinue: () => void }) {
   const [priority, setPriority] = useSetting('prioritySkill');
   const [writeFailed, setWriteFailed] = useState(false);
-  // The store's default is already null, so "Not sure yet" cannot read its
-  // selection from the value alone: it is selected once tapped, not on arrival.
-  const [notSure, setNotSure] = useState(false);
+  // Undefined is unanswered. Null is an explicit "Not sure yet". Keep a
+  // single choice even if account settings arrive while this step is open.
+  const [choice, setChoice] = useState<SkillKey | null>();
+  const selected = choice === undefined ? priority ?? undefined : choice;
 
   const choose = (value: SkillKey | null) => {
-    setNotSure(value === null);
-    if (value === priority) return;
+    setChoice(value);
     setWriteFailed(!setPriority(value));
   };
 
@@ -37,7 +37,7 @@ export default function PriorityStep({ onContinue }: { onContinue: () => void })
         // only a stamped write tells the two apart for the sync layer. Nothing
         // tapped is not an answer: the field stays unstamped so the account's
         // own choice can still arrive from another device.
-        if (notSure || priority !== null) setWriteFailed(!setPriority(priority));
+        if (selected !== undefined) setWriteFailed(!setPriority(selected));
         onContinue();
       }}
       note={writeFailed ? 'That choice could not be saved. Your device may be out of storage.' : null}>
@@ -45,22 +45,22 @@ export default function PriorityStep({ onContinue }: { onContinue: () => void })
         {SKILL_ORDER.map((key) => (
           <OptionCard
             key={key}
-            selected={priority === key}
+            selected={selected === key}
             accessibilityLabel={SKILL_LABELS[key]}
             onSelect={() => choose(key)}>
             <ChoiceRow
               icon={SKILL_ICONS[key]}
               title={SKILL_LABELS[key]}
               caption={SKILL_GOALS[key]}
-              selected={priority === key}
+              selected={selected === key}
             />
           </OptionCard>
         ))}
-        <OptionCard selected={notSure} accessibilityLabel="Not sure yet" onSelect={() => choose(null)}>
+        <OptionCard selected={selected === null} accessibilityLabel="Not sure yet" onSelect={() => choose(null)}>
           <ChoiceRow
             title="Not sure yet"
             caption="Try a mix and find your focus."
-            selected={notSure}
+            selected={selected === null}
           />
         </OptionCard>
       </View>
