@@ -24,7 +24,7 @@ const TICKS_PER_MS = 10_000;
 
 /** One phoneme of a word, with the alternatives Azure considered. */
 export type AzurePhoneme = {
-  /** IPA symbol (we request `PhonemeAlphabet: IPA`). */
+  /** IPA when provided. Some locales send numeric scores with empty symbols. */
   phoneme: string;
   accuracyScore: number | null;
   /** Ms offset within the POSTed chunk audio. */
@@ -193,7 +193,8 @@ function parsePhonemes(word: Record<string, unknown>): AzurePhoneme[] | undefine
       ...(alternatives.length > 0 ? { alternatives } : {}),
     };
   });
-  const usable = parsed.filter((p) => p.phoneme.length > 0);
+  // Keep non-US acoustic evidence. Only named sounds can reach the UI or coach.
+  const usable = parsed.filter((p) => p.phoneme.length > 0 || p.accuracyScore != null);
   return usable.length > 0 ? usable : undefined;
 }
 

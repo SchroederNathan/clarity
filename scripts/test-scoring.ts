@@ -414,5 +414,53 @@ section('parser: a real en-US phoneme response');
   assertEq(worst.accuracyScore, 26, 'and keeps its low score');
 }
 
+section('detailed scoring cross-checks recognition and sound evidence');
+{
+  const tokenized = tokenizePassage('Say thin again.');
+  function result(transcript: string, middle: object[]) {
+    const aligner = new PassageAligner(tokenized);
+    aligner.beginSegment(0);
+    aligner.handleEvent({ transcript, isFinal: true, atActiveMs: 3000 });
+    const assessment = parseAssessmentResponse({
+      RecognitionStatus: 'Success',
+      NBest: [{ AccuracyScore: 80, PronScore: 75, Words: [
+        { Word: 'say', Offset: 0, Duration: 4000000 },
+        ...middle,
+        { Word: 'again', Offset: 18000000, Duration: 5000000 },
+      ] }],
+    });
+    return buildAzureResult({
+      tokenized, timeline: aligner.timeline, statuses: aligner.refWordStatuses(),
+      insertions: aligner.committedInsertions, paceWpm: 60, targetWpm: 120, durationMs: 3000,
+      fillerCount: 0, audioUri: null, waveform: [], assessments: [assessment],
+      chunks: buildChunks(tokenized, aligner.timeline, [3000], [0]),
+      segments: { durationsMs: [3000], activeStartMs: [0] },
+    })!;
+  }
+  const omitted = { Word: 'thin', ErrorType: 'Omission' };
+  const extra = { Word: 'sin', ErrorType: 'Insertion', Offset: 6000000, Duration: 3500000 };
+  for (const pair of [[omitted, extra], [extra, omitted]]) {
+    const speech = result('Say sin again', pair);
+    assertEq(speech.words.length, 3, 'replacement is not counted as a second error');
+    assertEq(speech.words[1].status, 'mispronounced', 'corroborated replacement is an attempt');
+    assertEq(speech.words[1].audioStartMs, 600, 'replay the actual attempt');
+    assertEq(speech.spokenWords, 3, 'spoken replacement contributes to pace');
+  }
+  assertEq(result('Say again', [omitted, extra]).words[1].status, 'omitted', 'no live corroboration');
+  assertEq(result('Say again', [omitted]).words[1].status, 'omitted', 'real skip stays omitted');
+  const brief = { Word: 'thin', ErrorType: 'None', AccuracyScore: 69, Offset: 6000000, Duration: 800000,
+    Phonemes: [5, 24, 0].map(AccuracyScore => ({ Phoneme: '', AccuracyScore })) };
+  const gap = result('Say again', [brief]);
+  assertEq(gap.words[1].status, 'omitted', 'isolated skip with no well-supported sound');
+  assertEq(gap.words[1].audioStartMs, undefined, 'no spurious audio replay');
+  const fast = result('Say thin again', [brief]);
+  assertEq(fast.words[1].status, 'good', 'fast reductions alone are not omissions');
+  assertEq(fast.words[1].phonemes, undefined, 'unnamed phonemes stay out of feedback');
+  assertEq(result('Say again', [{ ...brief, Duration: 2500000 }]).words[1].status, 'good', 'longer speech');
+  assertEq(result('Say again', [{ ...brief, Phonemes: [{ AccuracyScore: 90 }, ...brief.Phonemes] }])
+    .words[1].status, 'good', 'one strong sound contradicts the skip');
+  assertEq(result('Say again', [{ ...brief, Phonemes: [] }]).words[1].status, 'good', 'absent evidence');
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

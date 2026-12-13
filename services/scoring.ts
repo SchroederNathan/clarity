@@ -18,6 +18,7 @@ import type {
   WordVerdict,
 } from '@/types/session';
 import { mapAssessedWords } from './assessment-mapping';
+import { reconcileAssessment } from './assessment-evidence';
 import type { CommittedInsertion, RefWordStatus, WordCommit } from './alignment';
 import type { AzureWordResult, ChunkAssessment } from './azure-assessment';
 
@@ -443,6 +444,7 @@ export function buildAzureResult(
     // positional walk silently shifted every verdict after the first
     // disagreement onto the wrong word.
     const mapped = mapAssessedWords(refDisplayIndices, refNorms, assessment.words);
+    reconcileAssessment(mapped, chunk, params);
     unanchored += mapped.unanchored;
 
     // A word's chunk-relative offset, placed on the two timelines that matter.

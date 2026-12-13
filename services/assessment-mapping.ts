@@ -80,6 +80,8 @@ function toResultSyllable(syllable: AzureSyllable): ResultSyllable {
 /** Everything learned about one reference token from an assessment. */
 export type MappedWord = {
   verdict: WordVerdict;
+  /** Internal evidence, including sounds for which Azure omitted the IPA symbol. */
+  soundScores?: (number | null)[];
   /** Merged accuracy, absent when Azure scored none of the parts. */
   score?: number;
   phonemes?: ResultPhoneme[];
@@ -95,7 +97,7 @@ export type MappedAssessment = {
    * and must keep whatever verdict live alignment gave them. */
   words: Map<number, MappedWord>;
   /** Insertions, anchored after a display index (-1 = before the chunk's first). */
-  insertions: { word: string; afterDisplay: number }[];
+  insertions: { word: string; afterDisplay: number; startMs?: number; endMs?: number }[];
   /** Azure words that anchored to no reference token. */
   unanchored: number;
 };
@@ -148,6 +150,7 @@ function fold(parts: readonly AssessedWord[]): MappedWord {
   let verdict: WordVerdict = 'good';
   let score: number | null = null;
   const phonemes: ResultPhoneme[] = [];
+  const soundScores: (number | null)[] = [];
   const syllables: ResultSyllable[] = [];
   let prosody: ResultProsody | undefined;
   let startMs: number | null = null;
@@ -159,7 +162,10 @@ function fold(parts: readonly AssessedWord[]): MappedWord {
     if (part.accuracyScore != null) {
       score = score == null ? part.accuracyScore : Math.min(score, part.accuracyScore);
     }
-    if (part.phonemes) phonemes.push(...part.phonemes.map(toResultPhoneme));
+    for (const sound of part.phonemes ?? []) {
+      soundScores.push(sound.accuracyScore);
+      if (sound.phoneme) phonemes.push(toResultPhoneme(sound));
+    }
     if (part.syllables) syllables.push(...part.syllables.map(toResultSyllable));
     if (part.prosody) prosody = { ...prosody, ...part.prosody };
     if (part.startMs != null) {
@@ -180,6 +186,7 @@ function fold(parts: readonly AssessedWord[]): MappedWord {
   return {
     verdict,
     ...(score != null ? { score } : {}),
+    ...(soundScores.length ? { soundScores } : {}),
     ...(phonemes.length > 0 ? { phonemes } : {}),
     ...(syllables.length > 0 ? { syllables } : {}),
     ...(prosody ? { prosody } : {}),
@@ -213,7 +220,9 @@ export function mapAssessedWords(
     const current = assessed[i];
 
     if (current.errorType === 'Insertion') {
-      insertions.push({ word: current.word, afterDisplay: lastConsumed });
+      const timed = current.startMs != null && current.durationMs != null && current.durationMs > 0
+        ? { startMs: current.startMs, endMs: current.startMs + current.durationMs } : {};
+      insertions.push({ word: current.word, afterDisplay: lastConsumed, ...timed });
       continue;
     }
 
