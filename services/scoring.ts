@@ -157,16 +157,38 @@ export function buildChunks(
     } else if (trailing.length >= 2 && last.endMsInSegment != null &&
         first.startMsInSegment >= last.endMs && final.endMsInSegment > last.endMs &&
         fits(last.endMs, final.endMsInSegment)) {
+      const sentenceWords = (offset: number) => {
+        const s = tokenized.sentences[sentenceIndex + offset];
+        return s ? tokenized.norms.slice(s.start, s.end).filter(Boolean) : [];
+      };
       // A recognizer can fuse the start of a short phrase into one token.
-      // Only include the immediately following sentence, and only when the
-      // opening letters, distinct final word and plausible token count agree.
-      const next = tokenized.sentences[sentenceIndex + 1];
-      const expected = next && tokenized.norms.slice(next.start, next.end).filter(Boolean);
-      if (expected && expected.length >= 2 && Math.abs(expected.length - trailing.length) <= 1 &&
-          expected[0].length >= 3 && first.norm.startsWith(expected[0].slice(0, 2)) &&
-          final.norm.length >= 4 && final.norm === expected[expected.length - 1] &&
-          !tokenized.norms.slice(lastSentence.start, lastSentence.end).includes(final.norm)) {
-        const index = last.matchableIndex + expected.length;
+      const previous = sentenceWords(0);
+      const supports = (expected: string[]) => expected.length >= 2 &&
+        Math.abs(expected.length - trailing.length) <= 1 &&
+        expected[0].length >= 3 && first.norm.startsWith(expected[0].slice(0, 2)) &&
+        final.norm.length >= 4 && final.norm === expected.at(-1) && !previous.includes(final.norm);
+      let expected = sentenceWords(1);
+      let index = last.matchableIndex;
+      if (!supports(expected) && last.matchKind === 'fuzzy' && last.heardNorm &&
+          last.heardNorm.length >= 4 && last.heardNorm === expected.at(-1) &&
+          !previous.includes(last.heardNorm) && !expected.includes(final.norm) &&
+          expected.length >= 2 && expected.length <= 4 &&
+          last.startMsInSegment != null && last.startMsInSegment >= 0) {
+        // A single long token can span a short sentence and end with its
+        // exact final word. Require independent evidence of what follows
+        // and enough time for the sentence at the neighbouring phrase's
+        // rate. Keep this assessment boundary on the original audio span.
+        const following = sentenceWords(2);
+        const span = last.endMs - last.startMsInSegment;
+        const tailMs = final.endMsInSegment - first.startMsInSegment;
+        if (supports(following) && span >= Math.max(PAUSE_MIN_MS, tailMs * expected.length / following.length)) {
+          index += expected.length;
+          anchors.push({ ...last, matchableIndex: index, displayIndex: tokenized.matchableIndices[index] });
+          expected = following;
+        }
+      }
+      if (supports(expected)) {
+        index += expected.length;
         anchors.push({
           ...final, matchableIndex: index, displayIndex: tokenized.matchableIndices[index],
           startMsInSegment: first.startMsInSegment, endMs: final.endMsInSegment,

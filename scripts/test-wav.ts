@@ -490,6 +490,40 @@ section('scoring: a compressed last phrase can support a bounded assessment');
   }
 }
 
+section('scoring: a long ambiguous word needs independent evidence of the next phrase');
+{
+  const read = (word: string, span: number, tail: string, gap = 0, start = 1500, middle = 'Near the hill.') => {
+    const tokenized = tokenizePassage('We saw the hall. ' + middle + ' Bridge and stone. Keep walking.');
+    const a = new PassageAligner(tokenized);
+    const end = start + span;
+    const segments = [
+      { segment: 'we saw the', startTimeMillis: 0, endTimeMillis: start },
+      { segment: word, startTimeMillis: start, endTimeMillis: end },
+    ];
+    if (tail) segments.push({ segment: tail, startTimeMillis: end + gap, endTimeMillis: end + gap + 1800 });
+    const duration = segments.at(-1)!.endTimeMillis + 200;
+    a.handleEvent({ transcript: segments.map(s => s.segment).join(' '), isFinal: true, atActiveMs: duration, segments });
+    const chunks = buildChunks(tokenized, a.timeline, [duration], [0], a.committedInsertions);
+    return { a, chunks, text: chunks.map(c => c.referenceText).join(' ') };
+  };
+  const expected = 'We saw the hall. Near the hill. Bridge and stone.';
+  const recovered = read('hill', 2400, 'bristol stone');
+  assertEq(recovered.text, expected, 'include only the two corroborated phrases');
+  assertEq(recovered.a.matchedCount, 4, 'no new live matches');
+  assertEq(recovered.a.timeline.filter(Boolean).length, 4, 'no invented timeline entries');
+  const split = read('hill', 2400, 'bristol stone', 0, 24_000);
+  assertEq(split.text, expected, 'the reference remains contiguous across clips');
+  assertEq(split.chunks[0].referenceText, 'We saw the hall. Near the hill.', 'compressed speech stays in its own clip');
+  assert(split.chunks.every(c => c.endMs - c.startMs <= MAX_CHUNK_MS), 'cap preserved');
+  for (const test of [
+    read('hill', 2400, ''), read('hill', 300, 'bristol stone'), read('hall', 2400, 'bristol stone'),
+    read('hill', 2400, 'bristol stone', 2000), read('hill', 2400, 'extra noise'),
+    read('hill', 6000, 'bristol stone', 0, 1500, 'Near a very tall green hill.'),
+  ]) {
+    assertEq(test.text, 'We saw the hall.', 'a stop, skip or unrelated speech cannot add two sentences');
+  }
+}
+
 section('scoring: include uncertain final audio when deciding where to split');
 {
   const tokenized = tokenizePassage('One two. Three four five.');
