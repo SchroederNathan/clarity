@@ -294,6 +294,61 @@ section('fillers: finals only, unigrams + bigrams');
 }
 
 // ---------------------------------------------------------------------------
+section('a timed filler at a final phrase boundary');
+{
+  const passage = tokenizePassage('We need the check you know we should run.');
+  const times = (text: string, offset: number) => text.split(' ').map((segment, i) => ({
+    segment, confidence: 0.97, startTimeMillis: (offset + i) * 250, endTimeMillis: (offset + i + 1) * 250,
+  }));
+  const left = 'we need you know';
+  const right = 'the check you know we should run';
+  const read = (first: string, rest: string, cumulative = false) => {
+    const a = new PassageAligner(passage);
+    const head = times(first, 0);
+    a.handleEvent(ev(first, true, head.length * 250, head));
+    a.handleEvent(ev('the wrong', false, 1520));
+    const tail = cumulative ? first + ' ' + rest : rest;
+    a.handleEvent(ev(tail, true, 3000, times(tail, cumulative ? 0 : head.length)));
+    return a;
+  };
+  for (const cumulative of [true, false]) {
+    for (const [first, rest] of [[left, right], ['we need you', 'know ' + right]]) {
+      const live = read(first, rest, cumulative);
+      const old = live.refWordStatuses();
+      const scored = live.forScoring();
+      assertEq(scored.matchedCount, 9, 'the completed reading accounts for each word');
+      assertEq(scored.fillerCount, 1, 'only the extra copy is a hesitation');
+      assertEq(scored.committedInsertions.map(i => [i.norm, i.afterMatchableIndex]),
+        [['you', 1], ['know', 1]], 'the earlier copy is the extra phrase');
+      assertEq(scored.timeline[2]?.startMsInSegment, 1000, 'the first word after the hesitation keeps its timing');
+      assertEq(scored.timeline[2]?.confidence, 0.97, 'the original confidence stays with its word');
+      assertEq(live.refWordStatuses(), old, 'scoring leaves the live frontier alone');
+    }
+  }
+  const literal = read('we need the check you', 'know we should run');
+  assertEq(literal.forScoring().fillerCount, 0, 'a literal phrase is never charged');
+  const missing = read(left, 'the check you know we run');
+  assert(missing.forScoring() === missing, 'a real omission prevents reinterpreting the passage');
+  const interim = read(left, right);
+  interim.handleEvent(ev('more', false, 4000));
+  assert(interim.forScoring() === interim, 'a pending interim is not discarded');
+  const paused = read(left, right);
+  paused.beginSegment(1);
+  assert(paused.forScoring() === paused, 'never join across recordings');
+  for (const event of [
+    ev(right, true, 3000), ev(right, true, 3000, times(right, 0)),
+    { ...ev(right, true, 3000, times(right, 4)), nativeTop: { transcript: 'the check we know we should run' } },
+  ]) {
+    const live = new PassageAligner(passage);
+    live.handleEvent(ev(left, true, 1000, times(left, 0)));
+    live.handleEvent(event);
+    assert(live.forScoring() === live, 'no recovery from missing times, overlapping clocks or reranking');
+    live.reset();
+    assertEq(live.forScoring().matchedCount, 0, 'reset forgets the previous take');
+  }
+}
+
+// ---------------------------------------------------------------------------
 section('a hesitation fused to the next word');
 {
   const a = new PassageAligner(tokenizePassage('An important decision'));

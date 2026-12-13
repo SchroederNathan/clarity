@@ -575,6 +575,11 @@ export class PassageAligner {
   private pending: PendingAlignment;
   private interim = false;
 
+  // Keep the original, timed first choices for one bounded pass at Stop.
+  // A recognizer may finalize "you know" before the words that disambiguate it.
+  private finalTokens: (Token & { startMs: number; endMs: number })[] | null = [];
+  private splitFiller = false;
+
   fillerCount = 0;
   /** Ambiguous markers in committed insertions. Not part of any score. */
   discourseMarkerCount = 0;
@@ -625,6 +630,7 @@ export class PassageAligner {
 
   /** Called when a new recognition session begins (start/resume/auto-restart). */
   beginSegment(segmentIndex: number): void {
+    if (segmentIndex !== 0 || this.finalTokens?.length) this.finalTokens = null;
     this.segmentIndex = segmentIndex;
     this.anchorTokens = [];
     this.pending = { ...EMPTY_PENDING, refPos: this.anchorRef };
@@ -1080,6 +1086,7 @@ export class PassageAligner {
     const alignment = this.alignPending(tokens, event.isFinal);
 
     if (event.isFinal) {
+      this.rememberFinal(event, tokens);
       // Compare at the same passage position, not the same transcript
       // offset. A different choice can add or remove earlier words.
       const top = event.nativeTop;
@@ -1189,6 +1196,60 @@ export class PassageAligner {
     }
   }
 
+  private rememberFinal(event: AlignerEvent, tokens: Token[]): void {
+    const saved = this.finalTokens;
+    if (!saved || !tokens.length) return;
+    const start = this.pendingStart(tokens);
+    // Never replace reranked results, lose alternative evidence or merge
+    // clocks after an interruption. Cap the quadratic alignment at Stop.
+    if (event.nativeTop || event.wordAlternatives?.size || event.hesitations?.length ||
+        (start > 0 && (start !== this.anchorTokens.length || this.anchorTokens.some((t, i) =>
+          t.norm !== tokens[i].norm || t.startMs !== tokens[i].startMs || t.endMs !== tokens[i].endMs))) ||
+        saved.length + tokens.length - start > 256) {
+      this.finalTokens = null;
+      return;
+    }
+    const boundary = saved.length;
+    for (let i = start; i < tokens.length; i++) {
+      const token = tokens[i];
+      const { startMs, endMs } = token;
+      if (startMs == null || endMs == null || !Number.isFinite(endMs) || !(endMs > startMs) ||
+          startMs < (saved.at(-1)?.endMs ?? 0)) {
+        this.finalTokens = null;
+        return;
+      }
+      saved.push({ ...token, startMs, endMs });
+    }
+    // The two-word phrase crosses a boundary, ends there or has only
+    // one word of right context before the recognizer commits it.
+    if (saved.length > boundary && [boundary - 1, boundary - 2, boundary - 3].some(i =>
+      i >= 0 && fillerPair(saved[i], saved[i + 1]))) {
+      this.splitFiller = true;
+    }
+  }
+
+  /** Use the completed reading only for scoring. A tentative alignment
+   * must never rewind the live cursor or change confirmed omissions. */
+  forScoring(): PassageAligner {
+    const tokens = this.finalTokens;
+    if (!tokens || this.interim || !this.splitFiller || tokens.length < this.totalMatchable + 2) return this;
+    const joined = new PassageAligner(this.tokenized);
+    joined.handleEvent({
+      isFinal: true, atActiveMs: tokens.at(-1)!.endMs, transcript: tokens.map(t => t.raw).join(' '),
+      segments: tokens.map(t => ({
+        segment: t.raw, startTimeMillis: t.startMs, endTimeMillis: t.endMs, confidence: t.confidence,
+      })),
+    });
+    // Require a verbatim reading with only extra filler tokens. No fuzzy
+    // credit, unexplained gaps, dropped substitutions or reordered words.
+    if (joined.fillerCount < this.fillerCount ||
+        (joined.fillerCount === this.fillerCount && joined.matchedCount <= this.matchedCount) ||
+        joined.committedInsertions.length + this.totalMatchable !== tokens.length ||
+        joined.committedInsertions.some(i => !i.filler || i.substitution) ||
+        joined.timeline.some((t, i) => t?.matchKind !== 'exact' || t.heardNorm !== this.refNorms[i])) return this;
+    return joined;
+  }
+
   /**
    * Per-matchable-word statuses: committed alignment overlaid with the last
    * pending interim (so a stop() before the trailing final still counts what
@@ -1234,6 +1295,8 @@ export class PassageAligner {
   }
 
   reset(): void {
+    this.finalTokens = [];
+    this.splitFiller = false;
     this.committed = new Array(this.refNorms.length).fill('unspoken');
     this.timeline.fill(null);
     this.committedInsertions.length = 0;
