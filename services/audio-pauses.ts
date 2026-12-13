@@ -13,24 +13,56 @@ export function audioPauses(wav: Uint8Array) {
       f.blockAlign !== 2 || f.sampleRate < 8000) return;
   const frameMs = 20;
   const frameSize = Math.round(f.sampleRate * frameMs / 1000);
-  const frames = Math.floor(f.dataByteLength / (frameSize * 2));
-  if (frames * frameMs < PAUSE_MIN_MS) return;
+  const samples = f.dataByteLength / 2;
+  if (samples < f.sampleRate * PAUSE_MIN_MS / 1000) return;
 
-  // Sample at ~4 kHz. This pass runs once at stop, on the JS thread.
+  // Scan the original PCM, including any partial final frame. Even a
+  // single peak at -54 dBFS can be part of a quiet consonant.
   const data = new DataView(wav.buffer, wav.byteOffset + f.dataOffset, f.dataByteLength);
+  const toMs = (count: number) => Math.round(count * 1000 / f.sampleRate);
+  const quietEdge = (fromEnd: boolean) => {
+    let count = 0;
+    let energy = 0;
+    while (count < samples) {
+      const index = fromEnd ? samples - count - 1 : count;
+      const sample = data.getInt16(index * 2, true);
+      if (Math.abs(sample) >= 64) break;
+      energy += sample * sample;
+      count++;
+    }
+    return { count, energy };
+  };
+  const head = quietEdge(false);
+  if (head.count === samples) return;
+  const tail = quietEdge(true);
+  // Keep 60 ms of context and all brief delays in the pace interval.
+  const trim = (ms: number) => ms >= 500 ? ms - 60 : 0;
+  const quietMs = trim(toMs(head.count)) + trim(toMs(tail.count));
+  const span = toMs(samples) - quietMs;
+
+  // A long recording delay must not dilute the estimate of speech
+  // volume. Anchor the 20 ms frames to the signal in a delayed read.
+  const start = head.count;
+  const end = samples - tail.count;
   const step = Math.max(1, Math.floor(f.sampleRate / 4000));
+  const frames = Math.floor((end - start) / frameSize);
+  if (frames * frameMs < PAUSE_MIN_MS) return;
   const levels = new Float32Array(frames);
   for (let i = 0; i < frames; i++) {
     let energy = 0;
     for (let s = 0; s < frameSize; s += step) {
-      const sample = data.getInt16((i * frameSize + s) * 2, true);
+      const sample = data.getInt16((start + i * frameSize + s) * 2, true);
       energy += sample * sample;
     }
     levels[i] = Math.sqrt(energy / Math.ceil(frameSize / step));
   }
 
   const sorted = levels.slice().sort();
-  const noise = sorted[Math.floor(frames * 0.1)];
+  // Sustained quiet at an edge is also a sample of background noise.
+  const interior = sorted[Math.floor(frames * 0.1)];
+  const noise = quietMs
+    ? Math.min(interior, Math.sqrt((head.energy + tail.energy) / (head.count + tail.count)))
+    : interior;
   const speech = sorted[Math.floor(frames * 0.9)];
   // Require ~16 dB of contrast. Reject silence, constant noise and a few
   // isolated peaks rather than interpreting those as a fluent reading.
@@ -54,24 +86,6 @@ export function audioPauses(wav: Uint8Array) {
     last = i;
   }
   if (last < 0) return;
-
-  // For pace, exclude only sustained quiet before and after the read.
-  // Scan inwards at the original sample rate, including any partial final
-  // frame. Even one peak at -54 dBFS can be part of a soft consonant.
-  const samples = f.dataByteLength / 2;
-  const trim = (fromEnd: boolean) => {
-    let quiet = 0;
-    while (quiet < samples) {
-      const index = fromEnd ? samples - 1 - quiet : quiet;
-      if (Math.abs(data.getInt16(index * 2, true)) >= 64) break;
-      quiet++;
-    }
-    // Keep 60 ms of context. Brief delays and internal pauses all count.
-    const ms = Math.round(quiet * 1000 / f.sampleRate);
-    return ms >= 500 ? ms - 60 : 0;
-  };
-  const quietMs = trim(false) + trim(true);
-  const span = Math.round(samples * 1000 / f.sampleRate) - quietMs;
   return {
     pauseCount, longestPauseMs,
     ...(quietMs > 0 && span >= 2000 ? { speechSpanMs: span } : {}),

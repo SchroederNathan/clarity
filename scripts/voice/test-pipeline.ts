@@ -206,6 +206,19 @@ samples.fill(2000, 16 * 480, 16 * 2400);
 samples.fill(2000, 16 * 4000, 16 * 7200);
 assert.equal(audioPauses(padded)?.speechSpanMs, undefined, 'brief delays do not shorten the measurement');
 
+// The same 1.5 second hesitation must survive a start delay that moves
+// both words off the recorder's frame boundaries. Quiet edges cover
+// over 90% of this clip when combined with the pause.
+for (const delay of [1800, 2111]) {
+  samples.fill(24);
+  samples.fill(320, 16 * delay, 16 * (delay + 300));
+  samples.fill(320, 16 * (delay + 1800), 16 * (delay + 2100));
+  assert.deepEqual(audioPauses(padded), { pauseCount: 1, longestPauseMs: 1500, speechSpanMs: 2220 });
+}
+samples.fill(55);
+samples.fill(180, 16 * 1500, 16 * 5000);
+assert.equal(audioPauses(padded), undefined, 'measured background is too loud for a reliable edge');
+
 const partial = structuredClone(response);
 partial.NBest[0].Words.pop();
 const incomplete = await assess(run, wav, take.locale, async () => partial);
