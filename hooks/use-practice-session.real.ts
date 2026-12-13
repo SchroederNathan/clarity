@@ -581,7 +581,7 @@ export function usePracticeSession(passage: Passage): PracticeSession {
     const recording = segmentBytes.length === 1 && segmentBytes[0] && m.segmentActiveStartMs.length === 1
       ? audioPauses(segmentBytes[0]) : undefined;
     const assessmentEvidence = live.assessmentEvidence();
-    const { statuses, paceWpm } = liveProgress(aligner, durationMs, recording?.speechSpanMs, assessmentEvidence);
+    const { statuses, paceWpm, credited } = liveProgress(aligner, durationMs, recording?.speechSpanMs, assessmentEvidence);
 
     const base = {
       tokenized,
@@ -607,7 +607,7 @@ export function usePracticeSession(passage: Passage): PracticeSession {
     // abandoned reads and restarts never run it.
     const assess: NonNullable<SessionResult['assess']> = async (context) => {
       if (!audioUri || !(new File(audioUri).exists)) throw new PremiumError('recording_unavailable', 'That recording is no longer available. Start another practice session.');
-      const available = buildChunks(tokenized, base.timeline, segmentDurations, activeStartMs, base.insertions)
+      const available = buildChunks(tokenized, base.timeline, segmentDurations, activeStartMs, base.insertions, credited)
         .filter(c => segmentBytes[c.segmentIndex] != null);
       const chunks = context.grantId
         ? previewChunks(available, tokenized, base.timeline, activeStartMs)

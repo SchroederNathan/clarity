@@ -176,6 +176,45 @@ wav.set(buildWavHeader({ channels: 1, sampleRate: 16000, bitsPerSample: 16 }, wa
   assert.deepEqual(confirmed.result.words.filter(w => w.status === 'good').map(w => w.word), ['we', 'walk', 'before']);
 }
 
+// The live cursor stopped in the first sentence. A later final can
+// establish where the reader continued without approving "stop" for "finish".
+{
+  const sample = { ...alex, reference: 'We walk past many streets. Before you finish.' };
+  function read(confidence: number, last = 'stop', pause = 0) {
+    let ms = 0;
+    return practiceUpdates(sample, ['we walk', 'ah', 'before', 'you', last].map(transcript => {
+      if (transcript === 'before') ms += pause;
+      const segments = transcript.split(' ').map(segment => ({
+        segment, startTimeMillis: ms, endTimeMillis: ms += 300,
+        confidence: segment === 'you' ? confidence : 0.98,
+      }));
+      return { isFinal: true, atActiveMs: ms, hypotheses: [{ transcript, confidence: 0.96, segments }] };
+    }), wav);
+  }
+  const confirmed = read(0.75), single = read(0.74);
+  assert.deepEqual(confirmed.base.timeline, single.base.timeline, 'keep the live anchors');
+  const timings = (run: typeof confirmed) => run.base.insertions.map(t =>
+    [t.norm, t.afterMatchableIndex, t.startMsInSegment, t.endMsInSegment, t.atActiveMs]);
+  assert.deepEqual(timings(confirmed), timings(single), 'keep original insertion and event times');
+  assert.equal(confirmed.result.words.at(-1)?.status, 'omitted');
+  assert.equal(confirmed.result.fillerCount, 1);
+  assert.equal(confirmed.chunks.length, 1);
+  assert.equal(confirmed.chunks[0].referenceText, sample.reference);
+  assert.equal(confirmed.chunks[0].endMs, 2400, 'include the disputed ending and the usual padding');
+  for (const held of [single, read(0.49), read(0.98, 'stop', 1500)]) {
+    assert.equal(held.chunks[0].matchableEnd, 5, 'one isolated match or a pause leaves the clip alone');
+  }
+  const response = await assess(confirmed, wav, sample.locale, async (bytes, text) => {
+    assert.equal(wavDurationMs(bytes), 2400);
+    assert.equal(text, sample.reference);
+    return { RecognitionStatus: 'Success', NBest: [{ PronScore: 86, AccuracyScore: 89, Words: text.split(' ').map((Word, i) => ({
+      Word, ErrorType: i === 7 ? 'Mispronunciation' : 'None', AccuracyScore: i === 7 ? 21 : 99,
+    })) }] };
+  });
+  assert.equal(response.coverage.assessed, 8);
+  assert.equal(response.result.words.at(-1)?.status, 'mispronounced', 'the final verdict comes from assessment');
+}
+
 // The recognizer finalized “jest” before “again” located the substitution.
 // Detailed feedback can now check that sound without changing the basic
 // result, the audio slice, or the fallback on an unassessed word.

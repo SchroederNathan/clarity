@@ -53,11 +53,12 @@ export function practiceUpdates(take: Take | Recording, updates: RecognitionUpda
   const aligner = live.forScoring();
   const pauses = wav ? audioPauses(wav) : undefined;
   const assessmentEvidence = live.assessmentEvidence();
+  const { statuses, paceWpm, credited } = liveProgress(aligner, durationMs, pauses?.speechSpanMs, assessmentEvidence);
   const base: ResultBuildParams = {
     tokenized, durationMs, targetWpm: take.targetWpm,
     timeline: aligner.timeline,
     assessmentEvidence,
-    ...liveProgress(aligner, durationMs, pauses?.speechSpanMs, assessmentEvidence),
+    statuses, paceWpm,
     ...pauseStats(aligner.timeline, [0], aligner.committedInsertions),
     audioPauses: pauses,
     fillerCount: aligner.fillerCount,
@@ -65,7 +66,7 @@ export function practiceUpdates(take: Take | Recording, updates: RecognitionUpda
     insertions: aligner.committedInsertions,
     audioUri: null, waveform: wav ? downsampleWaveform(wav) : [],
   };
-  const chunks = buildChunks(tokenized, aligner.timeline, [durationMs], [0], base.insertions);
+  const chunks = buildChunks(tokenized, aligner.timeline, [durationMs], [0], base.insertions, credited);
   const result = buildLiveFallbackResult(base);
   result.mode = take.passageId.startsWith('drill-') ? 'drill' : 'passage';
   return { base, chunks, result };

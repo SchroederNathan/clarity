@@ -5,8 +5,8 @@ import {
   type AlignerEvent,
   type AlternativeHesitation,
   type CommittedInsertion,
-  type RefWordStatus,
   type TranscriptSegmentTiming,
+  type WordCommit,
 } from '@/services/alignment';
 
 export type LiveRecognitionHypothesis = {
@@ -274,12 +274,13 @@ type CompletedSpeech = ReturnType<PassageAligner['assessmentEvidence']>;
 /** A word finalized before its right neighbour can look like an extra.
  * Count that audio once toward pace if the complete reading locates it.
  * Only a confirmed literal first choice can also repair the returned
- * status. The live state and the audio used for assessment stay intact. */
+ * status. Retain its original time for assessment without moving the cursor. */
 function recoverAttempts(
-  aligner: PassageAligner, statuses: RefWordStatus[], attempts: number, completed: CompletedSpeech,
+  aligner: PassageAligner, attempts: number, completed: CompletedSpeech,
 ) {
   const { timeline, committedInsertions } = aligner;
-  if (!completed || attempts >= timeline.length) return attempts;
+  const unchanged = { attempted: attempts, credited: [] as WordCommit[] };
+  if (!completed || attempts >= timeline.length) return unchanged;
   const extras = new Map<number, CommittedInsertion>();
   const occupied = new Set<number>();
   for (const t of committedInsertions) {
@@ -289,10 +290,10 @@ function recoverAttempts(
         t.norm === timeline[t.afterMatchableIndex + 1]?.heardNorm) continue;
     extras.set(t.startMsInSegment, t);
   }
-  if (!extras.size) return attempts;
+  if (!extras.size) return unchanged;
 
   const { timeline: words, insertions, confirmed } = completed({ checkPhrases: true });
-  const credit: number[] = [];
+  const credit: WordCommit[] = [];
   const replacements = new Map<number, CommittedInsertion>();
   const asides = new Set<number>();
   for (const t of insertions) {
@@ -327,14 +328,14 @@ function recoverAttempts(
     // The original insertion must still lie between the same committed
     // words. Never move credit across an intervening live match.
     const after = extra.afterMatchableIndex;
-    if (confirmed?.has(i) && after < i && !timeline.slice(after + 1, i).some(Boolean)) credit.push(i);
+    if (word && confirmed?.has(i) && after < i && !timeline.slice(after + 1, i).some(Boolean)) credit.push(word);
   }
   // Never combine incompatible alignments into more words than either heard.
-  if (stable < 2 || total <= attempts) return attempts;
-  if (credit.length <= total - attempts) {
-    for (const i of credit) statuses[i] = 'matched';
-  }
-  return Math.min(total, attempts + recovered);
+  if (stable < 2 || total <= attempts) return unchanged;
+  return {
+    attempted: Math.min(total, attempts + recovered),
+    credited: credit.length <= total - attempts ? credit : [],
+  };
 }
 
 /** Count a spoken replacement toward pace, without marking the word correct.
@@ -346,11 +347,13 @@ export function liveProgress(
     i => i.substitution && !i.filler && !i.discourseMarker,
   ).length;
   const statuses = aligner.refWordStatuses();
-  const attempted = recoverAttempts(aligner, statuses, aligner.matchedCount + replacements, completed);
+  const { attempted, credited } = recoverAttempts(aligner, aligner.matchedCount + replacements, completed);
+  for (const word of credited) statuses[word.matchableIndex] = 'matched';
   const paceMs = attempted >= 2 && speechSpanMs != null && speechSpanMs >= 2000 && speechSpanMs < durationMs
     ? speechSpanMs : durationMs;
   return {
     statuses,
+    credited,
     paceWpm: attempted > 0 && durationMs >= 1_000
       ? Math.round(attempted / (paceMs / 60_000))
       : 0,

@@ -62,6 +62,22 @@ export type SentenceChunk = {
 
 type TimedInsertion = CommittedInsertion & { startMsInSegment: number; endMsInSegment: number };
 
+// Short callbacks can leave the live cursor a sentence behind the words
+// credited at Stop. Require two consecutive confirmed words at their exact
+// times in the trailing audio. A lone word cannot extend the reference.
+function creditedEnding(credited: readonly WordCommit[], start: number, tail: TimedInsertion[]) {
+  const matches = (t: TimedInsertion, word: WordCommit) =>
+    word.matchKind === 'exact' && !word.alternativeOnly && word.displayIndex >= start &&
+    word.confidence != null && word.confidence >= 0.75 && word.confidence <= 1 &&
+    word.segmentIndex === t.segmentIndex && word.heardNorm === t.norm &&
+    word.startMsInSegment === t.startMsInSegment && word.endMsInSegment === t.endMsInSegment;
+  return credited.some((word, i) => {
+    const next = credited[i + 1];
+    if (next?.matchableIndex !== word.matchableIndex + 1) return false;
+    return tail.some((t, k) => k + 1 < tail.length && matches(t, word) && matches(tail[k + 1], next));
+  });
+}
+
 /** In a closing "X and Y" the unstressed connector can sound like a
  * final n. Require both complete stems and the same ending sound
  * (as in "stay and grey" transcribed as "stain gray"). This only
@@ -128,6 +144,7 @@ function supportsFinalClauses(
  *   to convert wall-clock commit times into within-segment offsets when the
  *   recognizer gave no timings.
  * @param insertions Timed unmatched speech from the same alignment.
+ * @param credited First-choice words the completed reading located at Stop.
  */
 export function buildChunks(
   tokenized: TokenizedPassage,
@@ -135,6 +152,7 @@ export function buildChunks(
   segmentDurationsMs: number[],
   segmentActiveStartMs: number[],
   insertions: readonly CommittedInsertion[] = [],
+  credited: readonly WordCommit[] = [],
 ): SentenceChunk[] {
   // A replacement after a resume belongs to the new recording even when
   // its preceding match is in the old one. Use its position to split the
@@ -271,6 +289,16 @@ export function buildChunks(
           startMsInSegment: first.startMsInSegment, endMs: final.endMsInSegment,
         });
       }
+    }
+    const closing = tokenized.sentences[sentenceIndex + 1];
+    if (closing && sentenceIndex + 2 === tokenized.sentences.length && anchors.at(-1) === last &&
+        final && last.endMsInSegment != null && final.startMsInSegment < duration &&
+        final.endMsInSegment <= duration && fits(0, final.endMsInSegment) &&
+        creditedEnding(credited, closing.start, trailing)) {
+      const index = tokenized.matchableIndices.length - 1;
+      anchors.push({
+        ...final, matchableIndex: index, displayIndex: tokenized.matchableIndices[index], endMs: final.endMsInSegment,
+      });
     }
     if (unfinished && final && anchors.at(-1) === last) {
       last.endMs = Math.max(last.endMs, final.endMsInSegment);
