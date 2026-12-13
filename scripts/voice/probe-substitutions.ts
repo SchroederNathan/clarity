@@ -9,14 +9,15 @@ function counts() {
     baselineFlags: 0, editedFlags: 0, newFalseFlags: 0 };
 }
 
-const { seed, recordings, controls } = humanControls('probe-substitutions.ts');
+const { seed, recordings, controls, replacements, wordPairsHash } =
+  humanControls('probe-substitutions.ts', { allowWordPairs: true });
 const whole = counts(), streamed = counts();
 const trials = [];
 for (const control of controls) {
   const { name, take, wavHash } = control;
   // Select by text and waveform identity before examining either verdict.
   const passage = tokenizePassage(take.reference);
-  const candidates = swapChoices(passage);
+  const candidates = swapChoices(passage, replacements);
   if (!candidates.length) continue;
   const hash = createHash('sha256').update(seed + '/' + wavHash).digest();
   const { index, replacement } = candidates[hash.readUInt32LE() % candidates.length];
@@ -44,6 +45,6 @@ for (const control of controls) {
 }
 if (!trials.length) throw new Error('No eligible word contrasts in the supplied recordings');
 console.log(JSON.stringify({
-  seed, recordings, ineligible: recordings - trials.length, whole, streamed: streamed.targets ? streamed : null, trials,
+  seed, wordPairsHash, recordings, ineligible: recordings - trials.length, whole, streamed: streamed.targets ? streamed : null, trials,
 }, null, 2));
 if ([whole, streamed].some(c => c.targets !== c.alteredOnly || c.newFalseFlags)) process.exitCode = 1;

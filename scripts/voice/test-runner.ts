@@ -349,8 +349,8 @@ try {
   const probe = (seed = '42') => spawnSync(process.execPath,
     [resolve('scripts/voice/probe-omissions.ts'), controls, '--seed', seed],
     { cwd: dir, encoding: 'utf8', timeout: 10_000 });
-  const swaps = (path = controls, seed = '42') => spawnSync(process.execPath,
-    [resolve('scripts/voice/probe-substitutions.ts'), path, '--seed=' + seed],
+  const swaps = (path = controls, seed = '42', ...options: string[]) => spawnSync(process.execPath,
+    [resolve('scripts/voice/probe-substitutions.ts'), path, '--seed=' + seed, ...options],
     { cwd: dir, encoding: 'utf8', timeout: 10_000 });
   const gaps = (path = controls, seed = '42', ...options: string[]) => spawnSync(process.execPath,
     [resolve('scripts/voice/probe-gaps.ts'), path, '--seed=' + seed, ...options],
@@ -469,6 +469,24 @@ try {
   assert.equal(swapped.trials[0].replacement, 'right');
   assert.equal(swaps(reader).stdout, contrastResult.stdout, 'the single recording reproduces its trial');
   assert.equal(readFileSync(join(reader, 'case.json'), 'utf8'), contrastInput);
+  const pairFile = join(dir, 'pairs.json');
+  const custom = (pairs: unknown) => {
+    writeFileSync(pairFile, JSON.stringify(pairs));
+    return swaps(reader, '42', '--word-pairs', pairFile);
+  };
+  const localPairs = [['might', 'Light'], ['think', 'drink']];
+  const selected = custom(localPairs);
+  const customResult = JSON.parse(selected.stdout);
+  assert.equal(customResult.trials[0].replacement, 'might', 'the custom list replaces the built-in list in both directions');
+  assert.equal(customResult.wordPairsHash, createHash('sha256').update(JSON.stringify(localPairs)).digest('hex'));
+  assert.equal(swaps(controls, '42', '--word-pairs=' + pairFile).stdout, selected.stdout);
+  assert.match(custom([['cat', 'bat']]).stderr, /No eligible/, 'never fall back to the default pairs');
+  for (const invalid of [[], {}, ['bad'], [['cat']], [['cat', 'bat', 'hat']], [[3, 'hat']], [['no space', 'word']]]) {
+    assert.match(custom(invalid).stderr, /Expected.*word pairs/);
+  }
+  assert.match(custom([['light', 'Light']]).stderr, /Ambiguous pair/);
+  assert.match(custom([['light', 'right'], ['Right', 'might']]).stderr, /Ambiguous pair/);
+  assert.equal(swaps().stdout, contrastResult.stdout, 'default output stays reproducible');
   contrast('think', 'a think again', false);
   const distinct = swaps();
   assert.equal(distinct.status, 0, distinct.stderr || distinct.stdout);
@@ -592,6 +610,12 @@ try {
   const variedMixed = mixed(reader, '42', '--passage-gaps');
   assert.equal(variedMixed.stdout, mixed(controls, '42', '--passage-gaps').stdout);
   assert(!/\b(think|sink)\b/.test(checkPassageGap(variedMixed)), 'isolate both sides of the change');
+  writeFileSync(pairFile, JSON.stringify(localPairs));
+  const customMixed = JSON.parse(mixed(reader, '42', '--passage-gaps', '--word-pairs', pairFile).stdout);
+  assert.equal(customMixed.wordPairsHash, customResult.wordPairsHash);
+  assert.equal(customMixed.gapSource, 'passages');
+  assert.equal(customMixed.trials[0].replacement, 'drink');
+  assert(!/\b(think|drink)\b/.test(customMixed.trials[0].phrase));
   assert.equal(readFileSync(join(reader, 'case.json'), 'utf8'), mixedInput);
   gapFixture('red fox jumps high horse again', false, mixedPrompt);
   const indistinct = mixed();

@@ -28,9 +28,9 @@ Run from the repository root after `bun install --frozen-lockfile`.
 | `bun run eval:voice:human` | Fetch and verify ten LibriSpeech controls on first use, then run Apple recognition locally. |
 | `bun scripts/voice/probe-omissions.ts <human run directory> [--seed N]` | Test skipped words locally using the saved human hypotheses. |
 | `bun scripts/voice/probe-gaps.ts <human run or take> [--seed N] [--passage-gaps]` | Add a short phrase to the reference and check whether basic feedback resumes at the right word. |
-| `bun scripts/voice/probe-mixed.ts <human run or take> [--seed N] [--passage-gaps]` | Check a skipped phrase and a separate word change together, with controls for both edits. |
+| `bun scripts/voice/probe-mixed.ts <human run or take> [--seed N] [--passage-gaps] [--word-pairs FILE]` | Check a skipped phrase and a separate word change together, with controls for both edits. |
 | `bun scripts/voice/probe-stops.ts <human run or take> [--seed N]` | Extend the prompt after the recording ends and check for credit on unread words. |
-| `bun scripts/voice/probe-substitutions.ts <human run or take> [--seed N]` | Change one reference word per eligible human control and compare basic judgments on the same audio. |
+| `bun scripts/voice/probe-substitutions.ts <human run or take> [--seed N] [--word-pairs FILE]` | Change one reference word per eligible human control and compare basic judgments on the same audio. |
 | `bun scripts/voice/probe-stream.ts <scripted run or take> [--seed N]` | Split a saved script into timed recognition updates and check the final feedback offline. |
 | `bun scripts/voice/probe-clock.ts <audio run or take>` | Check whether the iOS timestamp conversion affects scoring on saved Apple phrases. |
 | `bun scripts/voice/probe-coverage.ts <saved synthetic Azure run or take>` | Withhold word scores and whole clips in memory. Check fallback judgments and timing offline. |
@@ -630,6 +630,15 @@ outcomes, new flags elsewhere and the number of ineligible recordings.
 `whole` uses the complete transcript and `streamed` uses saved Apple
 phrases when available. Either a failed pair or a new false flag exits
 with status 1.
+
+To test new vocabulary, pass `--word-pairs FILE` to the substitution or
+mixed probe. The file replaces the built-in pairs for that run. Supply a
+JSON array such as `[["brick", "trick"], ["pan", "pat"]]`. Each word must
+contain only English letters and occur once across the file, ignoring
+case. Either word can replace the other. The report includes the SHA-256
+of the file bytes as `wordPairsHash`. Keep the file and the seed to repeat
+the draw. The probe checks spelling and alignment, so choose words with
+distinct pronunciations for the speakers being tested.
 
 The gap probe adds three to eight words to the expected passage once
 per eligible recording. Its seed and WAV hash select a phrase and an

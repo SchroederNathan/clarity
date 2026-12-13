@@ -6,19 +6,28 @@ import type { LiveRecognitionHypothesis } from '@/services/live-recognition';
 import { appleUpdates, selectAppleRecognition, type AppleRecognizer } from './apple';
 import type { Recording } from './corpus';
 import { practice, practiceUpdates, type Practice } from './pipeline';
+import { wordReplacements } from './reference-edits';
 import { measureAudio } from './render';
 
 /** The probes edit only the reference text of a saved verbatim read. */
-export function humanControls(script: string, { allowPassageGaps = false } = {}) {
+export function humanControls(script: string, { allowPassageGaps = false, allowWordPairs = false } = {}) {
   const { values, positionals } = parseArgs({
     args: process.argv.slice(2), allowPositionals: true,
-    options: { seed: { type: 'string' }, ...(allowPassageGaps && { 'passage-gaps': { type: 'boolean' as const } }) },
+    options: {
+      seed: { type: 'string' },
+      ...(allowPassageGaps && { 'passage-gaps': { type: 'boolean' as const } }),
+      ...(allowWordPairs && { 'word-pairs': { type: 'string' as const } }),
+    },
   });
   const seed = values.seed === undefined ? randomInt(2 ** 32) : Number(values.seed);
   if (positionals.length !== 1 || !Number.isInteger(seed) || seed < 0 || seed >= 2 ** 32 ||
       (values.seed !== undefined && !/^\d+$/.test(values.seed))) {
-    throw new Error(`Usage: bun scripts/voice/${script} <human run or take> [--seed N]${allowPassageGaps ? ' [--passage-gaps]' : ''}`);
+    throw new Error(`Usage: bun scripts/voice/${script} <human run or take> [--seed N]` +
+      (allowPassageGaps ? ' [--passage-gaps]' : '') + (allowWordPairs ? ' [--word-pairs FILE]' : ''));
   }
+  const pairs = typeof values['word-pairs'] === 'string' ? readFileSync(values['word-pairs']) : undefined;
+  const replacements = pairs && wordReplacements(JSON.parse(pairs.toString('utf8')));
+  const wordPairsHash = pairs && createHash('sha256').update(pairs).digest('hex');
   const root = positionals[0];
   const paths = existsSync(join(root, 'case.json')) ? [root] : readdirSync(root, { withFileTypes: true })
     .filter(entry => entry.isDirectory()).map(entry => join(root, entry.name)).sort();
@@ -40,7 +49,7 @@ export function humanControls(script: string, { allowPassageGaps = false } = {})
       yield { name: basename(path), take, recognition, recognizer, wavHash, wav, audio: measureAudio(wav) };
     }
   }
-  return { seed, recordings: paths.length, controls: read(), passageGaps: !!values['passage-gaps'] };
+  return { seed, recordings: paths.length, controls: read(), passageGaps: !!values['passage-gaps'], replacements, wordPairsHash };
 }
 
 /** Score different passages against exactly the same audio and hypotheses.

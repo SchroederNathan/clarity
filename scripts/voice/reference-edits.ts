@@ -29,20 +29,31 @@ function passagePhrases() {
 
 let pool: string[][] | undefined;
 
+/** One unambiguous replacement per word, independent of pair order or case. */
+export function wordReplacements(pairs: unknown): ReadonlyMap<string, string> {
+  if (!Array.isArray(pairs) || !pairs.length || pairs.some(pair => !Array.isArray(pair) ||
+      pair.length !== 2 || pair.some(word => typeof word !== 'string' || !/^[a-z]+$/i.test(word)))) {
+    throw new Error('Expected a nonempty JSON array of word pairs using only English letters');
+  }
+  const replacements = new Map<string, string>();
+  for (const pair of pairs) {
+    const a = pair[0].toLowerCase(), b = pair[1].toLowerCase();
+    if (a === b || replacements.has(a) || replacements.has(b)) throw new Error('Ambiguous pair ' + a + '/' + b);
+    replacements.set(a, b);
+    replacements.set(b, a);
+  }
+  return replacements;
+}
+
 // Include common connected speech outside the synthetic drill vocabulary.
 // Only the test runner sees this list. No phoneme labels are inferred.
-const replacements = new Map<string, string>();
-for (const [a, b] of [
+const defaults = wordReplacements([
   ...readingPairs, ['thing', 'sing'], ['free', 'flee'], ['they', 'day'], ['then', 'den'],
   ['like', 'bike'], ['well', 'bell'], ['just', 'dust'], ['this', 'miss'], ['can', 'tan'],
   ['could', 'good'], ['will', 'fill'], ['time', 'dime'], ['turn', 'burn'], ['see', 'tea'],
   ['now', 'how'], ['might', 'night'], ['say', 'pay'], ['more', 'door'], ['same', 'name'],
   ['talk', 'walk'], ['look', 'book'], ['get', 'pet'], ['make', 'take'],
-]) {
-  if (a === b || replacements.has(a) || replacements.has(b)) throw new Error('Ambiguous pair ' + a + '/' + b);
-  replacements.set(a, b);
-  replacements.set(b, a);
-}
+]);
 
 export function gapChoices({ norms, matchableIndices, sentences }: TokenizedPassage, draw?: Buffer) {
   // The first eight hash bytes already select the substitution and gap.
@@ -62,7 +73,7 @@ export function addGap(reference: string, { index, phrase }: { index: number; ph
   return reference.replace(/\S+/g, w => position++ === index ? phrase.join(' ') + ' ' + w : w);
 }
 
-export function swapChoices({ norms, words, matchableIndices }: TokenizedPassage) {
+export function swapChoices({ norms, words, matchableIndices }: TokenizedPassage, replacements = defaults) {
   // Avoid immediate repetitions where a skipped copy is ambiguous.
   return matchableIndices.filter((index, i) => {
     const other = replacements.get(norms[index]);
