@@ -4,7 +4,7 @@ import { tokenizePassage } from '@/lib/passage-text';
 import { appleUpdates, selectAppleRecognition } from './apple';
 import type { Recording } from './corpus';
 import { humanControls } from './human-controls';
-import { practice, practiceUpdates } from './pipeline';
+import { practice, practiceUpdates, type Practice } from './pipeline';
 import { readingPairs } from './speakers';
 
 // Include common connected speech outside the synthetic drill vocabulary.
@@ -52,14 +52,15 @@ for (const { name, take, recognition, recognizer, wav, wavHash, audio } of contr
       return /^[A-Z]/.test(word) ? replacement[0].toUpperCase() + replacement.slice(1) : replacement;
     }));
   const edited = { ...take, reference };
-  const target = matchableIndices.indexOf(index);
-
-  const compare = (stats: ReturnType<typeof counts>, score: (read: Recording) => string[]) => {
-    const before = score(take), after = score(edited);
-    const clean = before[target] !== 'matched', altered = after[target] !== 'matched';
+  const compare = (stats: ReturnType<typeof counts>, score: (read: Recording) => Practice) => {
+    const flags = (read: Recording) => {
+      const words = score(read).result.words.filter(w => w.status !== 'inserted');
+      return new Set(matchableIndices.filter(i => words[i].status !== 'good'));
+    };
+    const before = flags(take), after = flags(edited);
+    const clean = before.has(index), altered = after.has(index);
     const outcome = altered ? clean ? 'both' : 'alteredOnly' : clean ? 'cleanOnly' : 'neither';
-    const extra = after.flatMap((s, i) =>
-      i !== target && before[i] === 'matched' && s !== 'matched' ? [matchableIndices[i]] : []);
+    const extra = [...after].filter(i => i !== index && !before.has(i));
     stats.targets++;
     stats[outcome]++;
     stats.newFalseFlags += extra.length;
@@ -71,9 +72,9 @@ for (const { name, take, recognition, recognizer, wav, wavHash, audio } of contr
     name, index, spoken: norms[index], replacement,
     whole: compare(whole, read => {
       const speech = selectAppleRecognition(read.reference, recognition, phrases, audio.durationMs);
-      return practice(read, speech, wav).base.statuses;
+      return practice(read, speech, wav);
     }),
-    streamed: updates && compare(streamed, read => practiceUpdates(read, updates, wav).base.statuses),
+    streamed: updates && compare(streamed, read => practiceUpdates(read, updates, wav)),
   });
 }
 if (!trials.length) throw new Error('No eligible word contrasts in the supplied recordings');
