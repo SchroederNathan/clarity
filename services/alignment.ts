@@ -1480,7 +1480,7 @@ export class PassageAligner {
   // transcript fits literally around one uniquely located gap.
   private singleGapStart(tokens: TimedToken[]): number | null {
     const gap = this.totalMatchable - tokens.length;
-    if (gap < 2 || gap > ALIGNMENT_LOOKAHEAD || tokens.length <= this.matchedCount ||
+    if (gap < 2 || gap > ALIGNMENT_LOOKAHEAD || tokens.length < this.matchedCount ||
         this.fillerCount || this.discourseMarkerCount) return null;
     const start = tokens.findIndex((t, i) => t.norm !== this.refNorms[i]);
     // The first mismatch fixes the latest possible start. The preceding
@@ -1491,6 +1491,18 @@ export class PassageAligner {
     for (let i = start; i < tokens.length; i++) {
       if (tokens[i].norm !== this.refNorms[i + gap] ||
           tokens[i].startMs - tokens[i - 1].endMs >= PAUSE_MIN_MS) return null;
+    }
+    // The number of matches can be right while the first word after
+    // the skip was matched to a similar word at its start. Move only
+    // that one fuzzy match, with every other exact word fixed in time.
+    if (tokens.length === this.matchedCount) {
+      const score = tokens[start].confidence;
+      if (!this.finalBoundaries.length || score == null || !(score >= 0.75 && score <= 1) ||
+          !this.clearEnding(tokens, start) || !tokens.every((t, i) => {
+            const hit = this.timeline[i <= start ? i : i + gap];
+            return hit?.matchKind === (i === start ? 'fuzzy' : 'exact') &&
+              hit.heardNorm === t.norm && hit.startMsInSegment === t.startMs && hit.endMsInSegment === t.endMs;
+          })) return null;
     }
     return start;
   }

@@ -357,6 +357,31 @@ section('a skipped phrase followed by individual final words');
 section('the first words after a skip can look like replacements until the next callback');
 {
   const passage = 'The morning fog sits low over the valley, softening every edge it touches.';
+  function premature(confidence: number, cumulative = false) {
+    const a = new PassageAligner(tokenizePassage(passage));
+    const words = 'The morning fog sits low every edge it touches'.split(' ');
+    const segments = words.map((segment, i) => ({
+      segment, startTimeMillis: i * 300, endTimeMillis: (i + 1) * 300, confidence: i === 5 ? confidence : 0.95,
+    }));
+    a.handleEvent(ev(words.slice(0, 6).join(' '), true, 1800, segments.slice(0, 6)));
+    const start = cumulative ? 0 : 6;
+    a.handleEvent(ev(words.slice(start).join(' '), true, 2700, segments.slice(start)));
+    return a;
+  }
+  for (const cumulative of [false, true]) {
+    const live = premature(0.75, cumulative);
+    const scored = live.forScoring();
+    assertEq(live.timeline[5]?.matchKind, 'fuzzy', 'the short first result aligned every with over');
+    assertEq(scored.timeline[5], null, 'put the omission on over');
+    assertEq(scored.timeline[9]?.matchKind, 'exact', 'the next result locates every');
+    assertEq(scored.timeline[9]?.startMsInSegment, 1500, 'keep the original time of every');
+    assertEq(scored.matchedCount, live.matchedCount, 'the move cannot increase credit');
+    assertEq(scored.timeline.slice(10).map(t => t?.startMsInSegment), [1800, 2100, 2400],
+      'keep all surrounding anchors in place');
+  }
+  const weak = premature(0.749);
+  assert(weak.forScoring() === weak, 'a weak reading cannot relocate a match');
+
   function read(options: {
     cumulative?: boolean; pause?: boolean; reranked?: boolean; repeated?: boolean; change?: boolean;
   } = {}) {
