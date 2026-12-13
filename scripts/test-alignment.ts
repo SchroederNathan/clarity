@@ -439,6 +439,24 @@ section('an injected filler shares a word with the reference');
   assertEq(a.committedInsertions.map(i => [i.norm, i.afterMatchableIndex]),
     [['you', 0], ['know', 0]], 'both tokens belong after the first You');
   assertEq(a.matchedCount, 8, 'the reference phrase still matches');
+
+  // The first "you" forms a strong phrase with "state". Only "built"
+  // in a subsequent final gives the second "you" enough right context.
+  for (const end of ['you', 'you know', 'you know you', 'you know you had']) {
+    const live = new PassageAligner(tokenizePassage('State you had built up.'));
+    const words = 'state you know you had built up'.split(' ');
+    const cut = end.split(' ').length + 1;
+    let i = 0;
+    for (const phrase of [words.slice(0, cut), words.slice(cut)]) {
+      const segments = phrase.map(segment => ({
+        segment, startTimeMillis: 250 * i, endTimeMillis: 250 * ++i,
+      }));
+      live.handleEvent(ev(phrase.join(' '), true, 250 * i, segments));
+    }
+    const complete = live.forScoring();
+    assertEq(complete.fillerCount, 1, 'the extra pair counts once before "you had"');
+    assertEq(complete.timeline[1]?.startMsInSegment, 750, 'the second "you" belongs to the passage');
+  }
 }
 
 section('prefix partial match on trailing interim token');

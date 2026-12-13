@@ -1233,9 +1233,17 @@ export class PassageAligner {
     if (boundary && saved.length > boundary) this.finalBoundaries.push(boundary);
   }
 
-  // A phrase crosses a boundary, ends there or has only one word of
-  // right context. A repeat can look like a jump ("gazed ... and gazed").
+  // A repeated first word ("you know you had") can leave the last two
+  // words of the repeat as unrelated extras until a later phrase arrives.
   private hasSplitExtra(tokens: TimedToken[]): boolean {
+    const lastBoundary = this.finalBoundaries.at(-1)!;
+    for (let i = 0; i < lastBoundary; i++) {
+      const repeated = tokens[i + 2];
+      if (repeated?.norm === tokens[i].norm && repeated.startMs - tokens[i + 1].endMs < PAUSE_MIN_MS &&
+          fillerPair(tokens[i], tokens[i + 1])) return true;
+    }
+    // Also check pairs crossing a boundary or ending near it, including
+    // immediate repeats that look like a jump ("gazed ... and gazed").
     return this.finalBoundaries.some(boundary => {
       for (let i = Math.max(0, boundary - 3); i < boundary; i++) {
         const left = tokens[i], right = tokens[i + 1];
