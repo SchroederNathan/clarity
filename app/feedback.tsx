@@ -25,6 +25,8 @@ import { useScreenInsets } from '@/hooks/use-screen-insets';
 import { useSessionRecords } from '@/hooks/use-session-history';
 import { useTheme } from '@/hooks/use-theme';
 import { formatMonthDay, timeAgo } from '@/lib/format';
+import { normalizeToken } from '@/lib/passage-text';
+import { speakingScore } from '@/lib/score';
 import { savedFeedbackEntries, subscribeFeedback, subscribePro } from '@/services/pro-access';
 import type { SessionRecord } from '@/types/history';
 import { PHONEME_WEAK_MAX } from '@/types/session';
@@ -46,7 +48,7 @@ type ParsedFeedback =
       key: string;
       data: AssessmentData;
       record?: SessionRecord;
-      score: number;
+      score: number | null;
     };
 
 const FILTERS = ['All', 'Coaching', 'Pronunciation'] as const;
@@ -241,21 +243,25 @@ function AssessmentReportCard({
   const { colors } = useTheme();
   const [expanded, setExpanded] = useState(false);
 
+  // Saved assessments can mix detailed grades with transcript matches.
+  // The archive format cannot distinguish an ungraded omission from a
+  // provider omission. Describe the match without inferring a skip.
+  const words = useMemo(() => item.data.words.filter(w => normalizeToken(w.word)), [item.data.words]);
+  const ungraded = words.some(w => w.status === 'good' && w.score == null);
   const troubleWords = useMemo(
     () =>
-      item.data.words.filter(
+      words.filter(
         (word) =>
           word.status !== 'good' ||
-          (word.phonemes?.some((p) => p.score != null && p.score < PHONEME_WEAK_MAX) ?? false) ||
           word.prosody?.unexpectedBreak ||
           word.prosody?.missingBreak ||
           word.prosody?.monotone,
       ),
-    [item.data.words],
+    [words],
   );
 
   const [showAllWords, setShowAllWords] = useState(troubleWords.length === 0);
-  const visibleWords = showAllWords || troubleWords.length === 0 ? item.data.words : troubleWords;
+  const visibleWords = showAllWords || troubleWords.length === 0 ? words : troubleWords;
 
   const toggle = () => {
     Haptics.selectionAsync();
@@ -276,7 +282,7 @@ function AssessmentReportCard({
         onPress={toggle}
         accessibilityRole="button"
         accessibilityState={{ expanded }}
-        accessibilityLabel={`${title}, score ${item.score} out of 100`}
+        accessibilityLabel={item.score == null ? `${title}, unscored` : `${title}, score ${item.score} out of 100`}
         style={({ pressed }) => [styles.cardHeader, pressed && styles.pressed]}>
         <View style={styles.topRow}>
           <View style={[styles.iconTile, { backgroundColor: colors.fill }]}>
@@ -313,19 +319,25 @@ function AssessmentReportCard({
           </View>
         </View>
 
-        <TickBar
-          fill={item.score / 100}
-          tickCount={TICK_COUNT}
-          height={TICK_HEIGHT}
-          tickWidth={TICK_WIDTH}
-        />
+        {item.score != null && (
+          <TickBar
+            fill={item.score / 100}
+            tickCount={TICK_COUNT}
+            height={TICK_HEIGHT}
+            tickWidth={TICK_WIDTH}
+          />
+        )}
 
         <View style={styles.metricsStrip}>
           <MetricCell label="Accuracy" value={`${Math.round(item.data.accuracy)}`} />
           <View style={[styles.metricDivider, { backgroundColor: colors.divider }]} />
           <MetricCell label="Fluency" value={`${Math.round(item.data.fluency)}`} />
-          <View style={[styles.metricDivider, { backgroundColor: colors.divider }]} />
-          <MetricCell label="Expression" value={`${Math.round(item.data.intonation)}`} />
+          {item.data.intonationMeasured !== false && (
+            <>
+              <View style={[styles.metricDivider, { backgroundColor: colors.divider }]} />
+              <MetricCell label="Expression" value={`${Math.round(item.data.intonation)}`} />
+            </>
+          )}
           <View style={[styles.metricDivider, { backgroundColor: colors.divider }]} />
           <MetricCell label="Pace" value={`${Math.round(item.data.paceWpm)}`} unit="wpm" />
         </View>
@@ -334,19 +346,19 @@ function AssessmentReportCard({
           {troubleWords.length > 0 ? (
             <View style={[styles.statusChip, { backgroundColor: colors.focusBg }]}>
               <ThemedText variant="caption" weight="semibold" tone="focus" style={styles.tabular}>
-                {troubleWords.length} {troubleWords.length === 1 ? 'word' : 'words'} to sharpen
+                {troubleWords.length} {troubleWords.length === 1 ? 'word' : 'words'} to review
               </ThemedText>
             </View>
           ) : (
             <View style={[styles.statusChip, { backgroundColor: colors.positiveBg }]}>
               <ThemedText variant="caption" weight="semibold" tone="positive">
-                Every word clear
+                No words flagged
               </ThemedText>
             </View>
           )}
           <View style={[styles.statusChip, { backgroundColor: colors.fill }]}>
             <ThemedText variant="caption" tone="secondary" style={styles.tabular}>
-              {item.data.wordCounts.good} clear
+              {item.data.wordCounts.good} {ungraded ? 'matched' : 'clear'}
             </ThemedText>
           </View>
         </View>
@@ -354,7 +366,7 @@ function AssessmentReportCard({
 
       {expanded && (
         <View style={[styles.expandedSection, { borderTopColor: colors.divider }]}>
-          {troubleWords.length > 0 && troubleWords.length < item.data.words.length && (
+          {troubleWords.length > 0 && troubleWords.length < words.length && (
             <View style={styles.wordFilterRow}>
               <Pressable
                 accessibilityRole="button"
@@ -372,7 +384,7 @@ function AssessmentReportCard({
                   weight="semibold"
                   tone={!showAllWords ? 'inverse' : 'secondary'}
                   style={styles.tabular}>
-                  Needs work ({troubleWords.length})
+                  Review ({troubleWords.length})
                 </ThemedText>
               </Pressable>
               <Pressable
@@ -391,7 +403,7 @@ function AssessmentReportCard({
                   weight="semibold"
                   tone={showAllWords ? 'inverse' : 'secondary'}
                   style={styles.tabular}>
-                  All words ({item.data.words.length})
+                  All words ({words.length})
                 </ThemedText>
               </Pressable>
             </View>
@@ -408,10 +420,12 @@ function AssessmentReportCard({
               word.status === 'mispronounced'
                 ? { label: 'Unclear', bg: colors.focusBg, tone: 'focus' as const }
                 : word.status === 'omitted'
-                  ? { label: 'Skipped', bg: colors.fill, tone: 'danger' as const }
+                  ? { label: 'Unmatched', bg: colors.fill, tone: 'secondary' as const }
                   : word.status === 'inserted'
                     ? { label: 'Added', bg: colors.fill, tone: 'secondary' as const }
-                    : null;
+                    : word.score == null
+                      ? { label: 'Matched', bg: colors.fill, tone: 'secondary' as const }
+                      : null;
 
             return (
               <View
@@ -535,15 +549,13 @@ export default function SavedFeedbackScreen() {
         const result = assessmentInput.safeParse(entry.value);
         if (!result.success) continue;
         const sessionId = entry.key.slice('assessment/'.length);
-        const score = Math.round(
-          (result.data.accuracy + result.data.fluency + result.data.intonation) / 3,
-        );
+        const record = recordById.get(sessionId);
         items.push({
           kind: 'assessment',
           key: entry.key,
           data: result.data,
-          record: recordById.get(sessionId),
-          score,
+          record,
+          score: speakingScore({ ...result.data, endedReason: record?.endedReason }),
         });
       }
     }

@@ -24,18 +24,13 @@ const TICKS_PER_MS = 10_000;
 
 /** One phoneme of a word, with the alternatives Azure considered. */
 export type AzurePhoneme = {
-  /** IPA symbol (we request `PhonemeAlphabet: IPA`). */
+  /** IPA when provided. Some locales send numeric scores with empty symbols. */
   phoneme: string;
   accuracyScore: number | null;
   /** Ms offset within the POSTed chunk audio. */
   startMs: number | null;
   durationMs: number | null;
-  /**
-   * Azure's ranked candidates for this slot, best first. When the top candidate
-   * is NOT the expected phoneme, it is the closest thing the API gives us to
-   * "here is what you actually said" — which is what makes a correction
-   * actionable instead of just a low score.
-   */
+  /** Candidates in provider order. Scores can tie or disagree with that order. */
   alternatives?: { phoneme: string; score: number }[];
 };
 
@@ -62,7 +57,8 @@ export type AzureProsodyFeedback = {
 export type AzureWordResult = {
   word: string;
   accuracyScore: number | null;
-  errorType: AzureErrorType;
+  /** Null preserves a text-only row's position without awarding a verdict. */
+  errorType: AzureErrorType | null;
   /** Ms offset within the POSTed chunk audio; null when Azure omitted timing. */
   startMs: number | null;
   durationMs: number | null;
@@ -75,7 +71,7 @@ export type ChunkAssessment = {
   accuracyScore: number;
   fluencyScore: number;
   completenessScore: number;
-  /** Absent in some regions/locales — callers fall back to fluency. */
+  /** Absent in some locales. A measured zero is still a score. */
   prosodyScore: number | null;
   pronScore: number;
   words: AzureWordResult[];
@@ -120,14 +116,15 @@ function toNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
-function toErrorType(value: unknown): AzureErrorType {
+function toErrorType(value: unknown): AzureErrorType | null {
   switch (value) {
+    case 'None':
     case 'Omission':
     case 'Insertion':
     case 'Mispronunciation':
       return value;
     default:
-      return 'None';
+      return null;
   }
 }
 
@@ -193,7 +190,8 @@ function parsePhonemes(word: Record<string, unknown>): AzurePhoneme[] | undefine
       ...(alternatives.length > 0 ? { alternatives } : {}),
     };
   });
-  const usable = parsed.filter((p) => p.phoneme.length > 0);
+  // Keep non-US acoustic evidence. Only named sounds can reach the UI or coach.
+  const usable = parsed.filter((p) => p.phoneme.length > 0 || p.accuracyScore != null);
   return usable.length > 0 ? usable : undefined;
 }
 
@@ -267,20 +265,27 @@ export function parseAssessmentResponse(json: unknown): ChunkAssessment | null {
 
   const words: AzureWordResult[] = rows(nbest.Words).map((w) => {
     const wpa = assessmentOf(w);
+    const accuracyScore = toNumber(wpa.AccuracyScore) ?? toNumber(w.AccuracyScore);
+    const startMs = ticksToMs(w.Offset);
+    const durationMs = ticksToMs(w.Duration);
     const syllables = parseSyllables(w);
     const phonemes = parsePhonemes(w);
     const prosody = parseProsody(w);
+    // Some responses omit ErrorType on scored or timed words. A text-only
+    // placeholder, however, gives no evidence that the word was spoken.
+    const supported = accuracyScore != null ||
+      (startMs != null && startMs >= 0 && durationMs != null && durationMs > 0) ||
+      phonemes?.some(p => p.accuracyScore != null) || syllables?.some(s => s.accuracyScore != null);
+    const errorType = toErrorType(wpa.ErrorType) ?? toErrorType(w.ErrorType) ?? (supported ? 'None' : null);
     return {
       word: typeof w.Word === 'string' ? w.Word : '',
-      accuracyScore: toNumber(wpa.AccuracyScore) ?? toNumber(w.AccuracyScore),
-      errorType: toErrorType(wpa.ErrorType ?? w.ErrorType),
-      startMs: ticksToMs(w.Offset),
-      durationMs: ticksToMs(w.Duration),
+      accuracyScore, errorType, startMs, durationMs,
       ...(syllables ? { syllables } : {}),
       ...(phonemes ? { phonemes } : {}),
       ...(prosody ? { prosody } : {}),
     };
   });
+  if (!words.some(w => w.word.trim() && w.errorType != null)) return null;
 
   return {
     accuracyScore,

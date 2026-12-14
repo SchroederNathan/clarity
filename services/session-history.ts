@@ -100,6 +100,7 @@ export function recordSession(result: SessionResult, meta: SessionMeta) {
     fluency: result.fluency,
     completeness: result.completeness,
     intonation: result.intonation,
+    intonationMeasured: result.intonationMeasured,
     paceWpm: result.paceWpm,
     targetWpm: result.targetWpm,
     fillerCount: result.fillerCount,

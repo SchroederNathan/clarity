@@ -28,7 +28,7 @@ export type SpeechCoachStats = {
   };
   challengingWords: string[];
   /**
-   * The specific sounds that scored worst, e.g. `{ word: 'measure', phoneme:
+   * A practice sound for each of up to six flagged words, e.g. `{ word: 'measure', phoneme:
    * 'ʒ', heard: 'z', score: 38 }`. This is the only part of the payload that
    * lets a tip name a sound instead of restating a score, so it is worth the
    * tokens.

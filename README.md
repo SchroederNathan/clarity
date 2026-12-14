@@ -114,7 +114,7 @@ EAS. These are the groups that matter during setup:
 | Private packages | `HUGEICONS_TOKEN` | Required when installing dependencies |
 | Native Google sign-in | `EXPO_PUBLIC_CLERK_GOOGLE_WEB_CLIENT_ID`, `EXPO_PUBLIC_CLERK_GOOGLE_IOS_CLIENT_ID`, `EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME` | Required for configured native Google sign-in; iOS values vary by app variant |
 | Generated features | `AI_GATEWAY_API_KEY` | Enables coaching, generated word-practice passages, and model pronunciation audio |
-| Pronunciation assessment | `EXPO_PUBLIC_AZURE_SPEECH_KEY`, `EXPO_PUBLIC_AZURE_SPEECH_REGION` | Optional; local alignment supplies fallback scoring |
+| Pronunciation assessment | `AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION` | Set on Convex for the app. The optional voice evaluation reads them locally. Keep both out of the client bundle. |
 | Purchases | `EXPO_PUBLIC_RC_IOS_API_KEY`, `EXPO_PUBLIC_RC_ANDROID_API_KEY` | Required in release builds; development builds use the RevenueCat Test Store by default |
 | Local QA | `EXPO_PUBLIC_MOCK_PRACTICE`, `EXPO_PUBLIC_DEV_SIGNIN_EMAIL`, `EXPO_PUBLIC_DEV_SIGNIN_PASSWORD` | Optional scripted speech and local test-account sign-in |
 | Build behavior | `APP_VARIANT`, `EXPO_PUBLIC_OBSERVE_IN_DEV` | Selects the app variant and optionally sends debug telemetry |
@@ -137,6 +137,14 @@ bunx eas-cli build --platform ios --profile simulator
 Use a physical device to test microphone permissions, audio routing,
 transcription quality, Azure assessment, and recording playback.
 
+### Voice accuracy
+
+Run `bun run eval:voice` for 50 fresh scripted sessions across ten recurring
+speakers. On a compatible Mac, `bun run eval:voice --audio` synthesizes and
+transcribes those sessions, and `bun run eval:voice:human` checks ten human
+readers. See [Voice evaluations](docs/voice-evaluations.md) for requirements,
+metrics, reproducible seeds and offline replay.
+
 ## Commands
 
 | Command | Purpose |
@@ -146,7 +154,9 @@ transcription quality, Azure assessment, and recording playback.
 | `bun run android` | Build and run the Android app |
 | `bun run convex:dev` | Push Convex functions and watch the backend |
 | `bun run typecheck` | Type-check the app and Convex programs |
-| `bun run test` | Run the history, sync, stats, alignment, scoring, WAV, entitlement, and settings suites |
+| `bun run test` | Run the complete offline suite, including voice regressions |
+| `bun run test:voice` | Check the seeded speakers, scoring, saved responses, and CLI |
+| `bun run test:voice:audio` | Verify audio rendering and a fixed local Apple recognition case |
 | `bun run web` | Start the separate marketing-site route tree |
 | `bun run export:web` | Export the marketing site and its API routes |
 | `bun run deploy:web` | Deploy a preview to EAS Hosting |

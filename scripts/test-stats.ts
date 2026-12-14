@@ -260,6 +260,19 @@ section('sessionSkills / speakingScore / skillWindow / scoreBand / focusSkill');
   // 85, 82, 100, 90 → 89.25 → 89. The excluded 75 would have dragged it to 86.
   assertEq(speakingScore(live), 89, 'live excludes rather than averages in the placeholder');
 
+  const missing = rec({ intonation: base.fluency, intonationMeasured: false });
+  assertEq(sessionSkills(missing).intonation, null, 'no expression skill without a prosody measurement');
+  assertEq(speakingScore(missing), 89, 'fluency counts only once');
+  assertEq(speakingScore([missing]), 89, 'history and the session agree');
+  assertEq(skillProfile([missing]).intonation.samples, 0, 'missing prosody cannot drive recommendations');
+  assertEq(skillWindow([missing, base]).intonation, { value: 75, samples: 1 }, 'average measured values alone');
+  assertEq(sessionSkills(rec({ intonation: base.fluency })).intonation, base.fluency,
+    'preserve an equal score in an older record');
+  assertEq(sessionSkills(rec({ intonation: 0, intonationMeasured: true })).intonation, 0,
+    'a measured zero still counts');
+  assertEq(sessionSkills({ ...live, intonationMeasured: true }).intonation, null,
+    'a live record never carries measured expression');
+
   const noPace = rec({ paceWpm: 0 });
   assertEq(sessionSkills(noPace).pace, null, 'zero WPM has no pacing sample');
 

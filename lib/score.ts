@@ -80,6 +80,8 @@ export type ScoreInput = {
   accuracy: number;
   fluency: number;
   intonation: number;
+  /** Absent on legacy records, whose numeric ratings are preserved. */
+  intonationMeasured?: boolean;
   paceWpm: number;
   targetWpm: number;
   fillerCount: number;
@@ -112,9 +114,9 @@ export function isScorable(input: ScoreInput): boolean {
  * The five skills as 0–100, or null where this session couldn't measure one.
  *
  * Eligibility matters more than it looks: freestyle has no reference text, so
- * its accuracy is a meaningless 0, and intonation is a hardcoded placeholder
- * outside Azure. Both are excluded rather than averaged in — counting them as
- * zero would crater a freestyle session and anchor every live one to 70.
+ * its accuracy is a meaningless 0. Expression requires a prosody measurement.
+ * Some detailed assessments carry the fluency value in its place for older
+ * clients. Equal values alone cannot tell us whether both were measured.
  *
  * THE one eligibility gate. `skillWindow`, `speakingScore`, `skillProfile`,
  * `dailySpeakingScores`, `windowRawMeasures` and `bestSession` all funnel through
@@ -132,7 +134,7 @@ export function sessionSkills(input: ScoreInput): Record<SkillKey, number | null
     fluency: input.fluency,
     pace: input.paceWpm > 0 ? paceScore(input.paceWpm, input.targetWpm) : null,
     fillers: fillerScore(input.fillerCount, input.durationMs),
-    intonation: input.source === 'azure' ? input.intonation : null,
+    intonation: input.source === 'azure' && input.intonationMeasured !== false ? input.intonation : null,
   };
 }
 
@@ -201,7 +203,7 @@ export function focusSkill(window: Record<SkillKey, SkillEstimate>): SkillKey | 
   return known.reduce((low, key) => (window[key].value < window[low].value ? key : low), known[0]);
 }
 
-/** Share of reference words spoken cleanly, 0–100 — the raw measure behind the
+/** Share of reference words without a flag, 0–100 — the raw measure behind the
  * Articulation caption. null when no reference words were assessed (freestyle). */
 export function cleanWordPct(counts: WordCounts): number | null {
   const assessed = counts.good + counts.mispronounced + counts.omitted;
@@ -213,7 +215,7 @@ export function cleanWordPct(counts: WordCounts): number | null {
  * actually measured in. Any of them may be null when the window had no eligible
  * session. */
 export type RawMeasures = {
-  /** Share of reference words spoken cleanly, 0–100. */
+  /** Share of reference words without a flag, including transcript matches. */
   cleanPct: number | null;
   avgWpm: number | null;
   targetWpm: number | null;
@@ -239,7 +241,7 @@ export function skillCaptions(
   framing: 'window' | 'session',
 ): Partial<Record<SkillKey, string>> {
   const out: Partial<Record<SkillKey, string>> = {};
-  if (raw.cleanPct != null) out.accuracy = `${raw.cleanPct}% of words clean`;
+  if (raw.cleanPct != null) out.accuracy = `No flags on ${raw.cleanPct}% of words`;
   if (raw.avgWpm != null && raw.targetWpm != null) {
     out.pace = `${Math.round(raw.avgWpm)} wpm · target ${Math.round(raw.targetWpm)}`;
   }

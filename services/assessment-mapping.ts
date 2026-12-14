@@ -41,7 +41,7 @@ import type {
 export type AssessedWord = {
   word: string;
   accuracyScore: number | null;
-  errorType: AzureErrorType;
+  errorType: AzureWordResult['errorType'];
   startMs?: number | null;
   durationMs?: number | null;
   syllables?: AzureSyllable[];
@@ -53,19 +53,18 @@ export type AssessedWord = {
  * change to `AzureWordResult` fails the build here rather than at the call. */
 type _WireFitsMapperInput = AzureWordResult extends AssessedWord ? true : never;
 
-/**
- * Wire shape to app shape. `accuracyScore` becomes `score`, and Azure's ranked
- * candidates become `heard` only when the top candidate is NOT the expected
- * phoneme — a candidate list that agrees with the reference says nothing worth
- * showing, and rendering it would imply an error that isn't there.
- */
+/** Azure can return tied candidates or put a higher score later in
+ * the list. Only name a different sound when rank and score agree on
+ * one winner. Keep the measured accuracy even when the name is unclear. */
 function toResultPhoneme(phoneme: AzurePhoneme): ResultPhoneme {
-  const best = phoneme.alternatives?.[0];
-  const disagrees = best != null && best.phoneme !== phoneme.phoneme;
+  const candidates = phoneme.alternatives;
+  const best = candidates?.[0];
+  const disagrees = best && best.phoneme !== phoneme.phoneme && best.score > 0 && best.score <= 100 &&
+    candidates.every((other, i) => i === 0 || other.score < best.score);
   return {
     phoneme: phoneme.phoneme,
     score: phoneme.accuracyScore,
-    ...(disagrees ? { heard: phoneme.alternatives } : {}),
+    ...(disagrees ? { heard: candidates } : {}),
   };
 }
 
@@ -80,9 +79,13 @@ function toResultSyllable(syllable: AzureSyllable): ResultSyllable {
 /** Everything learned about one reference token from an assessment. */
 export type MappedWord = {
   verdict: WordVerdict;
+  /** Internal evidence, including sounds for which Azure omitted the IPA symbol. */
+  soundScores?: (number | null)[];
   /** Merged accuracy, absent when Azure scored none of the parts. */
   score?: number;
   phonemes?: ResultPhoneme[];
+  /** Named sound where both the live word and the assessment disagree. */
+  contrastIndex?: number;
   syllables?: ResultSyllable[];
   prosody?: ResultProsody;
   /** Ms within the assessed chunk's audio. */
@@ -95,7 +98,7 @@ export type MappedAssessment = {
    * and must keep whatever verdict live alignment gave them. */
   words: Map<number, MappedWord>;
   /** Insertions, anchored after a display index (-1 = before the chunk's first). */
-  insertions: { word: string; afterDisplay: number }[];
+  insertions: { word: string; afterDisplay: number; startMs?: number; endMs?: number }[];
   /** Azure words that anchored to no reference token. */
   unanchored: number;
 };
@@ -144,22 +147,29 @@ function verdictOf(errorType: AzureErrorType): WordVerdict {
  * word whose second syllable scored 30. The lowest part is also the one the
  * detail view is going to point at.
  */
-function fold(parts: readonly AssessedWord[]): MappedWord {
+function fold(parts: readonly AssessedWord[]): MappedWord | null {
   let verdict: WordVerdict = 'good';
   let score: number | null = null;
   const phonemes: ResultPhoneme[] = [];
+  const soundScores: (number | null)[] = [];
   const syllables: ResultSyllable[] = [];
   let prosody: ResultProsody | undefined;
   let startMs: number | null = null;
   let endMs: number | null = null;
 
   for (const part of parts) {
+    // Consume the text to keep repeated words aligned, but leave the live
+    // verdict in place if any part of this token lacks an assessment.
+    if (part.errorType == null) return null;
     const partVerdict = verdictOf(part.errorType);
     if (severity(partVerdict) > severity(verdict)) verdict = partVerdict;
     if (part.accuracyScore != null) {
       score = score == null ? part.accuracyScore : Math.min(score, part.accuracyScore);
     }
-    if (part.phonemes) phonemes.push(...part.phonemes.map(toResultPhoneme));
+    for (const sound of part.phonemes ?? []) {
+      soundScores.push(sound.accuracyScore);
+      if (sound.phoneme) phonemes.push(toResultPhoneme(sound));
+    }
     if (part.syllables) syllables.push(...part.syllables.map(toResultSyllable));
     if (part.prosody) prosody = { ...prosody, ...part.prosody };
     if (part.startMs != null) {
@@ -180,6 +190,7 @@ function fold(parts: readonly AssessedWord[]): MappedWord {
   return {
     verdict,
     ...(score != null ? { score } : {}),
+    ...(soundScores.length ? { soundScores } : {}),
     ...(phonemes.length > 0 ? { phonemes } : {}),
     ...(syllables.length > 0 ? { syllables } : {}),
     ...(prosody ? { prosody } : {}),
@@ -213,7 +224,9 @@ export function mapAssessedWords(
     const current = assessed[i];
 
     if (current.errorType === 'Insertion') {
-      insertions.push({ word: current.word, afterDisplay: lastConsumed });
+      const timed = current.startMs != null && current.durationMs != null && current.durationMs > 0
+        ? { startMs: current.startMs, endMs: current.startMs + current.durationMs } : {};
+      insertions.push({ word: current.word, afterDisplay: lastConsumed, ...timed });
       continue;
     }
 
@@ -231,7 +244,8 @@ export function mapAssessedWords(
 
       // One Azure word, one reference token.
       if (reference === norm) {
-        words.set(refDisplayIndices[probe], fold([current]));
+        const folded = fold([current]);
+        if (folded) words.set(refDisplayIndices[probe], folded);
         lastConsumed = refDisplayIndices[probe];
         cursor = probe + 1;
         anchored = true;
@@ -256,7 +270,8 @@ export function mapAssessedWords(
           k += 1;
         }
         if (glued === reference) {
-          words.set(refDisplayIndices[probe], fold(parts));
+          const folded = fold(parts);
+          if (folded) words.set(refDisplayIndices[probe], folded);
           lastConsumed = refDisplayIndices[probe];
           cursor = probe + 1;
           i = k; // the glued parts are consumed
@@ -279,7 +294,9 @@ export function mapAssessedWords(
           // The single verdict applies to every token it covered. There is no
           // honest way to split one score across them.
           const folded = fold([current]);
-          for (let r = probe; r <= end; r++) words.set(refDisplayIndices[r], folded);
+          if (folded) {
+            for (let r = probe; r <= end; r++) words.set(refDisplayIndices[r], folded);
+          }
           lastConsumed = refDisplayIndices[end];
           cursor = end + 1;
           anchored = true;

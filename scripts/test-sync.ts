@@ -120,7 +120,7 @@ section('session push plan');
 
 section('session shape round trip');
 {
-  const local = record(7, { passageId: 'epic-speech', contentTitle: 'Epic' });
+  const local = record(7, { passageId: 'epic-speech', contentTitle: 'Epic', intonationMeasured: false });
   const remote = toRemoteSession(local, [{ w: 'rural', s: 'mispronounced' }]);
   assert(!('id' in remote), 'remote row has no local id');
   assertEq(remote.clientId, local.id, 'local id travels as clientId');
@@ -136,6 +136,12 @@ section('session shape round trip');
   };
   const back = fromRemoteSession(row);
   assertEq(sorted(back), sorted(local), 'strips server fields and restores the id');
+  const kv = createMemoryKv();
+  const history = createHistoryStore({ kv, scheduleWrite: fn => fn() });
+  const written = history.recordSession({ ...back, spokenWords: 40 });
+  assert(written.ok, 'session without prosody was saved');
+  assertEq(createHistoryStore({ kv }).getRecords()[0]?.intonationMeasured, false,
+    'missing prosody survives history reload');
   assertEq(
     expandWordDeltas([{ w: 'a', s: 'good' }]),
     [{ word: 'a', status: 'good' }],

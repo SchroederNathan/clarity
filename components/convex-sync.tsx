@@ -367,7 +367,9 @@ function PremiumSync() {
     const apply = () => {
       if (isSyncSuspended()) return;
       let applied = true;
-      for (const row of page.page) applied = applySavedAssessment(row.sessionId, row.payload) && applied;
+      for (const row of page.page) {
+        applied = applySavedAssessment(row.sessionId, row.payload, row.intonationMeasured) && applied;
+      }
       // Wait for base sessions and their verdict journals before advancing.
       if (applied && !page.isDone) setCursor(page.continueCursor);
     };

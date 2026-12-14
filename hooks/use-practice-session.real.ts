@@ -13,15 +13,16 @@ import {
   useSpeechRecognitionEvent,
 } from 'expo-speech-recognition';
 
-import { PREVIEW_MS } from '@/convex/proPolicy';
+import { previewChunks } from '@/services/preview-chunks';
 import { PremiumError } from '@/services/pro-access';
 import { tokenizePassage } from '@/lib/passage-text';
 import { PassageAligner } from '@/services/alignment';
+import { audioPauses } from '@/services/audio-pauses';
 import { assessSession } from '@/services/azure-pronunciation';
 import {
+  applyRecognition,
   buildContextualStrings,
-  selectBestHypothesis,
-  withBorrowedTimings,
+  liveProgress,
 } from '@/services/live-recognition';
 import {
   audioProcessingFailed,
@@ -342,20 +343,9 @@ export function usePracticeSession(passage: Passage): PracticeSession {
       confidence: candidate.confidence,
       segments: candidate.segments,
     }));
-    const chosen = selectBestHypothesis(hypotheses, m.aligner, event.isFinal, atActiveMs);
-    if (!chosen) return;
-    // Word timings ride only on the first alternative. When a rescored one wins
-    // and tokenizes identically, the timings still describe the same audio, so
-    // reattach them rather than falling back to event arrival times.
-    const best = withBorrowedTimings(chosen, hypotheses);
+    if (!applyRecognition(m.aligner, hypotheses, event.isFinal, atActiveMs)) return;
     m.autoRestarts = 0; // real progress — reset the restart budget
     m.lastTransientError = null;
-    m.aligner.handleEvent({
-      transcript: best.transcript,
-      isFinal: event.isFinal,
-      atActiveMs,
-      segments: best.segments,
-    });
     flushLiveFrontier(m);
   });
 
@@ -528,16 +518,7 @@ export function usePracticeSession(passage: Passage): PracticeSession {
   const finishProcessing = async (): Promise<SessionResult> => {
     const m = machineRef.current!;
     const durationMs = Math.max(1, Math.round(m.accumulatedActiveMs));
-    const aligner = m.aligner;
-    const statuses = aligner.refWordStatuses();
-    // Live pace, used only until Azure's word offsets replace it in
-    // buildAzureResult. Dividing matched words by the whole active session was
-    // biased low twice over (see paceWpmFromTimings); this is the same measure
-    // the fallback has always used, kept as the fallback.
-    const paceWpm =
-      aligner.matchedCount > 0 && durationMs >= 1_000
-        ? Math.round(aligner.matchedCount / (durationMs / 60_000))
-        : 0;
+    const live = m.aligner;
 
     let audioUri: string | null = null;
     let waveform: number[] | null = null;
@@ -594,14 +575,20 @@ export function usePracticeSession(passage: Passage): PracticeSession {
       waveform = null;
     }
 
-    // The raw measure behind the Flow caption, from the same commit timeline
-    // buildChunks consumes.
-    const pauses = pauseStats(aligner.timeline, m.segmentActiveStartMs);
+    // Treat interrupted or incomplete recordings as separate segments.
+    const aligner = live.forScoring();
+    const pauses = pauseStats(aligner.timeline, m.segmentActiveStartMs, aligner.committedInsertions);
+    const recording = segmentBytes.length === 1 && segmentBytes[0] && m.segmentActiveStartMs.length === 1
+      ? audioPauses(segmentBytes[0]) : undefined;
+    const assessmentEvidence = live.assessmentEvidence();
+    const { statuses, paceWpm, credited } = liveProgress(aligner, durationMs, recording?.speechSpanMs, assessmentEvidence);
 
     const base = {
       tokenized,
       statuses,
-      insertions: aligner.committedInsertions,
+      timeline: [...aligner.timeline],
+      assessmentEvidence,
+      insertions: [...aligner.committedInsertions],
       paceWpm,
       targetWpm: passage.targetWpm,
       fillerCount: aligner.fillerCount,
@@ -609,25 +596,22 @@ export function usePracticeSession(passage: Passage): PracticeSession {
       durationMs,
       audioUri,
       waveform: waveform ?? waveformFromMeterHistory(m.meterHistory),
+      audioPauses: recording,
       pauseCount: pauses.pauseCount,
       longestPauseMs: pauses.longestPauseMs,
     };
 
     const fallback = buildLiveFallbackResult(base);
-    const assessmentTimeline = [...aligner.timeline];
     const activeStartMs = [...m.segmentActiveStartMs];
     // Stop always saves basic results. Only Results can request paid assessment;
     // abandoned reads and restarts never run it.
     const assess: NonNullable<SessionResult['assess']> = async (context) => {
       if (!audioUri || !(new File(audioUri).exists)) throw new PremiumError('recording_unavailable', 'That recording is no longer available. Start another practice session.');
-      let remainingPreviewMs = context.grantId ? PREVIEW_MS : Infinity;
-      const chunks = buildChunks(tokenized, assessmentTimeline, segmentDurations, activeStartMs)
-        .flatMap(chunk => {
-          const duration = Math.min(chunk.endMs - chunk.startMs, remainingPreviewMs);
-          remainingPreviewMs -= duration;
-          return duration > 0 ? [{ ...chunk, endMs: chunk.startMs + duration }] : [];
-        })
+      const available = buildChunks(tokenized, base.timeline, segmentDurations, activeStartMs, base.insertions, credited)
         .filter(c => segmentBytes[c.segmentIndex] != null);
+      const chunks = context.grantId
+        ? previewChunks(available, tokenized, base.timeline, activeStartMs)
+        : available;
       if (!chunks.length || fallback.spokenWords <= 0) throw new Error('There is not enough speech to assess.');
       const wavChunks = chunks.map(c => ({ wavBytes: sliceWav(segmentBytes[c.segmentIndex]!, c.startMs, c.endMs), referenceText: c.referenceText }));
       const assessments = await assessSession(wavChunks, { context, locale: getAccentLocale() });

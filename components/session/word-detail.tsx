@@ -13,10 +13,11 @@ import { ThemedText } from '@/components/ui';
 import { radius, spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { playOwnAttempt, speakWord } from '@/services/word-pronunciation';
-import { PHONEME_WEAK_MAX, weakestPhoneme, type ResultWord } from '@/types/session';
+import { focusPhoneme, PHONEME_WEAK_MAX, type ResultWord } from '@/types/session';
 
 export type WordDetailProps = {
   word: ResultWord;
+  source: 'azure' | 'live';
   /** The session's concatenated recording, for playing the user's own attempt. */
   audioUri: string | null;
   /** Explicit dismissal for Android, assistive technology and users who do not drag sheets. */
@@ -37,8 +38,14 @@ function ipa(symbol: string): string {
  * supporting detail, and only when there is no specific sound to name does the
  * copy fall back to talking about the word as a whole.
  */
-function guidance(word: ResultWord, canCompare: boolean): string {
+function guidance(word: ResultWord, canCompare: boolean, source: WordDetailProps['source']): string {
+  if (word.basicOnly) {
+    return word.status === 'good'
+      ? 'The transcript matched this word. Pronunciation feedback is unavailable.'
+      : 'The transcript missed this word. You may have said it. Listen to the line and try again.';
+  }
   if (word.status === 'omitted') {
+    if (source === 'live') return 'Clarity couldn’t match this word. Listen to it, then try the line again.';
     return 'You skipped this word. Hear it, then read the line again.';
   }
   if (word.status === 'inserted') {
@@ -52,19 +59,19 @@ function guidance(word: ResultWord, canCompare: boolean): string {
     ? 'Compare the two clips, then say the word slowly.'
     : 'Say the word slowly and hold that sound.';
 
-  const weak = weakestPhoneme(word);
-  if (weak) {
-    const heard = weak.heard?.[0]?.phoneme;
+  const focus = focusPhoneme(word);
+  if (focus) {
+    const heard = focus.heard?.[0]?.phoneme;
     return heard != null
-      ? `The ${ipa(weak.phoneme)} sound came out closer to ${ipa(heard)}. ${next}`
-      : `The ${ipa(weak.phoneme)} sound is the weak part. ${next}`;
+      ? `The assessment heard ${ipa(heard)} where it expected ${ipa(focus.phoneme)}. ${next}`
+      : `The lowest score was for ${ipa(focus.phoneme)}. ${next}`;
   }
   if (word.status === 'mispronounced') {
     return canCompare
       ? 'Close, but not clear. Compare the two clips and slow the word down.'
       : 'Close, but not clear. Slow the word down and finish every sound.';
   }
-  return 'Clearly said.';
+  return 'The assessment matched this word.';
 }
 
 /** One tappable action with its own async state, so a slow fetch cannot leave
@@ -157,7 +164,7 @@ function Syllables({ word }: { word: ResultWord }) {
 }
 
 /** Detail content for one tapped word, sized intrinsically for a native form sheet. */
-export function WordDetail({ word, audioUri, onDismiss }: WordDetailProps) {
+export function WordDetail({ word, source, audioUri, onDismiss }: WordDetailProps) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const spoken = word.word.replace(/[^\p{L}\p{N}'-]/gu, '');
@@ -222,7 +229,7 @@ export function WordDetail({ word, audioUri, onDismiss }: WordDetailProps) {
       <Syllables word={word} />
 
       <ThemedText variant="footnoteProse" tone="secondary">
-        {guidance(word, canHearOwn)}
+        {guidance(word, canHearOwn, source)}
       </ThemedText>
 
       {word.prosody?.monotone ? (

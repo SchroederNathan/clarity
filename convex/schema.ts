@@ -56,6 +56,7 @@ export const sessionFields = {
   fluency: v.number(),
   completeness: v.number(),
   intonation: v.number(),
+  intonationMeasured: v.optional(v.boolean()),
   paceWpm: v.number(),
   targetWpm: v.number(),
   fillerCount: v.number(),

@@ -84,6 +84,25 @@ try { wavDuration(wav); throw new Error('accepted invalid WAV'); } catch (e) { a
     await user.mutation(internal.pro.finish, { id: audio.id, attempt: audio.attempt, success: true, result: 'grade' });
   }
   await rejects(() => user.mutation(internal.pro.reserve, { ...base, key: 'speech:4', feature: 'assessment', durationMs: 28000 }), 'preview_exhausted');
+  const assessment = {
+    mode: 'passage', durationMs: 15000, accuracy: 90, fluency: 80, completeness: 100, intonation: 80,
+    paceWpm: 120, targetWpm: 120, fillerCount: 0, spokenWords: 30, source: 'azure',
+    wordCounts: { good: 30, mispronounced: 0, omitted: 0, inserted: 0 }, challengingWords: [], words: [],
+  };
+  const save = (sessionId: string, extra = {}) => user.mutation(api.supplements.save, {
+    sessionId, sessionKey: base.sessionKey, payload: JSON.stringify({ ...assessment, ...extra }),
+  });
+  await save('missing', { intonationMeasured: false });
+  await save('missing', { intonationMeasured: true });
+  await save('legacy');
+  const saved = (await user.query(api.supplements.page, { cursor: null })).page;
+  assert(saved.length === 2, 'A retry cannot add a second grade');
+  assert(saved.find(row => row.sessionId === 'missing')?.intonationMeasured === false,
+    'Missing expression survives a round trip and an inconsistent retry');
+  assert(saved.find(row => row.sessionId === 'legacy')?.intonationMeasured === undefined,
+    'Equal fluency and expression scores in an older report stay untouched');
+  assert(saved.every(row => row.payload === JSON.stringify(assessment)),
+    'Both payloads remain readable by clients with the original strict schema');
   // Move reservations to an earlier month: monthly slots reset, welcome remains spent.
   await t.run(async ctx => { for (const row of await ctx.db.query('previewGrants').collect()) if (!row.welcome) await ctx.db.patch(row._id, { month: '2020-01', committed: true }); });
   assert((await user.query(api.pro.status, {})).remaining === 2, 'Monthly reset never restores welcome');
@@ -188,7 +207,8 @@ try { wavDuration(wav); throw new Error('accepted invalid WAV'); } catch (e) { a
     wordCounts: { good: 1, mispronounced: 0, omitted: 0, inserted: 0 }, challengingWords: [], words: [{ word: 'clarity', status: 'good' }] };
   const first = store.recordSession(input); assert(first.ok, 'Base session saved'); clock += 30000;
   store.recordSession(input);
-  const update = { ...input, source: 'azure' as const, accuracy: 92, words: [{ word: 'clarity', status: 'mispronounced' }], wordCounts: { good: 0, mispronounced: 1, omitted: 0, inserted: 0 } };
+  const update = { ...input, source: 'azure' as const, accuracy: 92, intonationMeasured: false,
+    words: [{ word: 'clarity', status: 'mispronounced' }], wordCounts: { good: 0, mispronounced: 1, omitted: 0, inserted: 0 } };
   assert(store.applyAssessment(first.record.id, update), 'Supplement applied');
   assert(store.getRecords().length === 2 && store.getRecords()[0].durationMs === 30000, 'No duplicate session or duration');
   assert(store.getBaseRecords()[0].accuracy === 60 && store.getRecords()[0].accuracy === 92, 'Immutable sync base and effective grade separated');
@@ -198,6 +218,8 @@ try { wavDuration(wav); throw new Error('accepted invalid WAV'); } catch (e) { a
   assert(store.getWordStats()[0].seen === 2, 'Repeated supplement never double counts');
   const reopened = createHistoryStore({ kv });
   assert(reopened.getRecords()[0].accuracy === 92 && reopened.getWordStats()[0].seen === 2, 'Supplement survives restart');
+  assert(reopened.getRecords()[0].intonationMeasured === false && reopened.getBaseRecords()[0].intonationMeasured == null,
+    'The missing prosody marker stays with the assessment across restarts');
   let failNextWord = true;
   const faulty = { ...kv, set(key: string, value: string | number | boolean) {
     if (key.startsWith('w/') && failNextWord) { failNextWord = false; throw new Error('Disk unavailable'); }

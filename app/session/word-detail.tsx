@@ -43,7 +43,7 @@ export default function WordDetailScreen() {
 
   return (
     <SafeAreaProvider style={styles.sheetProvider}>
-      <WordDetail word={word} audioUri={result.audioUri} onDismiss={dismiss} />
+      <WordDetail word={word} source={result.source} audioUri={result.audioUri} onDismiss={dismiss} />
     </SafeAreaProvider>
   );
 }

@@ -63,12 +63,8 @@ export type ResultPhoneme = {
   phoneme: string;
   /** 0–100; null when Azure returned the phoneme without a score. */
   score: number | null;
-  /**
-   * What Azure thought it actually heard, best first, when that differs from
-   * `phoneme`. This is the difference between "this word scored 42" and "you
-   * said /s/ where this word wants /ʃ/", so it is the one field the word detail
-   * view is built around.
-   */
+  /** Provider candidates when the first is a unique highest-scoring
+   * alternative to the expected sound. Shown in word detail and coaching. */
   heard?: { phoneme: string; score: number }[];
 };
 
@@ -89,11 +85,16 @@ export type ResultProsody = {
 export type ResultWord = {
   word: string;
   status: WordVerdict;
+  /** In a detailed result, this position only had transcript evidence. */
+  basicOnly?: true;
   /** Azure per-word AccuracyScore 0–100; absent for inserted words and live-fallback results. */
   score?: number;
   /** Azure phoneme tier. Absent under the live fallback, and on any word Azure
    * did not assess. */
   phonemes?: ResultPhoneme[];
+  /** Index in phonemes supported by both the transcript and the sound
+   * candidates. Used for the current session's detail and coaching. */
+  contrastIndex?: number;
   syllables?: ResultSyllable[];
   prosody?: ResultProsody;
   /**
@@ -109,15 +110,21 @@ export type ResultWord = {
  * should name a sound the user can hear is off. */
 export const PHONEME_WEAK_MAX = 60;
 
-/** The weakest sound in a word, or null when nothing is clearly weakest. A
- * phoneme has to be both low and the low one to earn a callout. */
-export function weakestPhoneme(word: ResultWord): ResultPhoneme | null {
+/** A sound to practice on a flagged word. Prefer the specific contrast
+ * that triggered the flag, otherwise require a unique low score. */
+export function focusPhoneme(word: ResultWord): ResultPhoneme | null {
+  if (word.status !== 'mispronounced') return null;
+  if (word.contrastIndex != null) {
+    const sound = word.phonemes?.[word.contrastIndex];
+    return sound?.heard?.length ? sound : null;
+  }
   const scored = (word.phonemes ?? []).filter(
     (p): p is ResultPhoneme & { score: number } => p.score != null,
   );
   if (scored.length === 0) return null;
   const weakest = scored.reduce((low, p) => (p.score < low.score ? p : low), scored[0]);
-  return weakest.score < PHONEME_WEAK_MAX ? weakest : null;
+  if (weakest.score >= PHONEME_WEAK_MAX || scored.filter(p => p.score === weakest.score).length !== 1) return null;
+  return weakest;
 }
 
 export type SessionResult = {
@@ -138,6 +145,8 @@ export type SessionResult = {
   fluency: number;
   completeness: number;
   intonation: number;
+  /** False when the numeric field is present only for compatibility. */
+  intonationMeasured?: boolean;
   paceWpm: number;
   targetWpm: number;
   fillerCount: number;
